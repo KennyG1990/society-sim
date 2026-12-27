@@ -189,7 +189,7 @@ internal sealed partial class Behavior
         {
             var rule = actions.GetValueOrDefault(o.ActionId);
             Require(rule is { } && rule.AgreementOnly != true && rule.Discretionary != true, "Unknown action, or one that nobody can be asked to do.");
-            Require(o.TargetId != null && targets.TryGetValue(o.TargetId, out var supply) && supply.Last.ResourceId == rule!.ResourceId, "Unknown target, or not one for this action.");
+            Require(o.TargetId != null && targets.TryGetValue(o.TargetId, out var supply) && (saved || supply.Last.ResourceId == rule!.ResourceId), "Unknown target, or not one for this action.");
             // The action can have changed since the offer was made, so a save isn't measured against it.
             Require(o.Within >= (saved ? 1 : rule!.Duration) && o.Within <= MaxCost && !(o.Most is < 1 or > MaxPoints), $"A share is done within a time from what it takes to {MaxCost} ticks, and by at least one.");
             if (o.Family != null) ModuleCatalog.CheckId(o.Family, "family");
@@ -338,7 +338,7 @@ internal sealed partial class Behavior
         var o = p.Offer;
         var rule = actions[o.ActionId!];
         string goal = WorkGoal(o);
-        // Everything in here only changes when the game does something. What changes with time doesn't belong here, or it would matter how big a step the game takes.
+        // Who can do it only changes when the game does something, or it would matter how big a step the game takes. Skill and liking do change with time, but they're only looked at when something has.
         bool Able(string who) => minds.ContainsKey(who) && ActorCanWork?.Invoke(who) != false &&
             rule.Effects.All(e => actors[who].Levels.Any(l => l.NeedId == e.NeedId));
         var here = p.Workers == null ? null : members.ToHashSet(StringComparer.Ordinal);
@@ -349,23 +349,32 @@ internal sealed partial class Behavior
         {
             TakeBack(who, o, goal);
             var had = minds[who].Goals?.FirstOrDefault(x => x.Rule.GoalId == goal)?.Rule;
+            // The game has given them something of its own under that name.
+            if (had is { ProjectId: null }) return false;
             if (had is { Active: true } && had.Importance == importance) return true;
             return Takes(had != null ? had with { Revision = had.Revision + 1, Active = true, Importance = importance }
                 : new(who, goal, o.AffiliationId, 1, o.ActionId!, tick, tick + o.Within!.Value, importance, o.TargetId, o.Within.Value) { Family = o.Family, ProjectId = o.ProjectId });
         }
-        workers = [.. workers.Where(Works)];
-        long need = g.Plan.Workers is { } w ? Math.Max(w.Least, (long)members.Count * w.Percent / 100) : members.Count;
+        // The best and most willing first. But liking it only decides who's asked first: if there are only two, both work.
+        long Suits(string who) => SkillOf != null && o.Skill != null && SkillOf(who, o.Skill) is var (level, talent) ? (Int128)(1_000 + level) * talent * FamilyPreferenceBps(who, o.Family, tick) is var all ? (long)all : 0
+            : FamilyPreferenceBps(who, o.Family, tick);
+        IEnumerable<string> BestFirst(IEnumerable<string> some) => some.OrderByDescending(Suits).ThenBy(a => a, StringComparer.Ordinal);
+        long need = g.Plan.Workers is { } w ? Math.Max(w.Least, ((long)members.Count * w.Percent + 99) / 100) : members.Count;
         need = Math.Min(need, o.Most ?? int.MaxValue);
+        if (workers.Count > need)
+        {
+            var best = BestFirst(workers).Take((int)need).ToHashSet(StringComparer.Ordinal);
+            foreach (string spare in workers.Where(x => !best.Contains(x))) TakeBack(spare, o, null);
+            workers.RemoveAll(x => !best.Contains(x));
+        }
+        workers = [.. workers.Where(Works)];
         if (workers.Count >= need) return p with { Workers = [.. workers], TooFew = null };
         // Somebody is missing. Who could do it?
         string[] able = tick <= MaxTick - o.Within!.Value ? [.. members.Where(Able).Order(StringComparer.Ordinal)] : [];
         string asked = Hash(able);
         if (p.TooFew != asked)
         {
-            // The best and most willing first. But liking it only decides who's asked first: if there are only two, both work.
-            long Suits(string who) => SkillOf != null && o.Skill != null && SkillOf(who, o.Skill) is var (level, talent) ? (Int128)(1_000 + level) * talent * FamilyPreferenceBps(who, o.Family, tick) is var all ? (long)all : 0
-                : FamilyPreferenceBps(who, o.Family, tick);
-            foreach (string who in able.Except(workers).OrderByDescending(Suits).ThenBy(a => a, StringComparer.Ordinal).ToArray())
+            foreach (string who in BestFirst(able.Except(workers)).ToArray())
             {
                 if (workers.Count >= need) break;
                 if (Works(who)) workers.Add(who);

@@ -97,7 +97,9 @@ Wins and losses belong to the `projectId`, so they stay when you offer it again.
 
 Without an `actionId`, that's up to the game. It lets the members work as it likes and reports how it went.
 
-With one, they set off by themselves. The action is one share of the work, for example putting up one wall. Each worker gets a [commitment](commitments.md) for it, one share in every `within` ticks, for as long as the group works on the project. In between they eat, sleep and do what else they've promised. They can still make [agreements](agreements.md), because a share leaves room for that. If they're hungry or in danger, that counts as for any other commitment.
+With one, they set off by themselves. The action is one share of the work, for example putting up one wall. Each worker gets a [commitment](commitments.md) for it, one share in every `within` ticks, for as long as the group works on the project. In between they eat and sleep. If they're hungry or in danger, that counts as for any other commitment.
+
+Work for a group can wait. Before somebody begins a share that would make them late for an [agreement](agreements.md), they keep their word first, even if there's no time left for the share after that. For any other commitment they do so if there's still time for the share. If there isn't, they do what's worth more to them, as with any two commitments.
 
 These lines go on with the example above. The camp has a plot now, and the game offers the sleeping places in a new version:
 
@@ -133,15 +135,21 @@ There's enough to eat, so Ada and Bob both build:
 
 | Field of `setGroupPlan` | Meaning |
 | --- | --- |
-| `workers` | How many work at once: `percent` of the members, but at least `least`. Without it, everybody who can. |
+| `workers` | How many work at once: `percent` of the members, rounded up, but at least `least`. Without it, everybody who can. |
 | `importance` | How important a share is to them, from 1 to 100. 50 if you leave it out. |
 | `pressingImportance` | The same as long as the project closes a pressing lack. Without it, it's the `importance`. |
 
 - **Who can work:** members who are enrolled, have the needs that the action changes, and are [old enough](terminal-actors.md). Nobody can who has promised too much else already.
 - **Who's asked first:** the product of skill, talent and liking decides, and then the lower ID. That only sorts. If there are only two, both work, even if neither of them likes it.
 - **They stay on it** until the project waits or is over, or until they can't go on. Then somebody else is asked. If there's nobody, the others go on alone, and nobody is asked again before something changes about who could work.
+- **If fewer are enough,** because the group has shrunk or you say so, those who suit it least stop.
 - **If the project has to wait,** nobody works on it any more. Whoever has begun a share still finishes it.
 - **If it `failed`,** everybody who was still working on it likes this `family` a little less.
+
+### When the work is too much
+
+- **Leave them time.** With an `importance` near 100 and a `within` that a share and the way nearly fill, some people work until they drop. In 97 random households hardly anybody ever ran out of food or sleep without work for the group. With an `importance` of 50 they had none left for 1 % of the time, and with 100 for 15 %. Any other commitment with the same numbers does that, too.
+- **One share can count twice.** If somebody belongs to two groups whose projects have the same action at the same target, each share counts for both.
 
 The commitment has the `projectId` and shows up in `autonomyStatus.actor.goals`. It belongs to the group: `setCommitment` can't change it.
 

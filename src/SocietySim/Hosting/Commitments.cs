@@ -206,7 +206,8 @@ internal sealed partial class Behavior
         Require(old==null || old.Rule.ProjectId==c.ProjectId,"That's work for a group. Report the project or give the group another plan instead.");
         if (!authorized && old==null && goals.Length>=CommitmentLimit.Allowed)
             goals=goals.Where(g=>g.Rule.ProposalId==null || IsGoalLiveForCap(g.Rule,tick)).ToArray();
-        Require(NetworkTransit?.Invoke(c.ActorId) != true, "In-transit participant cannot accept local commitments.");
+        // A group can do without somebody who is on the way. It gives work only to those who are there.
+        Require(c.ProjectId!=null || NetworkTransit?.Invoke(c.ActorId) != true, "In-transit participant cannot accept local commitments.");
         bool ReservedAgreementGoalId(string actorId, string goalId) =>
             agreements.Values.Any(a => a.Terms.ActorId == actorId &&
                 (GoalKey(a.Terms) == goalId ||
@@ -225,7 +226,7 @@ internal sealed partial class Behavior
             c.Start==old.Rule.Start && c.Period==old.Rule.Period && c.End==old.Rule.End),
             "Wrong owner, definition or revision.");
         if (old==null) goals=MakeRoom(m,goals,1) ?? throw new ArgumentException(CommitmentLimit.Reached(c.ActorId));
-        var next=goals.Where(g=>g!=old).Append(new GoalState(c,old?.Fulfilled,m.Turns)
+        var next=goals.Where(g=>g!=old).Append(new GoalState(c,old?.Fulfilled,c.ProjectId!=null && old!=null ? old.IssuedTurn : m.Turns)
             {
                 FulfilledAt=old?.FulfilledAt,
                 RevokedAt=c.Active ? null : old is { Rule.Active:false } ? old.RevokedAt : tick
@@ -291,7 +292,8 @@ internal sealed partial class Behavior
     private bool KeptForPromise(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) =>
         Promised(m,rule,target) && (!HelpsAtZero(actor,rule.Effects) || MeantForSoon(m,actor,rule,target,distance,identity,known,routes) || OthersHelpAsSoon(m,actor,rule,distance,identity,known,routes));
 
-    private bool Promised(Mind m,ActionRule rule,string target) => m.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && StillToCome(g)!=null)==true;
+    // Work for a group isn't kept, because there's always a next share. Otherwise whoever gathers for the others would go hungry.
+    private bool Promised(Mind m,ActionRule rule,string target) => m.Goals?.Any(g=>g.Rule.ProjectId==null && Matches(g.Rule,rule.ActionId,target) && StillToCome(g)!=null)==true;
 
     // With nothing left, they compare when each thing they could do would help (#603). If something that they've promised for soon helps before they'd be done with this one, they wait for it.
     private bool PromiseHelpsSooner(Mind m,Participant actor,ActionRule rule,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) =>
@@ -493,7 +495,9 @@ internal sealed partial class Behavior
     private Mind Credit(Mind m,Intent intent,long started,ActorIdentity? identity=null)
     {
         if (m.Goals==null) return m;
-        return m with { Goals=m.Goals.Select(g=>g.IssuedTurn<m.Turns && Matches(g.Rule,intent.ActionId,intent.TargetId) && Fits(g,started,tick,identity)
+        // A share for a group counts even if the project has to wait right now. It can go on in the next moment.
+        GoalState Meant(GoalState g)=>g.Rule.ProjectId!=null ? g with { Rule=g.Rule with { Active=true } } : g;
+        return m with { Goals=m.Goals.Select(g=>g.IssuedTurn<m.Turns && Matches(Meant(g).Rule,intent.ActionId,intent.TargetId) && Fits(Meant(g),started,tick,identity)
             ? CreditGoal(g, started) : g).ToArray() };
     }
 
@@ -875,12 +879,17 @@ internal sealed partial class Behavior
         string id=m.Profile.ActorId;
         Plan? best=ordinary;
         ChoiceReason report=new(tick,ordinary==null?"noFeasibleGoal":"need",Value:ordinary?.Own??ordinary?.Value);
+        // Work for a group can wait. They keep their word first, and whatever else they've promised if there's still time for the share after it.
+        bool word=false;
+        (long Finish,int Distance)? first=null;
+        foreach (bool share in goals.Any(g=>g.Rule.ProjectId!=null) ? new[]{ false,true } : [false])
         foreach (var option in options)
         {
             var rule=option.Rule;
             foreach (var g in goals)
             {
                 var c=g.Rule;
+                if (c.ProjectId!=null!=share) continue;
                 if (!Matches(c,rule.ActionId,option.Target.TargetId)) continue;
                 if (m.Directions?.Any(d=>d.Report.GoalId==c.GoalId && d.Report.Active &&
                     d.Report.SiteId==option.Route.Place && AccessDenied(d.Report))==true) continue;
@@ -896,10 +905,15 @@ internal sealed partial class Behavior
                     long value=Expected(m,option,Score(actor,rule,arrival,route.Distance,c.Family)+bonus-c.EstimatedCost);
                     if (hazardActive && !HazardAllows(route,value,hereHazardScore)) continue;
                     value=Math.Max(value,WorthTheWait(m,actor,rule,finish,identity,known,routes));
+                    word|=c.ProposalId!=null;
                     if (value<=(best?.Value??0)) break;
+                    bool DoneAfter(long finish,int distance)=>finish+distance+route.Distance+rule.Duration<=end;
+                    if (share && (word || first is { } f && DoneAfter(f.Finish,f.Distance))) continue;
                     // An open one leaves time for a later one that is worth more, too.
                     if (!MayStart(later?.Invoke(),value,route.Place,arrival,rule.Duration,rule.Effects,known,actor)) continue;
+                    if (share && later?.Invoke().Any(a=>(a.Rule.ProposalId!=null || DoneAfter(Math.Max(a.Start,tick+a.Route.Distance)+actions[a.Rule.ActionId].Duration,a.Route.Distance)) && !LeavesTimeFor(a,route.Place,arrival,known,value,rule.Duration))==true) continue;
                     best=new(option with { Route=route },value);
+                    if (!share) first=(finish,route.Distance);
                     report=new(tick,"commitment",c.GoalId,end,value);
                     break;
                 }
