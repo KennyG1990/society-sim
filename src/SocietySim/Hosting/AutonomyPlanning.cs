@@ -698,7 +698,8 @@ internal sealed partial class Behavior
         int Version,
         string? TargetId,
         string? SiteId,
-        string? RefId);
+        string? RefId,
+        string? NextHop = null);
 
     private Mind SelectAndMaybeCommit(
         Mind previous,
@@ -838,7 +839,7 @@ internal sealed partial class Behavior
         {
             assigned = true;
             key = simulatedShortage.Order.OrderId;
-            activeBatch = OnceTheirs(simulatedShortage, id);
+            activeBatch = Claimed(simulatedShortage, id);
         }
         // As long as they have work to do for an order, they stay with it if they can't go on. Nobody stays where it's dangerous.
         bool holds=assigned && activeBatch!.Deposit==null && hereSeverity==0;
@@ -1190,7 +1191,7 @@ internal sealed partial class Behavior
             {
                 // Coming back through a danger like the one they're in is no worse than staying.
                 var shelterPlan = TryPlanShelter(mind, known, routes, hereHazard!, hereHazardScore, context,
-                    r => Later().All(a => LeavesTimeFor(a, r, known, hereHazardScore + 1)), memory);
+                    r => Later().All(a => LeavesTimeFor(a, r, known, hereHazardScore + 1)), memory, dryRun ? null : decisiveTraits);
                 if (shelterPlan.Step != null)
                 {
                     choiceKey = new("shelter", null, 0, hereHazard!.ConditionId, shelterPlan.Step.Destination, null);
@@ -1292,7 +1293,7 @@ internal sealed partial class Behavior
             string? walkAction = discActive?.ActionId ?? plan?.First.Rule.ActionId;
             string? walkTarget = discActive?.TargetId ?? discActive?.PeerActorId ?? plan?.First.Target.TargetId;
             string? walkRef = discActive != null ? discActive.Kind : (exploreNeedId ?? searchGoalId ?? key ?? (mind.Choice?.Tick == tick ? mind.Choice.GoalId : null));
-            choiceKey = new("walk:" + purpose, walkAction, plan?.First.Rule.Version ?? 0, walkTarget, route.Place, walkRef);
+            choiceKey = new("walk:" + purpose, walkAction, plan?.First.Rule.Version ?? 0, walkTarget, route.Place, walkRef, route.First);
             if (dryRun) return mind;
             if (decisiveTraits != null)
                 mind = mind with { Choice = (mind.Choice?.Tick == tick ? mind.Choice : new(tick, purpose, exploreNeedId ?? searchGoalId)) with { TraitIds = decisiveTraits } };

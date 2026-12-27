@@ -966,7 +966,7 @@ internal sealed partial class Behavior
 
     // They don't go where they would be late for something that's worth more than the danger (inTime).
     private Mind TryPlanShelter(Mind mind, Dictionary<string, Sighting> known, List<Route> allRoutes,
-        HazardRecord dom, long hazardScore, string? context, Func<Route, bool> inTime, PersonalMemory? memory = null)
+        HazardRecord dom, long hazardScore, string? context, Func<Route, bool> inTime, PersonalMemory? memory = null, string[]? decisiveTraits = null)
     {
         string id = mind.Profile.ActorId;
         var checkedSet = new HashSet<string>(StringComparer.Ordinal);
@@ -1034,7 +1034,7 @@ internal sealed partial class Behavior
                 Attribution = BuildAttribution(id, "hazard", dom.ConditionId,
                     new("hazard", dom.ConditionId, SubjectId: dom.Kind,
                         SiteId: dom.SiteIds?.FirstOrDefault(), Tick: dom.Tick, Weight: dom.Severity),
-                    dom, memory)
+                    dom, memory, decisiveTraits: decisiveTraits)
             };
             walk = walk with { Token = TripToken(mind, walk) };
             return mind with

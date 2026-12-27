@@ -1308,7 +1308,7 @@ internal static class TraitsContract
                 s.DefineResource(new("brush", 20));
                 s.DefineResource(new("stove", 20));
                 s.DefineAction(new("paint", 1, "brush", 1, 1, [new("rest", 7)]) { Family = "art" });
-                s.DefineAction(new("cook", 1, "stove", 1, 1, [new("food", 22)]) { Family = "kitchen" });
+                s.DefineAction(new("cook", 1, "stove", 1, 1, [new("food", 18)]) { Family = "kitchen" });
                 s.SupplyTarget(new("easel", "brush", 10, 1));
                 s.SupplyTarget(new("hearth", "stove", 10, 1));
                 s.SetupAutonomy(new([new("hub", [], ["easel", "hearth"])], Execution: "host")
@@ -1342,6 +1342,164 @@ internal static class TraitsContract
             var noise = RunClamp("reg-r2-clamp-noise", true);
             Require(clean.ActionId == "cook" && noise.ActionId == "cook" && noise.TraitIds == null,
                 $"Unrelated workshop trait or cancelling art traits altered art deliberation clamp or misattributed: clean={clean}, noise={noise}.");
+        }
+
+        // R3-1. Deposited unclaimed shortage claimed regardless of traits falls through identically in dryRun (Claimed) so fallback need choice is attributed.
+        {
+            string slot = Path.Combine(root, "reg-r3-dep-claimed.sim");
+            var mf = Manifest("reg-r3-dep-claimed", ["behavior"], ["habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 2));
+            s.DefineNeed(new("rest", 100, 0, 1));
+            s.DefineResource(new("bread", 50));
+            s.DefineResource(new("slot", 20));
+            s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 20)]));
+            s.DefineAction(new("nap", 1, "slot", 1, 1, [new("rest", 20)]));
+            s.SupplyTarget(new("bakery", "bread", 20, 1));
+            s.SupplyTarget(new("cot", "slot", 20, 1));
+            s.SetupAutonomy(new([new("hub", [], ["bakery", "cot"])], Execution: "host")
+            {
+                AttributeCauses = true
+            });
+            s.DefineProcedure(new("craftWork", 1, [new("bake", "raw", "done", 1)]));
+            s.BindActor(new("b", "b", "worker", Capabilities: ["witness"]));
+            s.BindActor(new("b2", "b2", "worker", Capabilities: ["witness"]));
+            s.AddNeed(new("b", "food", 95));
+            s.AddNeed(new("b", "rest", 95));
+            s.AddNeed(new("b2", "food", 50));
+            s.AddNeed(new("b2", "rest", 50));
+            s.DefineTrait(new("rest_boost", NeedModifiers: [new("rest", WeightBps: 25_000)]));
+            s.SetTraits(new("b2", ["rest_boost"]));
+            s.EnrollActor(new("b", "hub", Threshold: 20, Importance: 10));
+            s.EnrollActor(new("b2", "hub", Threshold: 80, Importance: 10));
+            s.ReportFacility(new("b", "hub", "ops", 1, 0, true, true, []));
+            s.ReportFacility(new("b2", "hub", "ops", 1, 0, true, true, []));
+
+            s.PostShortageOrder(new("t-dep", "o-dep", "sub-dep", 1, "raw", "craftWork", 1, "done", "hub", "ops", 50, Importance: 90));
+            Require(s.ClaimShortageOrder(new("t-dep", "b", "ops", 1, 0)), "b claim failed.");
+            Require(s.DepositOrder(new("o-dep", "b", "sub-dep", 1, "raw", "hub", "ops", 0, 1, 0, 5, 1)), "b deposit failed.");
+            Require(s.ReleaseShortageOrder(new("t-dep", "b", "ops", 2, 0, "handoff", SiteId: "hub", DepositRevision: 1)),
+                "b release deposited failed.");
+            Require(s.RetireActor(new("reg-r3-dep-claimed", "ret-b", "b", 1, 0, 0, "done")), "b retire failed.");
+
+            long batch = 0;
+            AdvanceExact(s, 0, ref batch);
+            var b2 = s.ReadAutonomy(new("b2")).Actor!;
+            Require(b2.Step?.ActionId == "nap" &&
+                b2.Choice?.TraitIds?.SequenceEqual(["rest_boost"]) == true &&
+                b2.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "rest_boost") == true,
+                $"Expected Claimed dryRun to match live fallthrough to nap with rest_boost attribution, got step={b2.Step}, choice={b2.Choice}.");
+        }
+
+        // R3-2. Trait-flipped shelter step includes "trait" cause in Step.Attribution.
+        {
+            string slot = Path.Combine(root, "reg-r3-shelter-attr.sim");
+            var mf = Manifest("reg-r3-shelter-attr", ["behavior"], ["habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 1));
+            s.DefineResource(new("bread", 50));
+            s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 10)]));
+            s.SupplyTarget(new("bakery", "bread", 20, 1));
+            s.SetupAutonomy(new([new("hub", ["refuge"], ["bakery"]), new("refuge", ["hub"], []) { Sheltered = true }], Execution: "host")
+            {
+                AttributeCauses = true
+            });
+            s.BindActor(new("a", "a", "person"));
+            s.AddNeed(new("a", "food", 60));
+            s.DefineTrait(new("low_drive", NeedModifiers: [new("food", WeightBps: 2_500)]));
+            s.SetTraits(new("a", ["low_drive"]));
+            s.EnrollActor(new("a", "hub", Threshold: 80, Importance: 10));
+            Require(s.ReportHazard(new("storm", "site", 2, "storm", 0, 100, 1, "watch", ["hub"])), "ReportHazard failed.");
+
+            long batch = 0;
+            AdvanceExact(s, 0, ref batch);
+            var a = s.ReadAutonomy(new("a")).Actor!;
+            Require(a.Step?.Purpose == "shelter" && a.Step.Destination == "refuge" &&
+                a.Choice?.TraitIds?.SequenceEqual(["low_drive"]) == true &&
+                a.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "low_drive") == true,
+                $"Expected trait-flipped shelter step to carry Choice.TraitIds and Step.Attribution trait cause, got step={a.Step}, choice={a.Choice}.");
+        }
+
+        // R3-3. Hazard-detour NextHop in walk AutonomyChoiceKey distinguishes shorter hazardous hop vs safe detour to same destination.
+        {
+            string slot = Path.Combine(root, "reg-r3-walk-nexthop.sim");
+            var mf = Manifest("reg-r3-walk-nexthop", ["behavior"], ["habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 1));
+            s.DefineNeed(new("rest", 100, 0, 1));
+            s.DefineResource(new("bread", 50));
+            s.DefineResource(new("slot", 20));
+            s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 30)]));
+            s.DefineAction(new("nap", 1, "slot", 1, 1, [new("rest", 30)]));
+            s.SupplyTarget(new("bakery", "bread", 50, 1));
+            s.SupplyTarget(new("cot", "slot", 20, 1));
+            s.SetupAutonomy(new([
+                new("hub", ["detourA", "shortHaz"], []),
+                new("shortHaz", ["hub", "goal"], []),
+                new("detourA", ["hub", "detourB"], []),
+                new("detourB", ["detourA", "goal"], ["cot"]),
+                new("goal", ["shortHaz", "detourB"], ["bakery"])
+            ], Execution: "host")
+            {
+                AttributeCauses = true
+            });
+            s.BindActor(new("alice", "alice", "person"));
+            s.AddNeed(new("alice", "food", 35));
+            s.AddNeed(new("alice", "rest", 35));
+            s.DefineTrait(new("bold", NeedModifiers: [new("food", WeightBps: 40_000)]));
+            s.SetTraits(new("alice", ["bold"]));
+            s.EnrollActor(new("alice", "hub", Threshold: 50, Importance: 10));
+
+            long batch = 0;
+            bool ateAtGoal = false;
+            bool closedDetour = false;
+            for (int t = 1; t <= 15; t++)
+            {
+                AdvanceExact(s, t, ref batch);
+                var cur = s.ReadAutonomy(new("alice")).Actor!;
+                if (cur.Step is { } step)
+                {
+                    var res = s.RespondAutonomy(new("alice", step.Token, true));
+                    Require(res.Kind != "failed", $"Step at tick {t} failed: {step}.");
+                    if (step.ActionId == "eat" && cur.Place == "goal")
+                    {
+                        ateAtGoal = true;
+                        if (!closedDetour)
+                        {
+                            Require(s.SetPassage(new("goal", "detourB", false, 1)), "Close goal->detourB failed.");
+                            closedDetour = true;
+                        }
+                    }
+                    cur = s.ReadAutonomy(new("alice")).Actor!;
+                }
+                if (ateAtGoal && !closedDetour && cur.Place == "goal")
+                {
+                    Require(s.SetPassage(new("goal", "detourB", false, 1)), "Close goal->detourB failed.");
+                    closedDetour = true;
+                }
+                if (ateAtGoal && cur.Place == "hub" && cur.Step == null) break;
+            }
+
+            var discovered = s.ReadAutonomy(new("alice")).Actor!;
+            Require(discovered.Place == "hub" && discovered.Step == null,
+                $"Expected alice back idle at hub after eating, got place={discovered.Place}, step={discovered.Step}.");
+            Require(discovered.Sightings.Length == 5 &&
+                discovered.Sightings.FirstOrDefault(sg => sg.SiteId == "shortHaz")?.Exits.Contains("goal") == true,
+                $"Expected alice to know all 5 diamond sites including shortHaz->goal, got sightings={string.Join(",", discovered.Sightings.Select(sg => sg.SiteId))}.");
+
+            long curTick = s.ReadAutonomy(new()).Tick;
+            int curFood = s.ReadBehavior(new(ActorId: "alice")).Levels!.Single(l => l.NeedId == "food").Level;
+            s.ReportNeedDelta(new("reg-r3-walk-nexthop", "drop-food", "alice", "food", -curFood, curTick, "host", "starving"));
+            Require(s.ReportHazard(new("haz-sh", "site", 55, "storm", curTick, 100, 1, "watch", ["shortHaz"])), "ReportHazard shortHaz failed.");
+            Require(s.ReportHazard(new("haz-detour", "site", 30, "storm", curTick, 100, 1, "watch", ["detourA", "detourB"])), "ReportHazard detour failed.");
+
+            AdvanceExact(s, curTick, ref batch);
+            var alice = s.ReadAutonomy(new("alice")).Actor!;
+            Require(alice.Step?.Purpose == "seek" && alice.Step.Destination == "shortHaz" &&
+                alice.Choice?.Tick == curTick &&
+                alice.Choice.TraitIds?.SequenceEqual(["bold"]) == true &&
+                alice.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "bold") == true,
+                $"Expected NextHop in walk AutonomyChoiceKey to attribute bold on hazard shortcut, got step={alice.Step}, choice={alice.Choice}.");
         }
     }
 
