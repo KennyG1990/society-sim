@@ -58,7 +58,8 @@ public sealed partial class EngineSession
             if (NetworkInTransit(actor)) throw new ArgumentException($"'{actor}' is on the way with a caravan.");
         }
         CheckParkedClock(at);
-        if (at < network.Tick || at > 1_000_000_000_000) throw new ArgumentException($"Tick {at} is before the latest social event, or too large.");
+        // While the map is switched off, the rules can begin later than the latest event.
+        if (at < network.Tick || at < network.RulesSince || at > 1_000_000_000_000) throw new ArgumentException($"Tick {at} is before the latest social event or the latest rules, or too large.");
         foreach (string other in who.Skip(1))
         {
             CheckPositionProvider(who[0], other);
@@ -94,6 +95,7 @@ internal sealed partial class Social
     internal Func<string, string, int>? LeaningOf { get; set; }
     internal LimitUse RuleChanges() => RuleChangeLimit.Use(rules.Count);
     internal RelationRules? Rules => rules.Count == 0 ? null : rules[^1].Rules;
+    internal long RulesSince => rules.Count == 0 ? 0 : rules[^1].Tick;
     private long Now => Math.Max(Clock?.Invoke() ?? 0, Tick);
 
     /// <summary>For going through the same events once more. What fades does so by the same rules.</summary>

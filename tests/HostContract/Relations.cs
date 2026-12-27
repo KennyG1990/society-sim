@@ -452,6 +452,32 @@ internal static class RelationsContract
         }
     }
 
+    // The map is switched off, and its clock stands at 50. New rules begin there. An evening that two guests spent before that can't be reported any more, or the save wouldn't open.
+    private static void WithoutTheMap(string directory)
+    {
+        string slot = Path.Combine(directory, "map.sim");
+        HostManifest manifest;
+        using (var game = Camp(slot, out manifest)) { foreach (string guest in new[] { "eve", "kim" }) game.BindActor(new(guest, guest, "person")); game.AdvanceAutonomy(new(50, 64, 1)); game.Save(); }
+        using (var game = EngineSession.Connect(manifest with { Enable = ["identity", "social"] }, slot))
+        {
+            Require(game.SetRelationRules(new(1) { Fade = 10, Together = new(4, 5) }), "Setup: rules.");
+            string before = Convert.ToBase64String(game.ExportCheckpointBytes());
+            Require(Refused(() => game.RecordTogether(new(["eve", "kim"], 20))).StartsWith("Tick 20 is before", StringComparison.Ordinal) && Convert.ToBase64String(game.ExportCheckpointBytes()) == before, "Not before the rules.");
+            Require(game.RecordTogether(new(["eve", "kim"])) == 1 && Of(game, "eve", "kim")!.Together!.LastTick == 50, "Now is fine.");
+            game.Save();
+        }
+        using var again = EngineSession.Connect(manifest, slot);
+        Require(Of(again, "eve", "kim") is { Affinity: 4 }, "It opens, with the map as well.");
+        // The other way round: while the relations are switched off, an evening still says how late it is.
+        string town = Path.Combine(directory, "late.sim");
+        using (var game = Town(town, null, "network")) { Require(game.SetRelationRules(new(1) { Together = new(4, 5) }) && game.RecordTogether(new([Ada, Ben], 80)) == 1, "Setup: an evening."); game.Save(); }
+        foreach (string[] on in new[] { new[] { "identity", "social", "network" }, ["identity", "network"] })
+        {
+            using var game = EngineSession.Connect(new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], on), town);
+            Require(Refused(() => game.DefineSettlement(new("early", 20, "alpha"))) != "nothing" && game.DefineSettlement(new("late", 80, "alpha")), $"Nothing new at tick 20, with {string.Join(", ", on)}.");
+        }
+    }
+
     private static void BrokenSaves(string directory)
     {
         string slot = Path.Combine(directory, "broken.sim");
@@ -476,7 +502,7 @@ internal static class RelationsContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { Fades, LikeCounting, TimeTogetherCounts, WhoSuitsWhom, HowItStarts, Reasons, FriendsComeAbout, AnyStep, HistoryAgain, WithoutRules, WrongCalls, TheyKnowEachOther, BrokenSaves }) scene(directory);
+        foreach (var scene in new[] { Fades, LikeCounting, TimeTogetherCounts, WhoSuitsWhom, HowItStarts, Reasons, FriendsComeAbout, AnyStep, HistoryAgain, WithoutRules, WrongCalls, TheyKnowEachOther, WithoutTheMap, BrokenSaves }) scene(directory);
         Console.WriteLine("PASS: #441 relations change with time");
     }
 }
