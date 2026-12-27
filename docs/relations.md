@@ -6,7 +6,7 @@ Check `relationsVersion: 1` on `social`. A world that doesn't use this keeps its
 
 ## An example
 
-Cleo is Ada's sister. Ben sits next to Ada at supper and helps her once. Then for a hundred ticks nobody sees anybody.
+Cleo is Ada's sister. Ben sits next to Ada at supper and helps her once. Then for 150 ticks nobody sees anybody.
 
 ```jsonl
 {"id":1,"op":"bindActor","data":{"hostKey":"ada","actorId":"ada","kind":"person"}}
@@ -17,20 +17,20 @@ Cleo is Ada's sister. Ben sits next to Ada at supper and helps her once. Then fo
 {"id":6,"op":"recordTogether","data":{"actorIds":["ada","ben"],"tick":0}}
 {"id":7,"op":"recordSocial","data":{"eventId":"roof","tick":0,"actorId":"ben","kind":"help","other":"ada"}}
 {"id":8,"op":"socialStatus","data":{"actorId":"ada","reasons":true}}
-{"id":9,"op":"recordSocial","data":{"eventId":"later","tick":100,"actorId":"cleo","kind":"talk","value":"off"}}
+{"id":9,"op":"recordSocial","data":{"eventId":"later","tick":150,"actorId":"cleo","kind":"talk","value":"off"}}
 {"id":10,"op":"socialStatus","data":{"actorId":"ada","reasons":true}}
 ```
 
 At first Ada likes both:
 
 ```json
-{"tick":0,"reports":[],"beliefs":[],"relationships":[{"other":"ben","trust":60,"affinity":20,"promises":0,"broken":0,"together":{"points":8,"times":1,"lastTick":0},"reasons":[{"eventId":"roof","kind":"help","tick":0,"trust":10,"affinity":12}]},{"other":"cleo","trust":80,"affinity":60,"promises":0,"broken":0,"reasons":[{"eventId":"born","kind":"bond","tick":0,"trust":30,"affinity":60,"value":"sisters"}]}],"groups":[]}
+{"tick":0,"reports":[],"beliefs":[],"relationships":[{"other":"ben","trust":60,"affinity":20,"promises":0,"broken":0,"together":{"times":1,"lastTick":0},"reasons":[{"eventId":"roof","kind":"help","tick":0,"trust":10,"affinity":12}]},{"other":"cleo","trust":80,"affinity":60,"promises":0,"broken":0,"reasons":[{"eventId":"born","kind":"bond","tick":0,"trust":30,"affinity":60,"value":"sisters"}]}],"groups":[]}
 ```
 
-A hundred ticks later what she felt for Ben is nearly gone. She's still close to her sister:
+150 ticks later most of what she felt for Ben is gone. She's still close to her sister:
 
 ```json
-{"tick":100,"reports":[],"beliefs":[],"relationships":[{"other":"ben","trust":58,"affinity":2,"promises":0,"broken":0,"together":{"points":0,"times":1,"lastTick":0},"reasons":[{"eventId":"roof","kind":"help","tick":0,"trust":10,"affinity":12}]},{"other":"cleo","trust":78,"affinity":58,"promises":0,"broken":0,"reasons":[{"eventId":"born","kind":"bond","tick":0,"trust":30,"affinity":60,"value":"sisters"}]}],"groups":[]}
+{"tick":150,"reports":[],"beliefs":[],"relationships":[{"other":"ben","trust":57,"affinity":5,"promises":0,"broken":0,"together":{"times":1,"lastTick":0},"reasons":[{"eventId":"roof","kind":"help","tick":0,"trust":10,"affinity":12}]},{"other":"cleo","trust":77,"affinity":57,"promises":0,"broken":0,"reasons":[{"eventId":"born","kind":"bond","tick":0,"trust":30,"affinity":60,"value":"sisters"}]}],"groups":[]}
 ```
 
 ## The rules
@@ -45,7 +45,7 @@ A hundred ticks later what she felt for Ben is nearly gone. She's still close to
 | `together` | What [time together](#time-together) does. |
 | `fit` | [Who suits whom](#who-suits-whom). |
 
-With a `fade` of 10, an affinity of 40 is gone after 400 ticks. It doesn't matter how often you ask, how big your steps are or whether you save in between.
+With a `fade` of 10, an affinity of 40 is gone after 400 ticks. It doesn't matter what it came from, how often you ask, how big your steps are or whether you save in between.
 
 Promises, rivalries, caught lies and what a [norm](coalitions.md) takes off don't fade. Two people who have met know each other for good, even if they feel nothing for each other any more.
 
@@ -57,15 +57,15 @@ When people eat at the same table or work side by side, tell the engine once in 
 
 | Field of `together` | Meaning |
 | --- | --- |
-| `points` | What the first time does to the affinity of both. |
+| `points` | What the first time does to what each of the two thinks of the other. |
 | `every` | For the same two it counts once in so many ticks. You can report more often than that, and nothing happens. |
-| `most` | Time together alone doesn't get them further than this. 50 if left out. |
+| `most` | Time together doesn't raise an affinity beyond this, or lower it below minus as much. 50 if left out. |
 
-The first hours count most. With half of `most` reached, the same time does half as much.
+The first hours count most. If somebody's affinity is at half of `most` already, the same time does half as much. That goes for what came from events, too: there's one affinity, and everything goes into it. `together` in the answer says how often time together has counted and when it last did.
 
-What comes from time together and what comes from events are kept apart, and each fades on its own. The affinity you read is both together. `together` in the answer says how much of it comes from time together, how often it has counted and when it last did.
+With `behavior`, everybody has to be at the same place, not on the way, and `tick` can be left out. While somebody is in a [sustained activity](sustained-activities.md), such as sleep or a shift, they can't be reported. Do it before or after. Without `behavior`, `tick` says when it was.
 
-With `behavior`, everybody has to be at the same place, not on the way, and `tick` can be left out. Without it, `tick` says when it was.
+When it counts, they also tell each other [who lives where](place-choices.md).
 
 ## Who suits whom
 
@@ -75,9 +75,9 @@ Give people a character with [`setCharacter`](place-choices.md), and say which o
 "fit": [{"leaning": "lively", "points": 150}, {"leaning": "bold", "points": -50}]
 ```
 
-Two people who both lean fully the same way get so many percent more out of their time together, here 150 for `lively`. For two who lean opposite ways it's so many percent less. If less than nothing is left, they get on each other's nerves. With a negative number, opposites attract. Somebody without a character suits everybody equally well.
+Two people who both lean fully the same way get so many percent more out of their time together, here 150 for `lively`. For two who lean opposite ways it's so many percent less. All leanings together change it by at most 300 percent. If less than nothing is left, they get on each other's nerves. With a negative number, opposites attract. Somebody without a character suits everybody equally well.
 
-That's all it takes for friendships to come about by themselves. We put 24 people with random characters on a map for 72,000 ticks, six times, and reported every 30 ticks who was at the same place. Without rules it didn't matter who suited whom. With `fade` 180, `points` 4, `every` 300, `most` 80 and two leanings with 150, two who suited each other visited each other two to eighteen times as often as two who didn't. In the end each was close to two to six others, and in the most crowded world to ten. About two of the three they liked best had been among the best three at half time already.
+That's all it takes for friendships to come about by themselves. We put 24 people with random characters on a map for 72,000 ticks, six times, and reported every 30 ticks who was at the same place. Without rules it didn't matter who suited whom. With `fade` 180, `points` 4, `every` 300, `most` 80 and two leanings with 150, two who suited each other visited each other two to eighteen times as often as two who didn't. In the end each was close to two to six others on average, and in the most crowded world to ten. Some were close to nobody, and one of them to 15. About two of the three they liked best had been among the best three at half time already.
 
 If whom they visit should depend more on whom they like, set `affinityWeight` in the [policy for free time](autonomy-rules.md). It says how many percent of the affinity count, and it's 50 if left out.
 
@@ -87,8 +87,8 @@ People who have known each other for years shouldn't start as strangers. Say so 
 
 It's what `actorId` thinks of `other`. For the other way round send a second one, because it needn't be mutual. They don't have to be at the same place. It only works as long as `actorId` doesn't know `other` yet.
 
-After that it fades like everything else.
+After that it changes and fades like any other affinity.
 
 ## Why somebody likes somebody
 
-With `reasons: true`, `socialStatus` also lists up to three events for each relation that counted most, the biggest first. Changes of a single point, like small talk, aren't listed. What happened before the two were neutral again isn't either.
+With `reasons: true`, `socialStatus` also lists up to three events for each relation that counted most, the biggest first. Changes of a single point, like small talk, aren't listed. The numbers say what each event does by itself: for somebody at 100 already, help adds nothing, and it's listed with 12 all the same. Time together isn't an event. Once what came from events has faded away completely, those from before aren't listed any more.

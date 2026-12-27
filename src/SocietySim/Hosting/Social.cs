@@ -439,23 +439,24 @@ internal sealed partial class Social
             Trust = Math.Clamp(old.Trust + trust, 0, 100), Affinity = Math.Clamp(old.Affinity + affinity, -100, 100),
             Promises = old.Promises + obligations, Broken = old.Broken + broken, At = e.Tick, Top = WithReason(old, e, trust, affinity)
         };
+        Felt(who, other, affinity, e.Tick);
         if (stranger) GotToKnow!(who, other);
     }
 
-    private Relationship EffectiveEdge(string who, string other, long? when = null)
+    private Relationship EffectiveEdge(string who, string other, long at)
     {
-        long at = when ?? Now;
         var r = Faded(Edge(who, other), at);
-        if (PointsAt(SharedBy(who, other), at) is var together and not 0) r = r with { Affinity = Math.Clamp(r.Affinity + together, -100, 100) };
+        if (FeelingFor(who, other) is { } feeling) r = r with { Affinity = Faded(feeling, at).Affinity };
         if (NormImpact == null) return r;
         var (tp, ap, _) = NormImpact(who, other);
         if (tp == 0 && ap == 0) return r;
         return r with { Trust = Math.Clamp(r.Trust - tp, 0, 100), Affinity = Math.Clamp(r.Affinity - ap, -100, 100) };
     }
 
-    public int Preference(string who, string other)
+    // What fades does so with time, and the latest event can be long ago. So whoever asks says when.
+    public int Preference(string who, string other, long at)
     {
-        var r = EffectiveEdge(who, other);
+        var r = EffectiveEdge(who, other, at);
         int ostracized = NormImpact?.Invoke(who, other).Ostracized == true ? 25 : 0;
         return r.Trust + r.Affinity / 4 - Math.Min(r.Promises, 5) - (r.Rivalry==null ? 0 : 12) - ostracized;
     }
@@ -479,7 +480,7 @@ internal sealed partial class Social
     {
         var report=Beliefs(owner,tick,subject:worker).FirstOrDefault(b=>b.Predicate=="work");
         int weight=(report?.Confidence??0)/5;
-        return Preference(owner,worker)+(report?.Value switch { "recommend"=>weight,"avoid"=>-weight,_=>0 });
+        return Preference(owner,worker,tick)+(report?.Value switch { "recommend"=>weight,"avoid"=>-weight,_=>0 });
     }
 
     internal SocialReport? TaughtMethod(string worker,string study,Finding result,long tick) =>
@@ -490,9 +491,9 @@ internal sealed partial class Social
     public bool Avoid(string who, string site, long at) =>
         Beliefs(who, at, subject: site).Any(b => b.Predicate == "availability" && b.Value == "empty" && b.Confidence >= 30);
 
-    internal (int Trust, int Affinity, bool Rivalry, bool Ostracized, int CaughtLies) RelationshipSignals(string who, string other)
+    internal (int Trust, int Affinity, bool Rivalry, bool Ostracized, int CaughtLies) RelationshipSignals(string who, string other, long at)
     {
-        var rel = EffectiveEdge(who, other);
+        var rel = EffectiveEdge(who, other, at);
         bool ostracized = NormImpact?.Invoke(who, other).Ostracized == true;
         return (rel.Trust, rel.Affinity, rel.Rivalry != null, ostracized, rel.CaughtLies ?? 0);
     }
@@ -1090,7 +1091,7 @@ internal sealed partial class Social
             Beliefs(a, now, subject: q.Subject).Where(b => q.Predicate == null || b.Predicate == q.Predicate).ToArray(),
             relPeers.Order(StringComparer.Ordinal).Select(other => EffectiveEdge(a, other, now) with
             {
-                Together = SharedBy(a, other) is { } s ? new(PointsAt(s, now), s.Times, s.Last) : null,
+                Together = SharedBy(a, other) is { } s ? new(s.Times, s.Last) : null,
                 Reasons = q.Reasons == true ? Faded(Edge(a, other), now) is { Trust: 50, Affinity: 0 } ? [] : Edge(a, other).Top ?? [] : null
             }).ToArray(),
             members.Where(m => m.Value.ContainsKey(a)).Select(m => new Circle(m.Key, parents[m.Key], Leader(m.Key,now),

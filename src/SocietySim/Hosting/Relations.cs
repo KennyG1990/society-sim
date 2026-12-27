@@ -15,18 +15,17 @@ public sealed record RelationRules(int Revision)
     public TimeTogether? Together { get; init; }
     public LeaningFit[]? Fit { get; init; }
 }
-/// <param name="Points">What it does to their affinity the first time, if neither suits the other particularly well or badly. The nearer they are to the most, the less it adds.</param>
+/// <param name="Points">What it does to their affinity the first time, if neither suits the other particularly well or badly. The nearer somebody's affinity is to the most, the less it adds.</param>
 /// <param name="Every">It counts once in so many ticks for the same two.</param>
-/// <param name="Most">Time together alone doesn't get them further than this.</param>
+/// <param name="Most">Time together doesn't raise an affinity beyond this.</param>
 public sealed record TimeTogether(int Points, int Every, int Most = 50);
 /// <param name="Points">By how many percent time together counts more for two who both lean fully the same way, and less for two who lean opposite ways.</param>
 public sealed record LeaningFit(string Leaning, int Points);
 /// <param name="Tick">Left out, it's now.</param>
 public sealed record TogetherReport(string[] ActorIds, long? Tick = null);
-/// <param name="Points">What is left of it in their affinity.</param>
 /// <param name="Times">How often it has counted.</param>
 /// <param name="LastTick">When it last counted.</param>
-public sealed record SharedTime(int Points, int Times, long LastTick);
+public sealed record SharedTime(int Times, long LastTick);
 /// <summary>An event that changed what somebody thinks of somebody else, and by how much.</summary>
 public sealed record RelationReason(string EventId, string Kind, long Tick, int Trust, int Affinity, string? Value = null);
 
@@ -39,6 +38,8 @@ public sealed partial class EngineSession
         CheckForkMutation();
         return RecordApplied(Enabled(social, "social").SetRules(rules, SocialNow), CurrentMaxTick(), "social", "setRelationRules");
     }
+
+    private const long LastTick = Social.LastTick;
 
     /// <summary>These people have spent time together. Returns for how many pairs it counted.</summary>
     public int RecordTogether(TogetherReport report)
@@ -58,8 +59,7 @@ public sealed partial class EngineSession
             if (NetworkInTransit(actor)) throw new ArgumentException($"'{actor}' is on the way with a caravan.");
         }
         CheckParkedClock(at);
-        // While the map is switched off, the rules can begin later than the latest event.
-        if (at < network.Tick || at < network.RulesSince || at > 1_000_000_000_000) throw new ArgumentException($"Tick {at} is before the latest social event or the latest rules, or too large.");
+        if (at < network.Tick || at > LastTick) throw new ArgumentException($"Tick {at} is before the latest social event, or too large.");
         foreach (string other in who.Skip(1))
         {
             CheckPositionProvider(who[0], other);
@@ -70,33 +70,35 @@ public sealed partial class EngineSession
         for (int i = 0; i < who.Length; i++)
             for (int j = i + 1; j < who.Length; j++)
                 if (network.SpendTime(who[i], who[j], at)) counted++;
-        if (counted > 0) EmitDelta(at, "social", "together", actorId: who[0], otherActorId: who[1], amount: counted);
-        return counted;
+        if (counted == 0) return 0;
+        // Those who are at a place have told each other already. This is for people who aren't on the map.
+        behavior?.ShareNews(who);
+        return RecordMutation(counted, at, "social", "together", actorId: who[0], otherActorId: who[1], amount: counted);
     }
 }
 
 internal sealed record RulesFrom(long Tick, RelationRules Rules);
-/// <param name="Points">What was left of it when it last counted.</param>
+/// <summary>What one of them thinks of the other, from everything that has happened between them. Without time together it follows from the events alone.</summary>
+/// <param name="At">Up to which tick what fades has been taken off.</param>
 /// <param name="Rest">Ticks up to then that weren't enough to take off a point.</param>
 /// <param name="Part">Ten-thousandths of a point that weren't enough to add one.</param>
-internal sealed record Shared(string A, string B, int Points, long Rest, int Part, int Times, long Last);
+internal sealed record Feeling(int Affinity, long At, long Rest = 0, int Part = 0);
+/// <param name="OfB">What A thinks of B.</param>
+internal sealed record Shared(string A, string B, int Times, long Last, Feeling OfB, Feeling OfA);
 internal sealed record RelationsImage(RulesFrom[] Rules, Shared[]? Together = null);
 
 internal sealed partial class Social
 {
     private const int MaxRuleChanges = 100, MostReasons = 3, MaxFit = 300;
     private const long MaxFade = 1_000_000_000;
+    internal const long LastTick = 1_000_000_000_000;
     private static readonly Limit RuleChangeLimit = new("relationRules", MaxRuleChanges);
     private readonly List<RulesFrom> rules = [];
     private readonly Dictionary<string, Dictionary<string, Shared>> shared = new(StringComparer.Ordinal);
-    /// <summary>What time it is. The latest event can be long ago.</summary>
-    internal Func<long>? Clock { get; set; }
     /// <summary>How much somebody leans one way, from -100 to 100.</summary>
     internal Func<string, string, int>? LeaningOf { get; set; }
     internal LimitUse RuleChanges() => RuleChangeLimit.Use(rules.Count);
     internal RelationRules? Rules => rules.Count == 0 ? null : rules[^1].Rules;
-    internal long RulesSince => rules.Count == 0 ? 0 : rules[^1].Tick;
-    private long Now => Math.Max(Clock?.Invoke() ?? 0, Tick);
 
     /// <summary>For going through the same events once more. What fades does so by the same rules.</summary>
     internal Social Replay()
@@ -134,6 +136,8 @@ internal sealed partial class Social
             return false;
         }
         if (next.Revision != (Rules?.Revision ?? 0) + 1) throw new InvalidOperationException("Expected the next revision of the rules for relations.");
+        // Another module can be further than that.
+        if (at > LastTick) throw new InvalidOperationException($"Tick {at} is too late for new rules. The last one is {LastTick}.");
         at = Math.Max(at, rules.Count == 0 ? 0 : rules[^1].Tick);
         // Rules that never held for a tick don't matter to anything.
         if (rules.Count > 0 && rules[^1].Tick == at) rules.RemoveAt(rules.Count - 1);
@@ -180,7 +184,14 @@ internal sealed partial class Social
     }
 
     private Shared? SharedBy(string who, string other) => shared.TryGetValue(who, out var map) ? map.GetValueOrDefault(other) : null;
-    private int PointsAt(Shared? s, long at) => s == null ? 0 : at <= s.Last ? s.Points : Faded(s.Points, s.Rest, s.Last, at).Points;
+    private Feeling Faded(Feeling f, long at)
+    {
+        if (at <= f.At) return f;
+        var (affinity, rest) = Faded(f.Affinity, f.Rest, f.At, at);
+        return f with { Affinity = affinity, Rest = rest, At = at };
+    }
+
+    private Feeling? FeelingFor(string who, string other) => SharedBy(who, other) is not { } s ? null : who == s.A ? s.OfB : s.OfA;
 
     // In percent: more than 100 for two who suit each other, less for two who don't, and below 0 they get on each other's nerves.
     private int Suit(string one, string two, LeaningFit[]? fit)
@@ -196,15 +207,29 @@ internal sealed partial class Social
         var (a, b) = string.CompareOrdinal(one, two) < 0 ? (one, two) : (two, one);
         var old = SharedBy(a, b);
         if (old != null && at < old.Last + t.Every) return false;
-        var (points, rest) = old == null ? (0, 0) : Faded(old.Points, old.Rest, old.Last, at);
-        // The first hours count most: with half of the most reached, it's half as much. What is beyond it already stays there.
-        long gain = (long)t.Points * Suit(a, b, Rules.Fit) * 100;
-        gain = (old?.Part ?? 0) + gain * Math.Max(0, t.Most - Math.Sign(gain) * points) / t.Most;
-        int part = (int)(gain % 10_000), before = points;
-        points = (int)Math.Clamp(points + gain / 10_000, Math.Min(before, -t.Most), Math.Max(before, t.Most));
-        Keep(new(a, b, points, points == 0 ? 0 : rest, part, (old?.Times ?? 0) + 1, at));
+        long time = (long)t.Points * Suit(a, b, Rules.Fit) * 100;
+        Feeling After(string who, string other)
+        {
+            var events = Edge(who, other);
+            var before = Faded(FeelingFor(who, other) ?? new(events.Affinity, events.At, events.AffinityRest), at);
+            // The first hours count most: with half of the most reached, it's half as much. What is beyond it already stays there. One evening doesn't reconcile them either.
+            long gain = before.Part + time * Math.Clamp(t.Most - Math.Sign(time) * before.Affinity, 0, t.Most) / t.Most;
+            return Moved(before, (int)Math.Clamp(before.Affinity + gain / 10_000, Math.Min(before.Affinity, -t.Most), Math.Max(before.Affinity, t.Most))) with { Part = (int)(gain % 10_000) };
+        }
+        Keep(new(a, b, (old?.Times ?? 0) + 1, at, After(a, b), After(b, a)));
         Tick = Math.Max(Tick, at);
         return true;
+    }
+
+    private static Feeling Moved(Feeling f, int affinity) => f with { Affinity = affinity, Rest = affinity == 0 ? 0 : f.Rest };
+
+    // Something else has happened between them.
+    private void Felt(string who, string other, int affinity, long at)
+    {
+        if (affinity == 0 || SharedBy(who, other) is not { } s) return;
+        var now = Faded(FeelingFor(who, other)!, at);
+        now = Moved(now, Math.Clamp(now.Affinity + affinity, -100, 100));
+        Keep(who == s.A ? s with { OfB = now } : s with { OfA = now });
     }
 
     private void Keep(Shared s)
@@ -243,7 +268,7 @@ internal sealed partial class Social
         Check(image.Rules is { Length: > 0 and <= MaxRuleChanges });
         foreach (var r in image.Rules)
         {
-            Check(r?.Rules != null && r.Tick is >= 0 and <= 1_000_000_000_000 && (rules.Count == 0 || r.Tick > rules[^1].Tick && r.Rules.Revision > rules[^1].Rules.Revision) && Same(Checked(r.Rules), r.Rules));
+            Check(r?.Rules != null && r.Tick is >= 0 and <= LastTick && (rules.Count == 0 || r.Tick > rules[^1].Tick && r.Rules.Revision > rules[^1].Rules.Revision) && Same(Checked(r.Rules), r.Rules));
             rules.Add(r!);
         }
     }
@@ -252,8 +277,8 @@ internal sealed partial class Social
     {
         foreach (var s in image?.Together ?? [])
         {
-            Check(s != null && string.CompareOrdinal(s.A, s.B) < 0 && ids.Known(s.A) && ids.Known(s.B) && SharedBy(s.A, s.B) == null && s.Points is >= -100 and <= 100 &&
-                s.Last >= rules[0].Tick && s.Last <= 1_000_000_000_000 && s.Times > 0 && s.Part is > -10_000 and < 10_000 && s.Rest is >= 0 and < 4 * MaxFade && (s.Points != 0 || s.Rest == 0));
+            bool Right(Feeling? f) => f is { Affinity: >= -100 and <= 100, Part: > -10_000 and < 10_000, Rest: >= 0 and < 4 * MaxFade } && f.At >= s!.Last && f.At <= LastTick && (f.Affinity != 0 || f.Rest == 0);
+            Check(s != null && string.CompareOrdinal(s.A, s.B) < 0 && ids.Known(s.A) && ids.Known(s.B) && SharedBy(s.A, s.B) == null && s.Last >= 0 && s.Times > 0 && Right(s.OfB) && Right(s.OfA));
             Keep(s!);
             Tick = Math.Max(Tick, s!.Last);
         }

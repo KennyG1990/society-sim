@@ -311,7 +311,7 @@ internal sealed partial class Behavior
     private bool Available(Mind m) => m.Step==null && m.RetiredAt==null && !HasSustainedOccupancy(m.Profile.ActorId) &&
         m.BusyAt!=tick && society?.Attending(m.Profile.ActorId,tick)!=true && NetworkTransit?.Invoke(m.Profile.ActorId)!=true;
 
-    private int Trust(string actorId,string other) => society?.Preference(actorId,other)??50;
+    private int Trust(string actorId,string other) => society?.Preference(actorId,other,tick)??50;
     private bool Listener(Mind m,string actorId,string outcome,int minTrust,HelpContact c) =>
         !ParkedRelationships && c.Permitted && c.Outcome==outcome && Trust(actorId,c.ActorId)>=minTrust &&
         (c.IdentityRevision is long rev ? CanReach(m,c,rev) :

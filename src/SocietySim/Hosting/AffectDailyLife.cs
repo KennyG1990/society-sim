@@ -868,7 +868,7 @@ internal sealed class AffectDailyBook
             return;
 
         int baseStrength = spreadPolicy.BaseStrength ?? def.Strength;
-        var weighted = SelectLossSpreadTargets(deceasedActorId, baseStrength, spreadPolicy, activeKnownActors, kinAndHousehold, social);
+        var weighted = SelectLossSpreadTargets(tick, deceasedActorId, baseStrength, spreadPolicy, activeKnownActors, kinAndHousehold, social);
         int limit = Math.Min(weighted.Count, spreadPolicy.MaxAffectedActors);
         for (int i = 0; i < limit; i++)
             EnsureCauseSlotAvailable(weighted[i].ActorId, def.Code, deceasedActorId, site, tick);
@@ -1432,6 +1432,7 @@ internal sealed class AffectDailyBook
     }
 
     private static List<(string ActorId, int ScaledStrength)> SelectLossSpreadTargets(
+        long tick,
         string lostActorId,
         int baseStrength,
         MoodLossSpreadPolicy spreadPolicy,
@@ -1450,7 +1451,7 @@ internal sealed class AffectDailyBook
             }
             else if (social != null)
             {
-                var (trust, affinity, rivalry, ostracized, _) = social.RelationshipSignals(candidate, lostActorId);
+                var (trust, affinity, rivalry, ostracized, _) = social.RelationshipSignals(candidate, lostActorId, tick);
                 if (rivalry || ostracized || affinity < 0)
                     bps = spreadPolicy.RivalWeightBps;
                 else if (affinity >= spreadPolicy.CloseFriendAffinity && trust >= spreadPolicy.CloseFriendTrust)
@@ -1496,7 +1497,7 @@ internal sealed class AffectDailyBook
         Action<DailyDelta> emitDelta,
         string? evidenceId = null)
     {
-        var weighted = SelectLossSpreadTargets(lostActorId, baseStrength, spreadPolicy, activeKnownActors, kinAndHousehold, social);
+        var weighted = SelectLossSpreadTargets(tick, lostActorId, baseStrength, spreadPolicy, activeKnownActors, kinAndHousehold, social);
         int limit = Math.Min(weighted.Count, spreadPolicy.MaxAffectedActors);
         long until = Math.Min(MaxTick, tick + durationTicks);
 

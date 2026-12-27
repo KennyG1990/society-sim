@@ -384,7 +384,7 @@ internal sealed partial class Behavior
         Add("distance", "ticks", (Int128)(r.Distance ?? 0) * c.Ticks);
         if (r.Peers is int close && society != null)
             foreach (string peer in c.Peers ?? [])
-                Add("peer", peer, (Int128)close * society.RelationshipSignals(who, peer).Affinity / 100);
+                Add("peer", peer, (Int128)close * society.RelationshipSignals(who, peer, tick).Affinity / 100);
         if (r.Kinds is int familiar)
             foreach (string kind in c.Kinds ?? [])
                 Add("kind", kind, (Int128)familiar * likings.GetValueOrDefault(kind) / 100);

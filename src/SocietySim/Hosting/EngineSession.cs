@@ -599,7 +599,6 @@ public sealed partial class EngineSession : IDisposable
         if (social != null)
         {
             social.Recorded = contests;
-            social.Clock = () => SocialNow;
             social.LeaningOf = nextBehavior == null ? null : nextBehavior.LeaningOf;
         }
         if (social != null)

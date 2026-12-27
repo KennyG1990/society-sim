@@ -337,7 +337,7 @@ internal sealed partial class Behavior
             return true;
         if (society != null)
         {
-            var sig = society.RelationshipSignals(actorId, peerId);
+            var sig = society.RelationshipSignals(actorId, peerId, tick);
             if (sig.Ostracized || sig.Rivalry || sig.Trust < policy.MinPeerTrust || sig.Affinity < policy.MinPeerAffinity)
                 return true;
         }
@@ -1161,7 +1161,7 @@ internal sealed partial class Behavior
                     Level(l, tick + route.Distance + policy.DwellTicks) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
                     continue;
 
-                var sig = society?.RelationshipSignals(id, peerId) ?? (50, 0, false, false, 0);
+                var sig = society?.RelationshipSignals(id, peerId, tick) ?? (50, 0, false, false, 0);
                 long baseScore = Math.Max(10L, sig.Trust + (policy.AffinityWeight is int weight ? sig.Affinity * weight / 100 : sig.Affinity / 2));
                 long weighted = baseScore * policy.SocialWeight / 100L;
                 int affectBps = 10_000 + (morale - 50) * 30 - resentment * 40;

@@ -151,7 +151,7 @@ internal sealed partial class Commerce
             Check(Valid(o) && FitsBid(plan,bid,lots[o.LotId].Site,o.Seller,t.Tick));
             return Result("ordered",o,bid);
         }
-        int Preference(string actor)=>social?.Preference(p.ActorId,actor)??50;
+        int Preference(string actor)=>social?.Preference(p.ActorId,actor,t.Tick)??50;
         var willing=bids.Values.Where(b=>bank.Accepts(b.ActorId,wallet.Currency) &&
             eligible!(b.ActorId,b.Site!,job?.Picked==true?job.Carrier:null) &&
             blockedLabor?.Invoke(b.ActorId,p.ActorId,b.Site,b.Wage)!=true &&
