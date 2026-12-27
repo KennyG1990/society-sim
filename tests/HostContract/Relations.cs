@@ -73,31 +73,48 @@ internal static class RelationsContract
         Is(9_999, Ada, Ben, 60, 12); Is(10_000, Ada, Ben, 60, 11); Is(10_110, Ada, Ben, 60, 0);
     }
 
-    // The same as counting tick by tick, with whatever happens in between and whatever the rules are.
+    /// <summary>What one of them thinks of the other, counted by hand.</summary>
+    private sealed class Count
+    {
+        public int Affinity, Trust = 50, Part;
+        private long waited, waitedTrust;
+
+        public void Tick(RelationRules rules)
+        {
+            long each = Math.Abs(Affinity) >= (rules.Close ?? 50) ? rules.FadeClose ?? 4 * (rules.Fade ?? 0) : rules.Fade ?? 0;
+            if (Affinity == 0 || rules.Fade == null) waited = 0;
+            else if (++waited >= each) (Affinity, waited) = (Affinity - Math.Sign(Affinity), 0);
+            if (Trust == 50 || rules.FadeTrust == null) waitedTrust = 0;
+            else if (++waitedTrust >= rules.FadeTrust) (Trust, waitedTrust) = (Trust - Math.Sign(Trust - 50), 0);
+        }
+
+        public void Event(bool good) => (Trust, Affinity) = (Math.Clamp(Trust + (good ? 10 : -30), 0, 100), Math.Clamp(Affinity + (good ? 12 : -25), -100, 100));
+
+        public void Evening(TimeTogether t)
+        {
+            Part += t.Points * 10_000 * Math.Clamp(t.Most - Affinity, 0, t.Most) / t.Most;
+            (Affinity, Part) = (Math.Min(Affinity + Part / 10_000, Math.Max(Affinity, t.Most)), Part % 10_000);
+        }
+    }
+
+    // The same as counting tick by tick, with whatever happens in between and whatever the rules are. In half of the worlds time together counts, too, and both do something for the other.
     private static void LikeCounting(string directory)
     {
-        for (int seed = 1; seed <= 40; seed++)
+        Parallel.For(1, 81, new ParallelOptions { MaxDegreeOfParallelism = 4 }, seed =>
         {
             var dice = new Random(seed);
             string slot = Path.Combine(directory, $"count{seed}.sim");
             var game = Town(slot, seed % 3 == 0 ? "br2" : null);
-            int affinity = 0, trust = 50, revision = 0; long waited = 0, waitedTrust = 0;
+            Count ada = new(), ben = new(); int revision = 0; long last = -1; bool evenings = seed > 40;
             RelationRules? rules = null;
             for (int tick = 0; tick < 400; tick++)
             {
-                if (tick > 0 && rules != null)
-                {
-                    long each = Math.Abs(affinity) >= (rules.Close ?? 50) ? rules.FadeClose ?? 4 * (rules.Fade ?? 0) : rules.Fade ?? 0;
-                    if (affinity == 0 || rules.Fade == null) waited = 0;
-                    else if (++waited >= each) (affinity, waited) = (affinity - Math.Sign(affinity), 0);
-                    if (trust == 50 || rules.FadeTrust == null) waitedTrust = 0;
-                    else if (++waitedTrust >= rules.FadeTrust) (trust, waitedTrust) = (trust - Math.Sign(trust - 50), 0);
-                }
+                if (tick > 0 && rules != null) { ada.Tick(rules); ben.Tick(rules); }
                 bool changes = dice.Next(60) == 0;
                 void Rules()
                 {
                     long? fade = dice.Next(4) == 0 ? null : dice.Next(1, 30);
-                    var next = new RelationRules(++revision) { Fade = fade, Close = fade != null && dice.Next(2) == 0 ? dice.Next(1, 101) : null, FadeClose = fade != null && dice.Next(2) == 0 ? dice.Next(1, 90) : null, FadeTrust = dice.Next(3) == 0 ? null : dice.Next(1, 40) };
+                    var next = new RelationRules(++revision) { Fade = fade, Close = fade != null && dice.Next(2) == 0 ? dice.Next(1, 101) : null, FadeClose = fade != null && dice.Next(2) == 0 ? dice.Next(1, 90) : null, FadeTrust = dice.Next(3) == 0 ? null : dice.Next(1, 40), Together = evenings && dice.Next(6) > 0 ? new(dice.Next(1, 40), dice.Next(1, 30), dice.Next(1, 101)) : null };
                     Require(game.SetRelationRules(next), "Setup: rules.");
                     rules = next;
                 }
@@ -106,18 +123,27 @@ internal static class RelationsContract
                 if (changes && tick % 2 == 0) Rules();
                 if (dice.Next(12) == 0)
                 {
-                    bool good = dice.Next(3) > 0;
-                    Require(game.RecordSocial(new($"e{tick}", tick, Ben, good ? "help" : "deception", Ada)), "Setup: something happens.");
-                    (trust, affinity) = (Math.Clamp(trust + (good ? 10 : -30), 0, 100), Math.Clamp(affinity + (good ? 12 : -25), -100, 100));
+                    bool good = dice.Next(3) > 0, back = evenings && dice.Next(3) == 0;
+                    Require(game.RecordSocial(new($"e{tick}", tick, back ? Ada : Ben, good ? "help" : "deception", back ? Ben : Ada)), "Setup: something happens.");
+                    (back ? ben : ada).Event(good);
+                }
+                if (rules?.Together is { } evening && dice.Next(8) == 0)
+                {
+                    bool counts = last < 0 || tick >= last + evening.Every;
+                    Require(game.RecordTogether(new([Ada, Ben], tick)) == (counts ? 1 : 0), $"World {seed}, tick {tick}: it counts.");
+                    if (counts) { ada.Evening(evening); ben.Evening(evening); last = tick; }
                 }
                 if (changes && tick % 2 == 1) Rules();
                 if (dice.Next(40) == 0) { game.Save(); game.Dispose(); game = Open(slot, seed % 3 == 0 ? "br2" : null); }
                 if (seed % 2 == 0 && dice.Next(20) > 0) continue; // Half of the worlds are looked at only now and then.
-                var r = Of(game, Ada, Ben) ?? new(Ben, 50, 0, 0, 0);
-                Require((r.Trust, r.Affinity) == (trust, affinity), $"World {seed}, tick {tick}: counted {trust}/{affinity}, and the engine says {Text(r)} by {Text(rules)}");
+                foreach (var (who, other, count) in new[] { (Ada, Ben, ada), (Ben, Ada, ben) })
+                {
+                    var r = Of(game, who, other) ?? new(other, 50, 0, 0, 0);
+                    Require((r.Trust, r.Affinity) == (count.Trust, count.Affinity), $"World {seed}, tick {tick}, {who}: counted {count.Trust}/{count.Affinity}, and the engine says {Text(r)} by {Text(rules)}");
+                }
             }
             game.Dispose();
-        }
+        });
     }
 
     // Time together counts once in a while, and up to a limit. It goes into the same affinity as what has happened, and fades with it.
@@ -181,6 +207,20 @@ internal static class RelationsContract
                 $"Tick {tick}: {All(again)}");
         }
         static string All(EngineSession game) => string.Join(" ", new[] { (Ada, Ben), (Ada, Cleo), (Ben, Ada), (Ben, "dan") }.Select(p => $"{p.Item1}-{p.Item2} {Of(game, p.Item1, p.Item2)!.Affinity}"));
+    }
+
+    // Back at neutral they start all over again. The ticks before that don't count for what comes after.
+    private static void BackToNeutral(string directory)
+    {
+        string slot = Path.Combine(directory, "neutral.sim");
+        using (var game = Town(slot))
+        {
+            Require(game.SetRelationRules(new(1) { Fade = 100, Together = new(1, 1) }) && game.RecordSocial(new("b", 0, Ada, "bond", Ben) { Affinity = -13 }) && game.RecordTogether(new([Ada, Ben], 0)) == 1, "Setup: an evening.");
+            Require(game.RecordSocial(new("h1", 50, Ben, "help", Ada)) && Of(game, Ada, Ben)!.Affinity == 0, $"Neutral: {Text(Of(game, Ada, Ben))}");
+            game.Save();
+        }
+        using var again = Open(slot);
+        Require(again.RecordSocial(new("h2", 50, Ben, "help", Ada)) && Of(At(again, 149), Ada, Ben)!.Affinity == 12 && Of(At(again, 150), Ada, Ben)!.Affinity == 11, $"A hundred ticks for the first point: {Text(Of(again, Ada, Ben))}");
     }
 
     // Two who suit each other get closer in the same time, and two who don't get on each other's nerves.
@@ -635,7 +675,7 @@ internal static class RelationsContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { Fades, LikeCounting, TimeTogetherCounts, ItIsOneNumber, WhoSuitsWhom, HowItStarts, Reasons, FriendsComeAbout, AnyStep, HistoryAgain, WithoutRules, WrongCalls, TheyKnowEachOther, EachWithItsOwnClock, WhatTheyThinkThen, AnEveningIsMoreThanPoints, WithoutTheMap, BrokenSaves }) scene(directory);
+        foreach (var scene in new[] { Fades, LikeCounting, TimeTogetherCounts, ItIsOneNumber, BackToNeutral, WhoSuitsWhom, HowItStarts, Reasons, FriendsComeAbout, AnyStep, HistoryAgain, WithoutRules, WrongCalls, TheyKnowEachOther, EachWithItsOwnClock, WhatTheyThinkThen, AnEveningIsMoreThanPoints, WithoutTheMap, BrokenSaves }) scene(directory);
         Console.WriteLine("PASS: #441 relations change with time");
     }
 }
