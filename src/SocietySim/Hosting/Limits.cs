@@ -68,6 +68,7 @@ public sealed partial class EngineSession
         var all = new List<LimitUse>();
         if (behavior != null) all.AddRange(behavior.Limits());
         if (deliberation != null) all.Add(deliberation.ReadingLimit());
+        if (social != null) all.Add(social.RuleChanges());
         if (affect != null) all.AddRange(affect.Limits());
         if (skills != null) all.AddRange(skills.Limits());
         if (commerce != null) all.AddRange(commerce.Limits());

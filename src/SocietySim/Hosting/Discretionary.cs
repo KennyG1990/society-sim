@@ -14,6 +14,9 @@ public sealed record DiscretionaryPolicy(
     string[]? GatheringTags = null,
     bool AllowExplore = false)
 {
+    /// <summary>How many percent of their affinity count when somebody decides whom to visit. 50 if left out.</summary>
+    public int? AffinityWeight { get; init; }
+
     public bool Equals(DiscretionaryPolicy? other) =>
         other is not null &&
         Enabled == other.Enabled &&
@@ -27,6 +30,7 @@ public sealed record DiscretionaryPolicy(
         MaxPeerResentment == other.MaxPeerResentment &&
         MinStockReserve == other.MinStockReserve &&
         AllowExplore == other.AllowExplore &&
+        AffinityWeight == other.AffinityWeight &&
         (GatheringTags == null
             ? other.GatheringTags == null
             : other.GatheringTags != null && GatheringTags.SequenceEqual(other.GatheringTags, StringComparer.Ordinal));
@@ -45,6 +49,7 @@ public sealed record DiscretionaryPolicy(
         hash.Add(MaxPeerResentment);
         hash.Add(MinStockReserve);
         hash.Add(AllowExplore);
+        hash.Add(AffinityWeight);
         if (GatheringTags != null)
             foreach (var tag in GatheringTags) hash.Add(tag, StringComparer.Ordinal);
         return hash.ToHashCode();
@@ -218,6 +223,7 @@ internal sealed partial class Behavior
                 policy.MinPeerTrust is >= 0 and <= 100 &&
                 policy.MinPeerAffinity is >= -100 and <= 100 &&
                 policy.MaxPeerResentment is >= 1 and <= 100 &&
+                policy.AffinityWeight is null or >= 0 and <= 1_000 &&
                 policy.MinStockReserve is >= 0 and <= 1_000_000,
             "Invalid discretionary policy bounds.");
         var tags = NormalizeSiteTags(policy.GatheringTags, restoring);
@@ -331,7 +337,7 @@ internal sealed partial class Behavior
             return true;
         if (society != null)
         {
-            var sig = society.RelationshipSignals(actorId, peerId);
+            var sig = society.RelationshipSignals(actorId, peerId, tick);
             if (sig.Ostracized || sig.Rivalry || sig.Trust < policy.MinPeerTrust || sig.Affinity < policy.MinPeerAffinity)
                 return true;
         }
@@ -867,6 +873,7 @@ internal sealed partial class Behavior
                                     LastDiscretionaryTick = tick
                                 }
                             };
+                            society?.SpendTime(id, peerId, tick);
                             DiscretionaryDelta?.Invoke(tick, "discretionaryCompleted", id, mind.Place, "socialVisit", peerId, active.Score);
                             if (society != null && society.Talks(id) && society.Talks(peerId) &&
                                 NetworkTransit?.Invoke(id) != true && NetworkTransit?.Invoke(peerId) != true &&
@@ -1154,8 +1161,8 @@ internal sealed partial class Behavior
                     Level(l, tick + route.Distance + policy.DwellTicks) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
                     continue;
 
-                var sig = society?.RelationshipSignals(id, peerId) ?? (50, 0, false, false, 0);
-                long baseScore = Math.Max(10L, sig.Trust + sig.Affinity / 2);
+                var sig = society?.RelationshipSignals(id, peerId, tick) ?? (50, 0, false, false, 0);
+                long baseScore = Math.Max(10L, sig.Trust + (policy.AffinityWeight is int weight ? sig.Affinity * weight / 100 : sig.Affinity / 2));
                 long weighted = baseScore * policy.SocialWeight / 100L;
                 int affectBps = 10_000 + (morale - 50) * 30 - resentment * 40;
                 if (sig.Trust >= 65 && (stress + grief) > 0) affectBps += (stress + grief) * 20;

@@ -596,7 +596,11 @@ public sealed partial class EngineSession : IDisposable
         identities = nextIds;
         behavior = nextBehavior;
         social = nextSocial;
-        if (social != null) social.Recorded = contests;
+        if (social != null)
+        {
+            social.Recorded = contests;
+            social.LeaningOf = nextBehavior == null ? null : nextBehavior.LeaningOf;
+        }
         if (social != null)
         {
             social.NormImpact = coalitions == null ? null : coalitions.NormImpact;
@@ -641,7 +645,7 @@ public sealed partial class EngineSession : IDisposable
                 EmitSocialExchange(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId,isPrivate);
             behavior.ResolveIdentity=actorId=>identities?.Resolve(new(ActorId:actorId));
         }
-        if (behavior!=null) behavior.ParkedRelationships=social==null && image.Social?.Events.Length>0;
+        if (behavior!=null) behavior.ParkedRelationships=social==null && (image.Social?.Events.Length>0 || image.Social?.Relations?.Together!=null);
         if (behavior != null) behavior.Planner = deliberation;
         if (behavior != null) behavior.Coordinator = cooperation == null ? null : this;
         if (behavior != null) behavior.AffectBias = affect == null ? null : affect.ScoreMultiplierBps;
@@ -895,7 +899,7 @@ public sealed partial class EngineSession : IDisposable
     private static long SocialImageTick(SocialImage? img) =>
         img == null ? 0 : Math.Max(
             MaxTickOrZero(img.Events, e => e.Tick),
-            MaxTickOrZero(img.Announcements, a => a.Tick));
+            Math.Max(MaxTickOrZero(img.Announcements, a => a.Tick), MaxTickOrZero(img.Relations?.Together, s => s.Last)));
     private long SocialNow => Math.Max(Math.Max(behavior?.Now ?? image.Behavior?.Tick ?? 0, social?.Tick ?? 0),
         Math.Max(
             Math.Max(institution?.Tick ?? image.Institution?.Entries.LastOrDefault()?.Act.Tick ?? 0,
@@ -1145,12 +1149,12 @@ public sealed partial class EngineSession : IDisposable
             throw new ArgumentException("Release facility staff and enrollment roles before leaving group.");
         if (e.Kind=="exit" && network.Outstanding(e.ActorId)) throw new ArgumentException("Resolve outstanding promises first.");
         if (e.Kind is "instruct" or "tell" or "lie" or "help" or "deception" or "promise" or "kept" or "broken" or "contest" or "rival" ||
-            (e.Other != null && e.Kind is not ("expose" or "courier")))
+            (e.Other != null && e.Kind is not ("expose" or "courier" or "bond")))
         {
             if (NetworkInTransit(e.ActorId) || (e.Other != null && NetworkInTransit(e.Other)))
                 throw new ArgumentException("In-transit participant cannot hold local social contact.");
         }
-        if (e.Other != null && e.Kind != "expose") CheckPositionProvider(e.ActorId,e.Other);
+        if (e.Other != null && e.Kind is not ("expose" or "bond")) CheckPositionProvider(e.ActorId,e.Other);
         CheckLatestCommitment(e.Tick);
         if (e.Kind == "exit" && e.Tick < CommandTick)
             throw new ArgumentException("Social exit predates existing command history.");
@@ -1195,7 +1199,7 @@ public sealed partial class EngineSession : IDisposable
         bool applied = network.Apply(e,identities!,behavior,entryKnown:entryKnown);
         if (applied && whereabouts != null) behavior!.NoteChanges(whereabouts, identities!.ActorIds);
         // Those who are at a place have told each other already. This is for people who aren't on the map.
-        if (applied && e.Other != null && e.Kind is not ("expose" or "courier")) behavior?.ShareNews([e.ActorId, e.Other]);
+        if (applied && e.Other != null && e.Kind is not ("expose" or "courier" or "bond")) behavior?.ShareNews([e.ActorId, e.Other]);
         if (applied && e.Kind == "expose" && affect != null && !Departed(e.ActorId))
         {
             bool autoApplied = affect.Record(
