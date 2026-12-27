@@ -73,9 +73,9 @@ internal sealed partial class Behavior
         return paths;
     }
 
-    private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, bool includeGoals=false, bool includeRights=false)
+    private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, bool includeGoals=false, bool includeRights=false, Participant? evalActor=null)
     {
-        var actor = actors[identity.ActorId];
+        var actor = evalActor ?? actors[identity.ActorId];
         bool careful = includeRights && !includeGoals && hazards.Count > 0 && AnyActiveHazards();
         foreach (var liked in routes)
         {
@@ -369,7 +369,7 @@ internal sealed partial class Behavior
 
     private (Plan? Best, Plan? Now) PlanForNeeds(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
         List<Route> routes, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore) =>
-        Search(mind, actor, Options(mind, identity, known, routes, includeRights: agreements.Count > 0), known, mind.Goals == null ? null : later, hazardActive, hereHazardScore);
+        Search(mind, actor, Options(mind, identity, known, routes, includeRights: agreements.Count > 0, evalActor: actor), known, mind.Goals == null ? null : later, hazardActive, hereHazardScore);
 
     // What the best thing for a need is worth while it waits for a later commitment, otherwise 0. An order or a return worth
     // less waits as well, so it's no reason to get up either.
@@ -411,7 +411,7 @@ internal sealed partial class Behavior
     private HashSet<string> PromisedSoon(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, long hereHazardScore)
     {
         if (mind.Goals == null || !actor.Levels.Any(l => Level(identity.ActorId, l, tick) == 0)) return [];
-        var seen = Survey(mind, identity, known, routes);
+        var seen = Survey(mind, identity, known, routes, actor);
         if (seen.Soon is { } before && before.Here == hereHazardScore) return before.Needs;
         var soon = new HashSet<string>(StringComparer.Ordinal);
         bool danger = hazards.Count > 0 && AnyActiveHazards();
@@ -460,7 +460,7 @@ internal sealed partial class Behavior
         // What has never worked for them doesn't keep them from looking for something else (#501). It stays in the running, by what they expect of it.
         bool second = false;
         Dictionary<string, Route>? onward = null;
-        foreach (var opt in Options(mind, identity, known, routes, includeRights: agreements.Count > 0))
+        foreach (var opt in Options(mind, identity, known, routes, includeRights: agreements.Count > 0, evalActor: actor))
         {
             bool failed = NeverWorked(mind, opt.Rule, opt.Target);
             second = second || !failed && opt.Rule.ActionId == plan?.FollowUp && CanFollow(actor, plan.First, opt, known, hazardActive, onward ??= Routes(plan.First.Route.Place, known, id).ToDictionary(r => r.Place, StringComparer.Ordinal));
@@ -757,7 +757,7 @@ internal sealed partial class Behavior
         if (plan is { First.Route: { Distance: > 0 } first } && mind.Place != mind.Profile.Home && bigger.Worth > Leaves(plan) && StepBack(first.Place, bigger.Place)) forGoal = plan = null;
         if (mind.Goals!=null)
         {
-            var options=Options(mind,identity,known,routes,true);
+            var options=Options(mind,identity,known,routes,true,evalActor:actor);
             plan=Arbitrate(ref mind,actor,options,plan,known,hazardActive,hereHazardScore,identity,Later,routes);
         }
         Route? carryingRoute=null;
@@ -864,7 +864,7 @@ internal sealed partial class Behavior
             var ways=mind.WaitsAt?.Roads is {} old ? With(known,old) : known;
             var choice=FindWork(mind,b,identity,ways,ReferenceEquals(ways,known) ? routes : Routes(mind.Place,ways,id),out string blocker,shortages:required,dares:worthTheWay,times:times,initialLevels:actor.Levels);
             // Neither does an order.
-            if (choice!=null && !KeepsFrom(lunch,value,mind,b,identity,choice,times,ways,ReferenceEquals(ways,known) ? routes : Routes(mind.Place,ways,id))) waiting=waitingNeed;
+            if (choice!=null && !KeepsFrom(lunch,value,mind,b,identity,choice,times,ways,ReferenceEquals(ways,known) ? routes : Routes(mind.Place,ways,id),actor.Levels)) waiting=waitingNeed;
             // Work ends a visit even while it can't start. Otherwise the order interrupts the same visit again and again (#391).
             string workReason=b.ShortageTicketId!=null ? "shortage" : "order";
             if (blocker=="capacityHeld" && b.Deposit==null && assetOffer==null)
@@ -878,7 +878,7 @@ internal sealed partial class Behavior
             if (choice==null && plan==null && waiting==0 && required.Count>0)
             {
                 blockedOrderNeeds = required;
-                plan=Search(mind,actor,Options(mind,identity,known,routes,includeRights:agreements.Count>0).Where(o=>
+                plan=Search(mind,actor,Options(mind,identity,known,routes,includeRights:agreements.Count>0,evalActor:actor).Where(o=>
                     o.Rule.Effects.Any(e=>e.Delta>0 && required.Contains(e.NeedId))),known,hazardActive,hereHazardScore);
             }
             if (assetOffer != null && (plan != null || HoldsBack(assetOffer) > 0) && assetOffer.Score <= Math.Max(plan?.Value ?? 0, HoldsBack(assetOffer)))
@@ -1288,8 +1288,11 @@ internal sealed partial class Behavior
                 : exploreNeedId != null ? "explore"
                 : route.Place == mind.Profile.Home ? "return"
                 : "explore";
-            string? walkRef = discretionaryWalk ? mind.Discretionary?.Active?.Kind : (exploreNeedId ?? searchGoalId ?? key ?? (mind.Choice?.Tick == tick ? mind.Choice.GoalId : null));
-            choiceKey = new("walk:" + purpose, plan?.First.Rule.ActionId, plan?.First.Rule.Version ?? 0, plan?.First.Target.TargetId, route.Place, walkRef);
+            var discActive = discretionaryWalk ? mind.Discretionary?.Active : null;
+            string? walkAction = discActive?.ActionId ?? plan?.First.Rule.ActionId;
+            string? walkTarget = discActive?.TargetId ?? discActive?.PeerActorId ?? plan?.First.Target.TargetId;
+            string? walkRef = discActive != null ? discActive.Kind : (exploreNeedId ?? searchGoalId ?? key ?? (mind.Choice?.Tick == tick ? mind.Choice.GoalId : null));
+            choiceKey = new("walk:" + purpose, walkAction, plan?.First.Rule.Version ?? 0, walkTarget, route.Place, walkRef);
             if (dryRun) return mind;
             if (decisiveTraits != null)
                 mind = mind with { Choice = (mind.Choice?.Tick == tick ? mind.Choice : new(tick, purpose, exploreNeedId ?? searchGoalId)) with { TraitIds = decisiveTraits } };

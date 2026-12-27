@@ -253,7 +253,7 @@ internal sealed partial class Behavior
     internal bool HasAnyFamilyPreference(string actorId) =>
         actorInclinationFamilies.ContainsKey(actorId) ||
         actorExperienceFamilies.ContainsKey(actorId) ||
-        (Traits != null && Traits.HasAnyFamilyModifier(actorId) && !(traitCfActor == actorId && traitCfIgnoreAll));
+        (Traits != null && Traits.HasEffectiveFamilyModifier(actorId) && !(traitCfActor == actorId && traitCfIgnoreAll));
 
     internal bool HasFamilySignal(string actorId, string? family) =>
         family != null &&

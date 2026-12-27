@@ -439,6 +439,7 @@ internal sealed partial class Behavior
 
     private bool HasActionableSustainedOrder(
         Mind m,
+        Participant actor,
         int ruleImportance,
         ActorIdentity identity,
         Dictionary<string, Sighting> known,
@@ -453,8 +454,8 @@ internal sealed partial class Behavior
         if (batch.Order.Importance < ruleImportance) return false;
         long orderScore = OrderValue(m, identity, batch);
         var times = new OrderTimes();
-        return FindWork(m, batch, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, orderScore, hereHazardScore) : null, times: times) is { } work &&
-            orderScore > waiting() && !KeepsFrom(lunch(), orderScore, m, batch, identity, work, times, known, routes);
+        return FindWork(m, batch, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, orderScore, hereHazardScore) : null, times: times, initialLevels: actor.Levels) is { } work &&
+            orderScore > waiting() && !KeepsFrom(lunch(), orderScore, m, batch, identity, work, times, known, routes, actor.Levels);
     }
 
     private string? FindDueSustainedObligation(Mind m, int ruleImportance, ActorIdentity? identity)
@@ -513,7 +514,7 @@ internal sealed partial class Behavior
                 plan = Extend(ref probe, actor, identity, known, routes, plan, Later, hazardActive, hereHazardScore);
             wants |= active;
         }
-        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later, routes);
+        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true, evalActor: actor), plan, known, hazardActive, hereHazardScore, identity, Later, routes);
         if (plan != null && probe.Choice?.Reason == "commitment" &&
             probe.Choice.GoalId is string cgId &&
             probe.Goals?.FirstOrDefault(g => g.Rule.GoalId == cgId)?.Rule is { } cgRule &&
@@ -531,7 +532,7 @@ internal sealed partial class Behavior
             var choice = FindWork(probe, b, identity, known, routes, out _, shortages: required, dares: hazardActive ? way => HazardAllows(way, value, hereHazardScore) : null, initialLevels: actor.Levels);
             if (choice == null && required.Count > 0)
             {
-                plan = Search(probe, actor, Options(probe, identity, known, routes, includeRights: agreements.Count > 0)
+                plan = Search(probe, actor, Options(probe, identity, known, routes, includeRights: agreements.Count > 0, evalActor: actor)
                     .Where(o => o.Rule.Effects.Any(e => e.Delta > 0 && required.Contains(e.NeedId))), known, hazardActive, hereHazardScore);
             }
         }
@@ -712,7 +713,7 @@ internal sealed partial class Behavior
             softReason = "obligation";
         else if (FindActionableSustainedAsset(m, ids, known, routes, rule.Importance, hazardActive, hereHazardScore, Waiting, Lunch) != null)
             softReason = "borrowedAsset";
-        else if (HasActionableSustainedOrder(m, rule.Importance, identity, known, routes, hazardActive, hereHazardScore, Waiting, Lunch))
+        else if (HasActionableSustainedOrder(m, actor, rule.Importance, identity, known, routes, hazardActive, hereHazardScore, Waiting, Lunch))
             softReason = "order";
         else if (elapsed >= rule.MinDuration && IsSustainedRecovered(rule, actor, tick))
             softReason = "recovered";

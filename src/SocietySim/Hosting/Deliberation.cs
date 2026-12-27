@@ -201,6 +201,7 @@ internal sealed partial class Behavior
         internal long Walked { get; init; }
         // When they left the last roof.
         internal long LeftAt { get; init; }
+        internal bool TraitWidened { get; init; }
     }
 
     // What someone has set off for, and what it was worth to them then.
@@ -234,7 +235,7 @@ internal sealed partial class Behavior
             return fallback;
         }
         var hint=Planner!.Advice(identity.ActorId,tick,this);
-        var available=Options(mind,identity,known,routes);
+        var available=Options(mind,identity,known,routes,evalActor:actor);
         var options=hint==null ? available.Take(16).OrderByDescending(o=>o.Rule.ActionId==goal.Suggestion).ToArray()
             : available.OrderByDescending(o=>o.Rule.ActionId==hint.ActionId).Take(16).ToArray();
         // In danger, what they came for is always among what they think about.
@@ -276,7 +277,7 @@ internal sealed partial class Behavior
         LevelState[]? After(LevelState[] levels,ActionRule rule,long end) =>
             Array.Exists(rule.Effects,e=>e.Delta>0 && Level(actor.ActorId,levels.First(l=>l.NeedId==e.NeedId),end)<needs[e.NeedId].Capacity) ? ApplyNeedEffects(actor.ActorId,levels,rule.Effects,end) : null;
         // What an action comes to if they take this way to it. Nothing if they can't do it by then or it's no use to them.
-        Move? By(Route way,Option o,LevelState[] levels,long[] missing,long at,string place,int depth,long cost,Option? first,string? follow,long prefBps,long danger,bool open,long walked,long since)
+        Move? By(Route way,Option o,LevelState[] levels,long[] missing,long at,string place,int depth,long cost,Option? first,string? follow,long prefBps,long danger,bool open,long walked,long since,bool traitWidened)
         {
             int distance=way.Distance;
             bool stays=distance==0 && place==here && first is null or { Route.Distance: 0 };
@@ -312,17 +313,19 @@ internal sealed partial class Behavior
             score+=highest;
             if (score > 0 && AffectBias != null)
                 score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(identity.ActorId, o.Rule, tick) / 10_000));
-            bool traitPrefActive = Traits != null &&
+            bool stepHasTrait = o.Rule.Family is string tf && Traits != null &&
                 !(traitCfActor == identity.ActorId && traitCfIgnoreAll) &&
-                Traits.HasAnyFamilyModifier(identity.ActorId, traitCfActor == identity.ActorId ? traitCfIgnoreSingle : null);
+                Traits.EffectiveFamilyPreferenceBps(identity.ActorId, tf,
+                    ignoreSingle: traitCfActor == identity.ActorId ? traitCfIgnoreSingle : null) != TraitsBook.NeutralBps;
+            bool nextTraitWidened = traitWidened || stepHasTrait;
             int stepBps = o.Rule.Family is string actFam
                 ? FamilyPreferenceBps(identity.ActorId, actFam, tick)
                 : 10_000;
             long nextPrefBps = prefBps == 10_000 && stepBps == 10_000
                 ? 10_000L
                 : Math.Clamp(prefBps * stepBps / 10_000L,
-                    traitPrefActive ? TraitsBook.MinPreferenceBps : 3_500L,
-                    traitPrefActive ? TraitsBook.MaxPreferenceBps : 20_000L);
+                    nextTraitWidened ? TraitsBook.MinPreferenceBps : 3_500L,
+                    nextTraitWidened ? TraitsBook.MaxPreferenceBps : 20_000L);
             if (score > 0 && nextPrefBps != 10_000L)
                 score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * nextPrefBps / 10_000));
             var head=first ?? o;
@@ -330,12 +333,12 @@ internal sealed partial class Behavior
             // Learn from failures, but do not credit a familiar first step with
             // more than the full utility of all its unexecuted successors.
             long value=Math.Min(score,Expected(history,head,score));
-            var move=new Move(way,next,left,end,expense,value,head,depth==1 ? o.Rule.ActionId : follow,winner,nextPrefBps,worst,o,false) { Open=open,Walked=walked,LeftAt=since };
+            var move=new Move(way,next,left,end,expense,value,head,depth==1 ? o.Rule.ActionId : follow,winner,nextPrefBps,worst,o,false) { Open=open,Walked=walked,LeftAt=since,TraitWidened=nextTraitWidened };
             return hazardActive ? move with { Fits=value>0 && HazardAllows(way with { Danger=worst,Distance=stays ? 0 : (int)Math.Max(1,walked),Open=open },value,hereHazardScore,head.Route) && InTime(move) } : move;
         }
         bool InTime(Move move) => MayStart(ahead,move.Value,move.Way.Place,move.End-move.Option.Rule.Duration,move.Option.Rule.Duration,
             [.. move.Next.Select((l,i)=>new NeedEffect(l.NeedId,Level(actor.ActorId,l,move.End)-Level(actor.ActorId,actor.Levels[i],move.End)))],known,actor);
-        void Explore(LevelState[] levels, long[] missing, long at, string place, int depth, long cost, Option? first, string? follow, long prefBps = 10_000, long danger = 0, bool open = false, long walked = 0, long? since = null)
+        void Explore(LevelState[] levels, long[] missing, long at, string place, int depth, long cost, Option? first, string? follow, long prefBps = 10_000, long danger = 0, bool open = false, long walked = 0, long? since = null, bool traitWidened = false)
         {
             if (depth>=goal.Depth || expanded>=goal.Budget) return;
             if (!ways.TryGetValue(place,out var paths))
@@ -359,7 +362,7 @@ internal sealed partial class Behavior
                 Move? move=null;
                 foreach (var way in Ways(liked,place,known,identity.ActorId,hazardActive))
                 {
-                    if (By(way,o,levels,missing,at,place,depth,cost,first,follow,prefBps,danger,open,walked,since??tick) is not {} by) continue;
+                    if (By(way,o,levels,missing,at,place,depth,cost,first,follow,prefBps,danger,open,walked,since??tick,traitWidened) is not {} by) continue;
                     if (move==null || by.Fits || start>=round && by.Way.Distance<move.Way.Distance) move=by;
                     if (by.Fits) break;
                 }
@@ -374,7 +377,7 @@ internal sealed partial class Behavior
                 }
                 used[id]=prior+o.Rule.Units;
                 cursor=atNode+1;
-                Explore(move.Next,move.Left,move.End,o.Route.Place,depth+1,move.Expense,move.Head,move.Follow,move.Preference,move.Danger,move.Open,move.Walked,move.LeftAt);
+                Explore(move.Next,move.Left,move.End,o.Route.Place,depth+1,move.Expense,move.Head,move.Follow,move.Preference,move.Danger,move.Open,move.Walked,move.LeftAt,move.TraitWidened);
                 used[id]=prior;
                 if (expanded>=goal.Budget) return;
             }

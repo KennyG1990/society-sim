@@ -785,7 +785,7 @@ internal sealed partial class Behavior
             // Most tickets can be ruled out without a plan: the work alone takes too long, or together with the way to where it goes.
             long least = LeastWork(b) + (CanHurry(actorId) ? 0 : ActiveShortageEndpoints(st).Select(ep => routes!.FirstOrDefault(r => r.Place == ep.SiteId)?.Distance ?? 0).DefaultIfEmpty(0).Min());
             if (lunch!.All.Any(l => worth <= l.Value && tick + least >= l.Latest)) return true;
-            return KeepsFrom(lunch, worth, mind, b, identity, FindWork(mind, b, identity, known!, routes!, out _, times: times, initialLevels: initialLevels), times, known!, routes!);
+            return KeepsFrom(lunch, worth, mind, b, identity, FindWork(mind, b, identity, known!, routes!, out _, times: times, initialLevels: initialLevels), times, known!, routes!, initialLevels);
         }
 
         bool hasPref = HasAnyFamilyPreference(actorId);

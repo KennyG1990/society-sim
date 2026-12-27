@@ -347,7 +347,7 @@ internal sealed partial class Behavior
 
     private Dictionary<string,Help> WhenItHelps(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes)
     {
-        var seen=Survey(m,identity,known,routes);
+        var seen=Survey(m,identity,known,routes,actor);
         if (seen.Helps is { } before) return before;
         var helps=actor.Levels.Where(l=>Level(actor.ActorId,l,tick)==0).ToDictionary(l=>l.NeedId,_=>new Help(),StringComparer.Ordinal);
         bool danger=hazards.Count>0 && AnyActiveHazards();
@@ -405,12 +405,12 @@ internal sealed partial class Behavior
         lunch!=null && lunch.All.Any(l=>worth<=l.Value && !(way!=null && done is {} end && StillWaits(l,way,worth,known) && LeavesTimeFor(l,end.Site,tick,known,worth,end.At-tick)));
 
     // The same for an order. If they have to collect it first, it counts from there when they'd be done with all of it.
-    private bool KeepsFrom(Appointment? lunch,long worth,Mind m,BatchState b,ActorIdentity actor,Offer? work,OrderTimes times,Dictionary<string,Sighting> known,List<Route> routes)
+    private bool KeepsFrom(Appointment? lunch,long worth,Mind m,BatchState b,ActorIdentity actor,Offer? work,OrderTimes times,Dictionary<string,Sighting> known,List<Route> routes,LevelState[]? initialLevels=null)
     {
         if (lunch==null || worth>lunch.Value) return false;
         var way=work?.Path ?? routes.FirstOrDefault(r=>r.Place==b.Deposit?.SiteId);
         if (b.Deposit!=null && times.Done==null && way!=null)
-            FindWork(m,b with { Deposit=null,Pickup=null },actor,known,Routes(way.Place,known,b.Holder),out _,times:times,then:new(way.Place,tick+way.Distance+1,actors[b.Holder].Levels,[],true));
+            FindWork(m,b with { Deposit=null,Pickup=null },actor,known,Routes(way.Place,known,b.Holder),out _,times:times,then:new(way.Place,tick+way.Distance+1,initialLevels ?? actors[b.Holder].Levels,[],true));
         return KeepsFrom(lunch,worth,way,times.Done,known);
     }
 
@@ -426,17 +426,17 @@ internal sealed partial class Behavior
     }
 
     // Everything they know of. What they've promised is compared with it for every place where they could do it, so it's only put together once for each decision.
-    private sealed class Overview(GoalState[] goals,Dictionary<string,Sighting> known,List<Route> routes,long at,Option[] all)
+    private sealed class Overview(GoalState[] goals,Dictionary<string,Sighting> known,List<Route> routes,long at,Option[] all,Participant? evalActor)
     {
         internal readonly Option[] All=all;
         internal readonly Dictionary<(string,string,int),long> Earliest=[];
         internal (long Here,HashSet<string> Needs)? Soon;
         internal Dictionary<string,Help>? Helps;
-        internal bool IsFor(Mind m,Dictionary<string,Sighting> now,List<Route> ways,long tick) => ReferenceEquals(goals,m.Goals) && ReferenceEquals(known,now) && ReferenceEquals(routes,ways) && at==tick;
+        internal bool IsFor(Mind m,Dictionary<string,Sighting> now,List<Route> ways,long tick,Participant? actor) => ReferenceEquals(goals,m.Goals) && ReferenceEquals(known,now) && ReferenceEquals(routes,ways) && at==tick && ReferenceEquals(evalActor,actor);
     }
     private Overview? overview;
-    private Overview Survey(Mind m,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) => overview?.IsFor(m,known,routes,tick)==true ? overview
-        : overview=new(m.Goals!,known,routes,tick,[..Options(m,identity,known,routes,true)]);
+    private Overview Survey(Mind m,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,Participant? evalActor=null) => overview?.IsFor(m,known,routes,tick,evalActor)==true ? overview
+        : overview=new(m.Goals!,known,routes,tick,[..Options(m,identity,known,routes,true,evalActor:evalActor)],evalActor);
 
     // Whoever does it as soon as they get there would miss the window in which they've promised it: they'd be busy when it opens or only arrive then, with no
     // time for it afterwards. With nothing left just before each window they'd miss it every time.
@@ -458,7 +458,7 @@ internal sealed partial class Behavior
     // When they could begin what they've promised. There's no point in waiting if they'd be too late everywhere, unless something else helps them until then.
     private long Earliest(Mind m,Participant actor,ActionRule rule,GoalState g,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes)
     {
-        var seen=Survey(m,identity,known,routes);
+        var seen=Survey(m,identity,known,routes,actor);
         var key=(g.Rule.GoalId,rule.ActionId,rule.Version);
         if (seen.Earliest.TryGetValue(key,out long earliest)) return earliest;
         var needed=rule.Effects.Where(e=>HelpsAtZero(actor,[e])).Select(e=>e.NeedId).ToArray();

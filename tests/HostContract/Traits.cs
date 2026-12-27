@@ -788,9 +788,11 @@ internal static class TraitsContract
             long batch = 0;
             AdvanceExact(s, 0, ref batch);
             var aMind = s.ReadAutonomy(new("a")).Actor!;
-            Require(aMind.Step?.Work?.OrderId == "o-work" || aMind.Choice?.GoalId == "o-work" ||
-                s.OrderStatus(new("o-work")).Holder == "a",
-                $"Expected artisan trait to claim/operate o-work without dryRun crash, got step={aMind.Step}, choice={aMind.Choice}.");
+            Require((aMind.Step?.Work?.OrderId == "o-work" || aMind.Choice?.GoalId == "o-work" ||
+                s.OrderStatus(new("o-work")).Holder == "a") &&
+                aMind.Choice?.TraitIds?.SequenceEqual(["artisan"]) == true &&
+                aMind.Step?.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "artisan") == true,
+                $"Expected artisan trait to claim/operate o-work with trait attribution without dryRun crash, got step={aMind.Step}, choice={aMind.Choice}.");
         }
 
         // 1b. Released/deposited shortage batch (Unclaimed = true in batches) evaluated via OnceTheirs + traits (Finding 1).
@@ -808,7 +810,7 @@ internal static class TraitsContract
                 new("step1", "raw", "mid", 1) { Family = "workshop" },
                 new("step2", "mid", "done", 1, Capability: "craft") { Family = "workshop" }
             ]));
-            s.DefineProcedure(new("haulWork", 1, [new("haul", "raw", "done", 1) { Family = "hauling" }]));
+            s.DefineProcedure(new("haulWork", 1, [new("haul", "raw", "done", 1, Capability: "craft") { Family = "hauling" }]));
             s.BindActor(new("b", "b", "worker", Capabilities: ["witness"]));
             s.BindActor(new("b2", "b2", "worker", Tags: ["craft"], Capabilities: ["witness"]));
             s.AddNeed(new("b", "food", 95));
@@ -833,8 +835,12 @@ internal static class TraitsContract
                 "Expected released partial ReleaseShortageOrder.");
             s.PostShortageOrder(new("t-alt", "o-alt", "sub4", 1, "raw", "haulWork", 1, "done", "mill", "ops", 60, Importance: 60));
             AdvanceExact(s, 2, ref batch);
-            Require(s.OrderStatus(new("o-rel")).Holder == "b2" || s.ReadAutonomy(new("b2")).Actor!.Choice?.GoalId == "o-rel",
-                $"Expected artisan b2 to evaluate OnceTheirs on released Unclaimed shortage without dryRun mismatch: rel={s.OrderStatus(new("o-rel"))}, b={s.ReadAutonomy(new("b")).Actor!.Choice}/{s.ReadAutonomy(new("b")).Actor!.Step}, b2={s.ReadAutonomy(new("b2")).Actor!.Choice}/{s.ReadAutonomy(new("b2")).Actor!.Step}.");
+            var b2Mind = s.ReadAutonomy(new("b2")).Actor!;
+            Require(s.OrderStatus(new("o-alt")).Holder == null &&
+                (s.OrderStatus(new("o-rel")).Holder == "b2" || b2Mind.Choice?.GoalId == "o-rel") &&
+                b2Mind.Choice?.TraitIds?.SequenceEqual(["artisan"]) == true &&
+                b2Mind.Step?.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "artisan") == true,
+                $"Expected artisan b2 to evaluate OnceTheirs over o-alt on released Unclaimed shortage with artisan attribution: altHolder={s.OrderStatus(new("o-alt")).Holder}, rel={s.OrderStatus(new("o-rel"))}, b2={b2Mind.Choice}/{b2Mind.Step}.");
         }
 
         // 2. socialVisit dwell completion + traits must NOT multiply Social.SpendTime or SocialExchangeDelta during dryRun (Finding 2).
@@ -1168,6 +1174,174 @@ internal static class TraitsContract
             Require(alice.Choice!.TraitIds?.SequenceEqual(["calm_boost"]) == true &&
                 alice.Step!.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "calm_boost") == true,
                 $"Expected walkRef fallback to attribute calm_boost when sustainedSeek goalId changed at same site, got choice={alice.Choice}, attr={alice.Step?.Attribution}.");
+        }
+
+        // R2-1. Drain-rate trait drives food to 0 at tick=1 while counterfactual sees stale actors[id] > 0 alongside rest == 0 -> no KeyNotFoundException in WorthTheWait.
+        {
+            string slot = Path.Combine(root, "reg-r2-options-evalactor.sim");
+            var mf = Manifest("reg-r2-options-evalactor", ["behavior"], ["habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 2, 10));
+            s.DefineNeed(new("rest", 100, 1, 5));
+            s.DefineResource(new("bell", 10));
+            s.DefineResource(new("bread", 50));
+            s.DefineResource(new("slot", 20));
+            s.DefineAction(new("ring", 1, "bell", 1, 1, [new("food", 50)]));
+            s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 30)]));
+            s.DefineAction(new("nap", 1, "slot", 1, 1, [new("rest", 30)]));
+            s.SupplyTarget(new("bell-1", "bell", 5, 1));
+            s.SupplyTarget(new("bakery", "bread", 20, 1));
+            s.SupplyTarget(new("cot", "slot", 10, 1));
+            s.SetupAutonomy(new([new("hub", [], ["bell-1", "bakery", "cot"])], Execution: "host")
+            {
+                AttributeCauses = true
+            });
+            s.BindActor(new("a", "a", "person"));
+            s.AddNeed(new("a", "food", 3));
+            s.AddNeed(new("a", "rest", 1));
+            s.DefineTrait(new("fast_burn", NeedModifiers: [new("food", DrainBps: 20_000)]));
+            s.SetTraits(new("a", ["fast_burn"]));
+            s.EnrollActor(new("a", "hub", Threshold: 1, Importance: 10));
+            Require(s.SetCommitment(new("a", "meal-prom", "guild", 1, "ring", 3, 5, 80, "bell-1")),
+                "SetCommitment failed.");
+
+            long batch = 0;
+            AdvanceExact(s, 1, ref batch);
+            var aView = s.ReadAutonomy(new("a")).Actor!;
+            Require(aView.Step != null, $"Expected valid step at tick 1 without KeyNotFoundException, got {aView}.");
+        }
+
+        // R2-2. Deposited order + NeedDrainBps trait + lunch commitment exercises KeepsFrom(..., initialLevels: actor.Levels).
+        {
+            string slot = Path.Combine(root, "reg-r2-deposit-keepsfrom.sim");
+            var mf = Manifest("reg-r2-deposit-keepsfrom", ["behavior"], ["habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("energy", 100, 10, 1));
+            s.DefineNeed(new("food", 100, 1, 1));
+            s.DefineResource(new("bell", 10));
+            s.DefineAction(new("ring", 1, "bell", 1, 1, [new("food", 60)]));
+            s.SupplyTarget(new("bell-1", "bell", 5, 1));
+            s.SetupAutonomy(new([new("hub", ["mill"], ["bell-1"]), new("mill", ["hub"], [])], Execution: "host")
+            {
+                AttributeCauses = true
+            });
+            s.DefineProcedure(new("cook", 1, [new("bake", "raw", "done", 1, Effects: [new("energy", -30)])]));
+            s.BindActor(new("a", "a", "worker", Capabilities: ["witness"]));
+            s.AddNeed(new("a", "energy", 75));
+            s.AddNeed(new("a", "food", 2));
+            s.DefineTrait(new("fast_burn", NeedModifiers: [new("energy", DrainBps: 20_000)]));
+            s.SetTraits(new("a", ["fast_burn"]));
+            s.EnrollActor(new("a", "hub", Threshold: 1, Importance: 10));
+            s.ReportFacility(new("a", "hub", "ops", 1, 0, true, true, []));
+            s.OpenOrder(new("ord-dep", "a", "sub-dep", 1, "raw", "cook", 1, "done", "hub", "ops", 40, Importance: 50));
+            Require(s.DepositOrder(new("ord-dep", "a", "sub-dep", 1, "raw", "hub", "ops", 0, 1, 0, 2, 1)),
+                "DepositOrder failed.");
+            Require(s.SetCommitment(new("a", "lunch", "guild", 1, "ring", 5, 7, 95, "bell-1")),
+                "SetCommitment lunch failed.");
+
+            long batch = 0;
+            AdvanceExact(s, 2, ref batch);
+            Require(s.ReportPickup(new("ord-dep", "a", "sub-dep", 1, "raw", "hub", "ops", 0, 1, 1, 2, 1, "ready")),
+                "ReportPickup failed.");
+            AdvanceExact(s, 2, ref batch);
+            var aView = s.ReadAutonomy(new("a")).Actor!;
+            Require(aView.Choice?.TraitIds == null,
+                $"Expected KeepsFrom with evalActor.Levels (35) to match NoTraits without false TraitIds, got choice={aView.Choice}, step={aView.Step}.");
+        }
+
+        // R2-3. Remote discretionary walk includes ActionId/TargetId in choiceKey so family trait flipping remote selfMaintenance emits attribution.
+        {
+            string slot = Path.Combine(root, "reg-r2-disc-walk.sim");
+            var mf = Manifest("reg-r2-disc-walk", ["behavior"], ["habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 10));
+            s.DefineNeed(new("rest", 100, 0, 5));
+            s.DefineResource(new("bread", 50));
+            s.DefineResource(new("bench", 20));
+            s.DefineResource(new("mat", 20));
+            s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 80)]));
+            s.DefineAction(new("sit", 1, "bench", 1, 1, [new("rest", 25)]) { Discretionary = true, Family = "park" });
+            s.DefineAction(new("stretch", 1, "mat", 1, 1, [new("rest", 24)]) { Discretionary = true, Family = "studio" });
+            s.SupplyTarget(new("bakery", "bread", 20, 1));
+            s.SupplyTarget(new("bench-1", "bench", 10, 1));
+            s.SupplyTarget(new("mat-1", "mat", 10, 1));
+            s.SetupAutonomy(new([new("hub", ["spa"], []), new("spa", ["hub"], ["bakery", "bench-1", "mat-1"])], Execution: "host")
+            {
+                AttributeCauses = true
+            });
+            s.BindActor(new("alice", "alice", "person"));
+            s.AddNeed(new("alice", "food", 20));
+            s.AddNeed(new("alice", "rest", 100));
+            s.DefineTrait(new("studio_lover", FamilyModifiers: [new("studio", 25_000)]));
+            s.SetTraits(new("alice", ["studio_lover"]));
+            s.EnrollActor(new("alice", "hub", Threshold: 50, Importance: 10));
+
+            // Visit spa to eat at tick 1->2, then return home to hub at tick 2->3 so alice knows spa's discretionary targets while standing at hub.
+            long batch = 0;
+            AdvanceExact(s, 1, ref batch);
+            Require(s.RespondAutonomy(new("alice", s.ReadAutonomy(new("alice")).Actor!.Step!.Token, true)).Kind != "failed", "walk spa failed.");
+            AdvanceExact(s, 2, ref batch);
+            Require(s.RespondAutonomy(new("alice", s.ReadAutonomy(new("alice")).Actor!.Step!.Token, true)).Kind != "failed", "eat failed.");
+            AdvanceExact(s, 3, ref batch);
+            Require(s.RespondAutonomy(new("alice", s.ReadAutonomy(new("alice")).Actor!.Step!.Token, true)).Kind != "failed", "walk home failed.");
+
+            s.ReportNeedDelta(new("reg-r2-disc-walk", "nd-rest", "alice", "rest", -20, 3, "host", "tired"));
+            s.SetDiscretionaryPolicy(new("alice", 1, new(Enabled: true, Cooldown: 1, DwellTicks: 1, SocialWeight: 0,
+                GatheringWeight: 0, SelfMaintenanceWeight: 120)));
+            AdvanceExact(s, 3, ref batch);
+            var alice = s.ReadAutonomy(new("alice")).Actor!;
+            Require(alice.Step?.Purpose == "discretionary" && alice.Step.Destination == "spa" &&
+                alice.Choice?.TraitIds?.SequenceEqual(["studio_lover"]) == true &&
+                alice.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "studio_lover") == true,
+                $"Expected remote discretionary walk to attribute studio_lover via ActionId/TargetId in choiceKey, got step={alice.Step}, choice={alice.Choice}.");
+        }
+
+        // R2-4. Multi-step art deliberation plan ignores unrelated workshop trait and cancelling art modifiers (keeps 20_000 inclination clamp).
+        {
+            (string? ActionId, string[]? TraitIds) RunClamp(string worldName, bool withNoiseTraits)
+            {
+                string slot = Path.Combine(root, worldName + ".sim");
+                var mf = Manifest(worldName, ["behavior", "deliberation"], ["habitat", "actions"]);
+                using var s = EngineSession.Connect(mf, slot);
+                s.DefineNeed(new("food", 100, 0, 1));
+                s.DefineNeed(new("rest", 100, 0, 1));
+                s.DefineResource(new("brush", 20));
+                s.DefineResource(new("stove", 20));
+                s.DefineAction(new("paint", 1, "brush", 1, 1, [new("rest", 7)]) { Family = "art" });
+                s.DefineAction(new("cook", 1, "stove", 1, 1, [new("food", 22)]) { Family = "kitchen" });
+                s.SupplyTarget(new("easel", "brush", 10, 1));
+                s.SupplyTarget(new("hearth", "stove", 10, 1));
+                s.SetupAutonomy(new([new("hub", [], ["easel", "hearth"])], Execution: "host")
+                {
+                    AttributeCauses = true
+                });
+                s.BindActor(new("alice", "alice", "person", Capabilities: ["witness"]));
+                s.AddNeed(new("alice", "food", 70));
+                s.AddNeed(new("alice", "rest", 70));
+                if (withNoiseTraits)
+                {
+                    s.DefineTrait(new("workshop_boost", FamilyModifiers: [new("workshop", 25_000)]));
+                    s.DefineTrait(new("art_up", FamilyModifiers: [new("art", 15_000)]));
+                    s.DefineTrait(new("art_down", FamilyModifiers: [new("art", 5_000)]));
+                    s.SetTraits(new("alice", ["art_down", "art_up", "workshop_boost"]));
+                }
+                s.EnrollActor(new("alice", "hub", Threshold: 50, Importance: 10));
+                s.SetInclination(new("alice", "art", 100, 1, 0, "host"));
+                s.RecordFamilyExperience(new("exp-art-1", "alice", "art", 0, true, "memory"));
+                Require(s.SetAmbition(new("alice", "food", 1, 20, Importance: 1, Depth: 3)
+                {
+                    Rivals = [new Objective("rest", 20, Importance: 1)]
+                }), "SetAmbition failed.");
+                long batch = 0;
+                AdvanceExact(s, 1, ref batch);
+                var aView = s.ReadAutonomy(new("alice")).Actor!;
+                return (aView.Step?.ActionId, aView.Choice?.TraitIds);
+            }
+
+            var clean = RunClamp("reg-r2-clamp-clean", false);
+            var noise = RunClamp("reg-r2-clamp-noise", true);
+            Require(clean.ActionId == "cook" && noise.ActionId == "cook" && noise.TraitIds == null,
+                $"Unrelated workshop trait or cancelling art traits altered art deliberation clamp or misattributed: clean={clean}, noise={noise}.");
         }
     }
 

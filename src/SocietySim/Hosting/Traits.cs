@@ -698,17 +698,6 @@ internal sealed class TraitsBook
             ? VisibleTraitsFor(list, observerId, actorId)
             : null;
 
-    internal bool HasAnyFamilyModifier(string actorId, string? ignoreSingle = null)
-    {
-        if (!actorTraits.TryGetValue(actorId, out var list)) return false;
-        foreach (string id in list)
-        {
-            if (id == ignoreSingle) continue;
-            if (definitions[id].FamilyModifiers.Length > 0) return true;
-        }
-        return false;
-    }
-
     internal bool HasEffectiveFamilyModifier(string actorId)
     {
         if (!actorTraits.TryGetValue(actorId, out _)) return false;
