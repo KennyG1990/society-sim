@@ -390,7 +390,8 @@ public sealed partial class EngineSession : IDisposable
             nextSkills = skills ?? (image.Skills == null
                 ? new SkillsBook()
                 : RestoreSkillsFromImage(
-                    image, nextIds!, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst));
+                    image, nextIds!, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst,
+                    nextTraits ?? traits));
         }
         long activeSkillsTick = nextSkills?.Tick ?? skills?.Tick ?? SkillsImageTick(image.Skills);
         if (nextBehavior != null && activeSkillsTick > nextBehavior.Now)
@@ -412,7 +413,8 @@ public sealed partial class EngineSession : IDisposable
         {
             var idsForSkills = nextIds ?? identities ?? ActorIdentities.Restore(image.Identities!);
             var parkedSkills = RestoreSkillsFromImage(
-                image, idsForSkills, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst);
+                image, idsForSkills, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst,
+                nextTraits ?? traits);
             nextParkedSkillsBusy = parkedSkills.BookedShiftsCopy();
             nextParkedSkillsActors = parkedSkills.ActorsWithHistory();
             nextParkedSkillsReceipts = parkedSkills.ProcedureReceiptsCopy();
@@ -431,7 +433,8 @@ public sealed partial class EngineSession : IDisposable
             nextNetwork = settlementNetwork ?? (image.Network == null
                 ? new NetworkBook()
                 : RestoreNetworkFromImage(
-                    image, nextIds!, netSoc, netLife, netEcon, netComm, netChron, netBeh, netInst));
+                    image, nextIds!, netSoc, netLife, netEcon, netComm, netChron, netBeh, netInst,
+                    nextTraits ?? traits));
         }
         long activeNetworkTick = nextNetwork?.Tick ?? settlementNetwork?.Tick ?? NetworkImageTick(image.Network);
         if (nextBehavior != null && activeNetworkTick > nextBehavior.Now)
@@ -449,7 +452,8 @@ public sealed partial class EngineSession : IDisposable
         {
             var idsForNet = nextIds ?? identities ?? ActorIdentities.Restore(image.Identities!);
             var parkedNet = RestoreNetworkFromImage(
-                image, idsForNet, netSoc, netLife, netEcon, netComm, netChron, netBeh, netInst);
+                image, idsForNet, netSoc, netLife, netEcon, netComm, netChron, netBeh, netInst,
+                nextTraits ?? traits);
             nextParkedNetworkTransit = parkedNet.ActiveParticipantsCopy();
             nextParkedNetworkActors = parkedNet.ActorsWithHistoryCopy();
             nextParkedNetworkAccounts = parkedNet.ActiveAccountsCopy();
@@ -1907,7 +1911,8 @@ public sealed partial class EngineSession : IDisposable
         Commerce? comm,
         Workday? work,
         Behavior? beh,
-        Institution? inst)
+        Institution? inst,
+        TraitsBook? effTraitsOverride = null)
     {
         var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
         var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
@@ -1916,7 +1921,7 @@ public sealed partial class EngineSession : IDisposable
         if (snapshot.Workday != null && effEcon == null)
             throw new InvalidDataException("Missing economy state for stored workday history.");
         var effWork = work ?? (snapshot.Workday == null ? null : Workday.Restore(snapshot.Workday, effEcon!));
-        var effTraits = snapshot.Traits == null ? null : TraitsBook.Restore(snapshot.Traits, ids);
+        var effTraits = effTraitsOverride ?? (snapshot.Traits == null ? null : TraitsBook.Restore(snapshot.Traits, ids));
         var effBeh = beh ?? (snapshot.Behavior == null ? null : Behavior.Restore(snapshot.World, snapshot.Behavior, ids, effTraits));
         if (snapshot.Institution != null && (effSoc == null || effEcon == null))
             throw new InvalidDataException("Missing social or economy state for stored institution history.");
@@ -2030,14 +2035,15 @@ public sealed partial class EngineSession : IDisposable
         Commerce? comm,
         ChronicleBook? chron,
         Behavior? beh,
-        Institution? inst)
+        Institution? inst,
+        TraitsBook? effTraitsOverride = null)
     {
         var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
         var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
         var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, snapshot.Network));
         var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
         var effChron = chron ?? (snapshot.Chronicle == null ? null : ChronicleBook.Restore(snapshot.Chronicle));
-        var effTraits = snapshot.Traits == null ? null : TraitsBook.Restore(snapshot.Traits, ids);
+        var effTraits = effTraitsOverride ?? (snapshot.Traits == null ? null : TraitsBook.Restore(snapshot.Traits, ids));
         var effBeh = beh ?? (snapshot.Behavior == null ? null : Behavior.Restore(snapshot.World, snapshot.Behavior, ids, effTraits));
         if (snapshot.Institution != null && (effSoc == null || effEcon == null))
             throw new InvalidDataException("Missing social or economy state for stored institution history.");

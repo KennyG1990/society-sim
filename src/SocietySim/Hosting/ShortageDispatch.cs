@@ -448,12 +448,12 @@ internal sealed partial class Behavior
 
     // In danger they only take a ticket that they would go through with. If they don't know yet how to do it, the danger counts on the way to
     // where it has to be picked up and from there to where it's delivered.
-    private bool DaresShortage(Mind mind, ActorIdentity identity, ShortageTicketState st, Dictionary<string, Sighting> known, List<Route> routes, long hereHazardScore)
+    private bool DaresShortage(Mind mind, ActorIdentity identity, ShortageTicketState st, Dictionary<string, Sighting> known, List<Route> routes, long hereHazardScore, LevelState[]? initialLevels = null)
     {
         long worth = ShortageOrderScore(mind, identity, st);
         string who = identity.ActorId;
         var b = OnceTheirs(st, who);
-        if (FindWork(mind, b, identity, known, routes, out string blocker, dares: way => HazardAllows(way, worth, hereHazardScore)) != null) return true;
+        if (FindWork(mind, b, identity, known, routes, out string blocker, dares: way => HazardAllows(way, worth, hereHazardScore), initialLevels: initialLevels) != null) return true;
         if (blocker == "danger") return false;
         var onward = routes;
         if (b.Deposit?.SiteId is string pickup)
@@ -768,7 +768,7 @@ internal sealed partial class Behavior
 
     private ShortageTicketState? PeekAutonomousShortage(Mind mind, ActorIdentity identity, long minScore,
         Dictionary<string, Sighting>? known = null, bool hazardActive = false, long hereHazardScore = 0,
-        List<Route>? routes = null, Appointment? lunch = null)
+        List<Route>? routes = null, Appointment? lunch = null, LevelState[]? initialLevels = null)
     {
         if (shortages.Count == 0 || !HostExecutes(mind)) return null;
         string actorId = mind.Profile.ActorId;
@@ -785,7 +785,7 @@ internal sealed partial class Behavior
             // Most tickets can be ruled out without a plan: the work alone takes too long, or together with the way to where it goes.
             long least = LeastWork(b) + (CanHurry(actorId) ? 0 : ActiveShortageEndpoints(st).Select(ep => routes!.FirstOrDefault(r => r.Place == ep.SiteId)?.Distance ?? 0).DefaultIfEmpty(0).Min());
             if (lunch!.All.Any(l => worth <= l.Value && tick + least >= l.Latest)) return true;
-            return KeepsFrom(lunch, worth, mind, b, identity, FindWork(mind, b, identity, known!, routes!, out _, times: times), times, known!, routes!);
+            return KeepsFrom(lunch, worth, mind, b, identity, FindWork(mind, b, identity, known!, routes!, out _, times: times, initialLevels: initialLevels), times, known!, routes!);
         }
 
         bool hasPref = HasAnyFamilyPreference(actorId);
@@ -806,7 +806,7 @@ internal sealed partial class Behavior
                 continue;
             string cond = CurrentShortageCondition(st);
             if (!EligibleForShortage(mind, identity, st, cond)) continue;
-            if (hazardActive && known != null && routes != null && !DaresShortage(mind, identity, st, known, routes, hereHazardScore)) continue;
+            if (hazardActive && known != null && routes != null && !DaresShortage(mind, identity, st, known, routes, hereHazardScore, initialLevels)) continue;
             long effectiveScore = ShortageOrderScore(mind, identity, st, ticketScore);
             if (effectiveScore <= minScore) continue;
             // They only take it before lunch if they'd be done and back in time. Otherwise it waits like an order would.
@@ -824,9 +824,9 @@ internal sealed partial class Behavior
 
     private void TryClaimAutonomousShortage(Mind mind, ActorIdentity identity, long minScore,
         Dictionary<string, Sighting>? known = null, bool hazardActive = false, long hereHazardScore = 0,
-        List<Route>? routes = null, Appointment? lunch = null)
+        List<Route>? routes = null, Appointment? lunch = null, LevelState[]? initialLevels = null)
     {
-        var chosen = PeekAutonomousShortage(mind, identity, minScore, known, hazardActive, hereHazardScore, routes, lunch);
+        var chosen = PeekAutonomousShortage(mind, identity, minScore, known, hazardActive, hereHazardScore, routes, lunch, initialLevels);
         if (chosen == null) return;
         string actorId = mind.Profile.ActorId;
         ApplyShortageClaim(chosen, actorId, checked(chosen.ClaimRevision + 1), null);

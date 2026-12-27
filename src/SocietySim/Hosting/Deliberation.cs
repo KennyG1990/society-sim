@@ -312,12 +312,17 @@ internal sealed partial class Behavior
             score+=highest;
             if (score > 0 && AffectBias != null)
                 score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(identity.ActorId, o.Rule, tick) / 10_000));
+            bool traitPrefActive = Traits != null &&
+                !(traitCfActor == identity.ActorId && traitCfIgnoreAll) &&
+                Traits.HasAnyFamilyModifier(identity.ActorId, traitCfActor == identity.ActorId ? traitCfIgnoreSingle : null);
             int stepBps = o.Rule.Family is string actFam
                 ? FamilyPreferenceBps(identity.ActorId, actFam, tick)
                 : 10_000;
             long nextPrefBps = prefBps == 10_000 && stepBps == 10_000
                 ? 10_000L
-                : Math.Clamp(prefBps * stepBps / 10_000L, 3_500L, 20_000L);
+                : Math.Clamp(prefBps * stepBps / 10_000L,
+                    traitPrefActive ? TraitsBook.MinPreferenceBps : 3_500L,
+                    traitPrefActive ? TraitsBook.MaxPreferenceBps : 20_000L);
             if (score > 0 && nextPrefBps != 10_000L)
                 score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * nextPrefBps / 10_000));
             var head=first ?? o;

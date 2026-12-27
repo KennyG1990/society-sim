@@ -661,6 +661,12 @@ internal sealed class TraitsBook
     internal bool ActorHasTraits(string actorId) =>
         actorTraits.TryGetValue(actorId, out var list) && list.Length > 0;
 
+    internal bool IsPrivateTrait(string? traitId) =>
+        traitId != null && definitions.TryGetValue(traitId, out var d) && !d.Public;
+
+    internal bool ActorHasPrivateTrait(string actorId) =>
+        actorTraits.TryGetValue(actorId, out var list) && AnyPrivate(list);
+
     internal bool AnyPrivate(string[] traitIds)
     {
         foreach (string id in traitIds)
@@ -692,14 +698,35 @@ internal sealed class TraitsBook
             ? VisibleTraitsFor(list, observerId, actorId)
             : null;
 
-    internal bool HasAnyFamilyModifier(string actorId)
+    internal bool HasAnyFamilyModifier(string actorId, string? ignoreSingle = null)
     {
         if (!actorTraits.TryGetValue(actorId, out var list)) return false;
         foreach (string id in list)
         {
+            if (id == ignoreSingle) continue;
             if (definitions[id].FamilyModifiers.Length > 0) return true;
         }
         return false;
+    }
+
+    internal bool HasEffectiveFamilyModifier(string actorId)
+    {
+        if (!actorTraits.TryGetValue(actorId, out _)) return false;
+        foreach (string fam in ModifiedFamilies(actorId).Distinct(StringComparer.Ordinal))
+        {
+            if (EffectiveFamilyPreferenceBps(actorId, fam) != NeutralBps)
+                return true;
+        }
+        return false;
+    }
+
+    internal IEnumerable<string> ActorsWithFamilyModifiers()
+    {
+        foreach (var kv in actorTraits)
+        {
+            if (HasEffectiveFamilyModifier(kv.Key))
+                yield return kv.Key;
+        }
     }
 
     internal IEnumerable<string> ModifiedFamilies(string actorId)

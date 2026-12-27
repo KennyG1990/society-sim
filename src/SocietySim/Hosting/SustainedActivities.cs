@@ -489,7 +489,8 @@ internal sealed partial class Behavior
         List<Route> routes,
         int ruleImportance,
         bool hazardActive,
-        long hereHazardScore)
+        long hereHazardScore,
+        BatchState? simulatedBatch = null)
     {
         if (m.Goals == null || m.Goals.Length == 0) return null;
         string? dueGoal = FindDueSustainedObligation(m, ruleImportance, identity);
@@ -520,18 +521,21 @@ internal sealed partial class Behavior
         {
             return cgId;
         }
-        if (plan == null && !waits && carrying.TryGetValue(id, out var key) && batches.TryGetValue(key, out var b))
+        BatchState? batch = carrying.TryGetValue(id, out var key) && batches.TryGetValue(key, out var existing)
+            ? existing
+            : simulatedBatch;
+        if (plan == null && !waits && batch is { } b)
         {
             var required = new HashSet<string>(StringComparer.Ordinal);
             long value = OrderValue(probe, identity, b);
-            var choice = FindWork(probe, b, identity, known, routes, out _, shortages: required, dares: hazardActive ? way => HazardAllows(way, value, hereHazardScore) : null);
+            var choice = FindWork(probe, b, identity, known, routes, out _, shortages: required, dares: hazardActive ? way => HazardAllows(way, value, hereHazardScore) : null, initialLevels: actor.Levels);
             if (choice == null && required.Count > 0)
             {
                 plan = Search(probe, actor, Options(probe, identity, known, routes, includeRights: agreements.Count > 0)
                     .Where(o => o.Rule.Effects.Any(e => e.Delta > 0 && required.Contains(e.NeedId))), known, hazardActive, hereHazardScore);
             }
         }
-        if (wants && plan == null && !waits && WouldExplore(probe, actor, identity, known, routes, Later, hazardActive, hereHazardScore))
+        if (wants && plan == null && !waits && WouldExplore(probe, actor, identity, known, routes, Later, hazardActive, hereHazardScore, simulatedBatch))
         {
             return dueGoal;
         }

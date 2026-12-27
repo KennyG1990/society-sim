@@ -807,7 +807,8 @@ internal sealed partial class Behavior
         long depart,
         out Mind updatedMind,
         out bool discretionaryWalk,
-        ActorIdentities? directory = null)
+        ActorIdentities? directory = null,
+        bool dryRun = false)
     {
         updatedMind = mind;
         discretionaryWalk = false;
@@ -873,13 +874,16 @@ internal sealed partial class Behavior
                                     LastDiscretionaryTick = tick
                                 }
                             };
-                            society?.SpendTime(id, peerId, tick);
-                            DiscretionaryDelta?.Invoke(tick, "discretionaryCompleted", id, mind.Place, "socialVisit", peerId, active.Score);
-                            if (society != null && society.Talks(id) && society.Talks(peerId) &&
-                                NetworkTransit?.Invoke(id) != true && NetworkTransit?.Invoke(peerId) != true &&
-                                !HasSustainedOccupancy(id) && !HasSustainedOccupancy(peerId) &&
-                                SocialExchangeActive?.Invoke() == true)
-                                SocialExchangeDelta?.Invoke(tick, id, peerId, mind.Place, "greet", null, false);
+                            if (!dryRun)
+                            {
+                                society?.SpendTime(id, peerId, tick);
+                                DiscretionaryDelta?.Invoke(tick, "discretionaryCompleted", id, mind.Place, "socialVisit", peerId, active.Score);
+                                if (society != null && society.Talks(id) && society.Talks(peerId) &&
+                                    NetworkTransit?.Invoke(id) != true && NetworkTransit?.Invoke(peerId) != true &&
+                                    !HasSustainedOccupancy(id) && !HasSustainedOccupancy(peerId) &&
+                                    SocialExchangeActive?.Invoke() == true)
+                                    SocialExchangeDelta?.Invoke(tick, id, peerId, mind.Place, "greet", null, false);
+                            }
                             return (null, null, null);
                         }
                         long delay = ComputeSleepDelay(mind, actor, wants: false, blockedForShelter: false, depart, identity, directory);

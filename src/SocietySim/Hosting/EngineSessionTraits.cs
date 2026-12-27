@@ -26,8 +26,10 @@ public sealed partial class EngineSession
         ArgumentNullException.ThrowIfNull(request);
         CheckForkMutation();
         var (_, book) = RequireTraits();
+        bool isPrivate = book.IsPrivateTrait(request.TraitId);
         var result = book.RemoveTrait(request);
-        RecordApplied(result.Applied, CurrentMaxTick(), "identity", "removeTrait", subjectId: result.TraitId);
+        RecordApplied(result.Applied, CurrentMaxTick(), "identity", "removeTrait",
+            subjectId: result.TraitId, isPrivate: isPrivate);
         return result;
     }
 
@@ -37,10 +39,21 @@ public sealed partial class EngineSession
         CheckForkMutation();
         var (_, book) = RequireTraits();
         var result = book.DefineExclusion(request);
+        bool isPrivate = book.IsPrivateTrait(result.Exclusion.TraitA) || book.IsPrivateTrait(result.Exclusion.TraitB);
         RecordApplied(result.Applied, CurrentMaxTick(), "identity", "defineTraitExclusion",
-            subjectId: result.Exclusion.TraitA, referenceId: result.Exclusion.TraitB);
+            subjectId: result.Exclusion.TraitA, referenceId: result.Exclusion.TraitB, isPrivate: isPrivate);
         return result;
     }
+
+    private bool IsParkedBehaviorRetired(string actorId) =>
+        behavior == null &&
+        image.Behavior?.Autonomy?.Minds.Any(m => m.Profile.ActorId == actorId && m.RetiredAt != null) == true;
+
+    private bool HasParkedBehaviorActorHistory(string actorId) =>
+        behavior == null &&
+        image.Behavior is { } parked &&
+        (parked.Actors.Any(a => a.ActorId == actorId) ||
+         parked.Autonomy?.Minds.Any(m => m.Profile.ActorId == actorId) == true);
 
     private long ResolveTraitChangeTick(long? requestedTick, bool idempotentReplay)
     {
@@ -70,10 +83,13 @@ public sealed partial class EngineSession
         var (ids, book) = RequireTraits();
         if (!ids.Known(actorId))
             throw new ArgumentException($"Unknown actor '{actorId}'.");
-        if (Departed(actorId) || behavior?.IsActorRetired(actorId) == true)
+        if (Departed(actorId) || behavior?.IsActorRetired(actorId) == true || IsParkedBehaviorRetired(actorId))
             throw new ArgumentException("Departed or retired actor cannot change traits.");
+        if (changed && HasParkedBehaviorActorHistory(actorId))
+            throw new InvalidOperationException("Enable parked behavior module before modifying traits for an actor with behavior history.");
 
         long atTick = ResolveTraitChangeTick(requestedTick, idempotentReplay: !changed);
+        bool hadPrivate = book.ActorHasPrivateTrait(actorId);
         if (changed)
         {
             CheckForkMutation(atTick);
@@ -81,7 +97,7 @@ public sealed partial class EngineSession
             book.ApplyActorTraits(actorId, sortedIds);
             behavior?.OnActorTraitsChanged(actorId, atTick);
         }
-        bool hasPrivate = book.AnyPrivate(sortedIds);
+        bool hasPrivate = hadPrivate || book.AnyPrivate(sortedIds);
         RecordApplied(changed, atTick, "identity", op, actorId: actorId, isPrivate: hasPrivate);
         return new(changed, actorId, sortedIds, atTick);
     }
@@ -94,7 +110,7 @@ public sealed partial class EngineSession
         var (ids, book) = RequireTraits();
         if (!ids.Known(request.ActorId))
             throw new ArgumentException($"Unknown actor '{request.ActorId}'.");
-        if (Departed(request.ActorId) || behavior?.IsActorRetired(request.ActorId) == true)
+        if (Departed(request.ActorId) || behavior?.IsActorRetired(request.ActorId) == true || IsParkedBehaviorRetired(request.ActorId))
             throw new ArgumentException("Departed or retired actor cannot change traits.");
         var (changed, sortedIds) = book.ValidateSetTraits(request.ActorId, request.TraitIds);
         return ApplyValidatedTraits(request.ActorId, "setTraits", request.Tick, changed, sortedIds);
@@ -108,7 +124,7 @@ public sealed partial class EngineSession
         var (ids, book) = RequireTraits();
         if (!ids.Known(request.ActorId))
             throw new ArgumentException($"Unknown actor '{request.ActorId}'.");
-        if (Departed(request.ActorId) || behavior?.IsActorRetired(request.ActorId) == true)
+        if (Departed(request.ActorId) || behavior?.IsActorRetired(request.ActorId) == true || IsParkedBehaviorRetired(request.ActorId))
             throw new ArgumentException("Departed or retired actor cannot change traits.");
         var (changed, sortedIds) = book.ValidateDrawTraits(request);
         return ApplyValidatedTraits(request.ActorId, "drawTraits", request.Tick, changed, sortedIds);

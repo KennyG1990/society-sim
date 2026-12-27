@@ -522,7 +522,7 @@ internal sealed partial class Behavior
     {
         bool external = listenerId != null && listenerId != actorId;
         bool hasTraitFam = !external && Traits != null &&
-            (familyFilter == null ? Traits.HasAnyFamilyModifier(actorId) : TraitFamilyPreferenceBps(actorId, familyFilter) != TraitsBook.NeutralBps);
+            (familyFilter == null ? Traits.HasEffectiveFamilyModifier(actorId) : TraitFamilyPreferenceBps(actorId, familyFilter) != TraitsBook.NeutralBps);
         bool hasData = actorInclinationFamilies.ContainsKey(actorId) || actorExperienceFamilies.ContainsKey(actorId) || hasTraitFam;
         if (!hasData && !returnWhenEmpty) return null;
 
@@ -654,7 +654,7 @@ internal sealed partial class Behavior
                 u.Until, u.Reason, external ? null : u.DiscloseTo?.ToArray()));
         }
 
-        if (!returnWhenEmpty && incViews.Count == 0 && expViews.Count == 0)
+        if (!returnWhenEmpty && incViews.Count == 0 && expViews.Count == 0 && !hasTraitFam)
             return null;
 
         ActorChoiceFactors? factors = null;
@@ -741,6 +741,18 @@ internal sealed partial class Behavior
         {
             var all = new SortedSet<string>(actorInclinationFamilies.Keys, StringComparer.Ordinal);
             foreach (var k in actorExperienceFamilies.Keys) all.Add(k);
+            if (Traits != null)
+            {
+                if (query.ListenerId == null)
+                {
+                    foreach (var a in Traits.ActorsWithFamilyModifiers())
+                        all.Add(a);
+                }
+                else if (Traits.HasEffectiveFamilyModifier(query.ListenerId))
+                {
+                    all.Add(query.ListenerId);
+                }
+            }
             targetIds = all;
         }
 

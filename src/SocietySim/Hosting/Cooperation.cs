@@ -72,10 +72,11 @@ internal sealed partial class Behavior
         ProductionShift?.Invoke(actor,tick)!=true && SkillsShift?.Invoke(actor,tick)!=true && NetworkTransit?.Invoke(actor)!=true && (m.Goals==null || m.BusyAt!=tick);
     internal string[] Attendees(string site) => contacts[site].Where(a => NetworkTransit?.Invoke(a) != true && !HasSustainedOccupancy(a)).Take(33).ToArray();
 
-    internal int Surplus(string actor,string need)
+    internal int Surplus(string actor, string need, LevelState[]? levelsOverride = null)
     {
         var cutoff = (minds[actor].Profile.Threshold * needs[need].Capacity + 99)/100;
-        return Level(actor,actors[actor].Levels.First(l=>l.NeedId==need),tick)-cutoff;
+        var levels = levelsOverride ?? actors[actor].Levels;
+        return Level(actor, levels.First(l => l.NeedId == need), tick) - cutoff;
     }
 
     internal void ShareLevel(string donor,string recipient,string need,int units)
@@ -121,19 +122,19 @@ public sealed partial class EngineSession
             { Votes=m.Votes?.ToArray(), Payments=m.Payments?.ToArray() } };
     }
 
-    internal bool WouldTryOrganize(Mind mind, bool lacksPlan)
+    internal bool WouldTryOrganize(Mind mind, bool lacksPlan, LevelState[]? levelsOverride = null)
     {
         var people = cooperation!.People;
         string who = mind.Profile.ActorId, site = mind.Place;
         if (!people.TryGetValue(who, out var state) || !state.Policy.Active) return false;
         var sim = Decisions;
-        int deficit = -sim.Surplus(who, state.Policy.NeedId);
+        int deficit = -sim.Surplus(who, state.Policy.NeedId, levelsOverride);
         if (!lacksPlan || deficit <= 0 || !sim.FreeAt(who, site)) return false;
         if (state.WaitingAt != site || state.Since == null || state.Since >= sim.Now) return false;
         return true;
     }
 
-    internal bool TryOrganize(Mind mind,bool lacksPlan)
+    internal bool TryOrganize(Mind mind, bool lacksPlan, LevelState[]? levelsOverride = null)
     {
         var people=cooperation!.People;
         string who=mind.Profile.ActorId, site=mind.Place;
@@ -142,7 +143,7 @@ public sealed partial class EngineSession
         string need=policy.NeedId;
         var sim=Decisions;
         long now=sim.Now;
-        int deficit=-sim.Surplus(who,need);
+        int deficit=-sim.Surplus(who, need, levelsOverride);
         if (!lacksPlan || deficit<=0 || !sim.FreeAt(who,site))
         {
             if (state.Since!=null) people[who]=state with { WaitingAt=null,Since=null,

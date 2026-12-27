@@ -52,13 +52,13 @@ internal sealed partial class Behavior
     }
 
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
-        List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null,OrderTimes? times=null,Later? then=null)
+        List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null,OrderTimes? times=null,Later? then=null,LevelState[]? initialLevels=null)
     {
-        var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares,times,then);
+        var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares,times,then,initialLevels);
         if (!finishes && late && CanHurry(state.Holder))
         {
             var quickTimes=times==null ? null : new OrderTimes();
-            var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares,quickTimes,then);
+            var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares,quickTimes,then,initialLevels);
             // In danger, if they can't finish it either way, there's no reason to hurry with the first step.
             if (!(dares!=null && offer!=null && !finishes))
             {
@@ -77,7 +77,7 @@ internal sealed partial class Behavior
     }
 
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,List<Route> routes,bool fastest,
-        out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares,OrderTimes? times,Later? then)
+        out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares,OrderTimes? times,Later? then,LevelState[]? initialLevels=null)
     {
         long now=then?.At??tick;
         // For later, the news has to be good until then.
@@ -135,7 +135,7 @@ internal sealed partial class Behavior
         var queue=new PriorityQueue<SearchNode,(long,int)>();
         int serial=0;
         long from=pickup==null ? now : now+pickup.Path.Distance+1;
-        queue.Enqueue(new(pickup?.Path.Place??place,state.Condition,from,pickup,[state.Condition],then?.Used??new(),then?.Levels??actors[who].Levels),(from,0));
+        queue.Enqueue(new(pickup?.Path.Place??place,state.Condition,from,pickup,[state.Condition],then?.Used??new(),then?.Levels??initialLevels??actors[who].Levels),(from,0));
         bool nearDanger=false, danger=false;
         int budget=4096;
         string failure=reportsHere.Length==0?"observation":"procedure";

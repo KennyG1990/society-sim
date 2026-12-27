@@ -752,6 +752,425 @@ internal static class TraitsContract
         }
     }
 
+    private static void CheckChallengerRegressions(string root)
+    {
+        // 1a. Unclaimed ShortageOrder + sustained suppression + traits (Finding 1).
+        {
+            string slot = Path.Combine(root, "reg-shortage.sim");
+            var mf = Manifest("reg-shortage", ["behavior"], ["habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 1));
+            s.DefineNeed(new("rest", 100, 0, 1));
+            s.DefineResource(new("slot", 20));
+            s.SupplyTarget(new("bed", "slot", 10, 1));
+            s.SetupAutonomy(new([new("hub", ["mill"], ["bed"]), new("mill", ["hub"], [])], Execution: "host")
+            {
+                AttributeCauses = true
+            });
+            s.DefineProcedure(new("craftWork", 1, [new("shape", "raw", "done", 1, Capability: "craft") { Family = "workshop" }]));
+            s.DefineProcedure(new("haulWork", 1, [new("haul", "raw", "done", 1) { Family = "hauling" }]));
+            s.BindActor(new("a", "a", "worker", Tags: ["craft"], Capabilities: ["witness"]));
+            s.AddNeed(new("a", "food", 95));
+            s.AddNeed(new("a", "rest", 95));
+            s.DefineTrait(new("artisan", FamilyModifiers: [new("workshop", 25_000)]));
+            s.SetTraits(new("a", ["artisan"]));
+            s.EnrollActor(new("a", "hub", Threshold: 50, Importance: 10));
+            s.DefineSustainedActivity(new("sleep", 1, "hub", IntervalTicks: 2, MinDuration: 2, MaxDuration: 10,
+                [new("rest", 10)], TargetId: "bed", CheckInterval: 2, StopThreshold: 98));
+            s.ReportFacility(new("a", "hub", "ops", 1, 0, true, true, []));
+
+            // Unclaimed open shortages: trait swings "t-work" (50*100*2.5 = 12500) over "t-other" (60*100 = 6000) without KeyNotFoundException.
+            Require(s.PostShortageOrder(new("t-other", "o-other", "sub1", 1, "raw", "haulWork", 1, "done", "hub", "ops", 50, Importance: 60)),
+                "Expected unclaimed other shortage.");
+            Require(s.PostShortageOrder(new("t-work", "o-work", "sub2", 1, "raw", "craftWork", 1, "done", "hub", "ops", 50, Importance: 50)),
+                "Expected unclaimed workshop shortage.");
+
+            long batch = 0;
+            AdvanceExact(s, 0, ref batch);
+            var aMind = s.ReadAutonomy(new("a")).Actor!;
+            Require(aMind.Step?.Work?.OrderId == "o-work" || aMind.Choice?.GoalId == "o-work" ||
+                s.OrderStatus(new("o-work")).Holder == "a",
+                $"Expected artisan trait to claim/operate o-work without dryRun crash, got step={aMind.Step}, choice={aMind.Choice}.");
+        }
+
+        // 1b. Released/deposited shortage batch (Unclaimed = true in batches) evaluated via OnceTheirs + traits (Finding 1).
+        {
+            string slot = Path.Combine(root, "reg-shortage-rel.sim");
+            var mf = Manifest("reg-shortage-rel", ["behavior"], ["habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 1));
+            s.SetupAutonomy(new([new("hub", ["mill"], []), new("mill", ["hub"], [])], Execution: "host")
+            {
+                AttributeCauses = true
+            });
+            s.DefineProcedure(new("twoStep", 1,
+            [
+                new("step1", "raw", "mid", 1) { Family = "workshop" },
+                new("step2", "mid", "done", 1, Capability: "craft") { Family = "workshop" }
+            ]));
+            s.DefineProcedure(new("haulWork", 1, [new("haul", "raw", "done", 1) { Family = "hauling" }]));
+            s.BindActor(new("b", "b", "worker", Capabilities: ["witness"]));
+            s.BindActor(new("b2", "b2", "worker", Tags: ["craft"], Capabilities: ["witness"]));
+            s.AddNeed(new("b", "food", 95));
+            s.AddNeed(new("b2", "food", 95));
+            s.DefineTrait(new("artisan", FamilyModifiers: [new("workshop", 25_000)]));
+            s.SetTraits(new("b2", ["artisan"]));
+            s.EnrollActor(new("b", "hub", Threshold: 50, Importance: 10));
+            s.EnrollActor(new("b2", "hub", Threshold: 50, Importance: 10));
+            s.ReportFacility(new("b", "hub", "ops", 1, 0, true, true, []));
+            s.ReportFacility(new("b", "mill", "ops", 1, 0, true, true, []));
+            s.ReportFacility(new("b2", "hub", "ops", 1, 0, true, true, []));
+            s.ReportFacility(new("b2", "mill", "ops", 1, 0, true, true, []));
+
+            s.PostShortageOrder(new("t-rel", "o-rel", "sub3", 1, "raw", "twoStep", 1, "done", "mill", "ops", 60, Importance: 55));
+            Require(s.ClaimShortageOrder(new("t-rel", "b", "ops", 1, 0)), "b claim failed.");
+            long batch = 0;
+            AdvanceExact(s, 1, ref batch);
+            var bStep = s.ReadAutonomy(new("b")).Actor!.Step!;
+            Require(s.RespondAutonomy(new("b", bStep.Token, true) { Work = new("o-rel", "sub3", 1, "mid", "hub", "ops") }).Kind != "failed",
+                "b mid step failed.");
+            Require(s.ReleaseShortageOrder(new("t-rel", "b", "ops", 2, 1, "handoff", SiteId: "hub")),
+                "Expected released partial ReleaseShortageOrder.");
+            s.PostShortageOrder(new("t-alt", "o-alt", "sub4", 1, "raw", "haulWork", 1, "done", "mill", "ops", 60, Importance: 60));
+            AdvanceExact(s, 2, ref batch);
+            Require(s.OrderStatus(new("o-rel")).Holder == "b2" || s.ReadAutonomy(new("b2")).Actor!.Choice?.GoalId == "o-rel",
+                $"Expected artisan b2 to evaluate OnceTheirs on released Unclaimed shortage without dryRun mismatch: rel={s.OrderStatus(new("o-rel"))}, b={s.ReadAutonomy(new("b")).Actor!.Choice}/{s.ReadAutonomy(new("b")).Actor!.Step}, b2={s.ReadAutonomy(new("b2")).Actor!.Choice}/{s.ReadAutonomy(new("b2")).Actor!.Step}.");
+        }
+
+        // 2. socialVisit dwell completion + traits must NOT multiply Social.SpendTime or SocialExchangeDelta during dryRun (Finding 2).
+        {
+            (int GreetCount, string SocialJson) RunVisit(string worldName, bool withTrait)
+            {
+                string slot = Path.Combine(root, worldName + ".sim");
+                var mf = Manifest(worldName, ["behavior", "social", "affect", "memory", "network"],
+                    ["witnesses", "habitat", "actions"]);
+                using var s = EngineSession.Connect(mf, slot);
+                s.BeginDeltaFeed(new(128));
+                s.DefineNeed(new("energy", 100, 0, 1));
+                s.BindActor(new("hk-alice", "alice", "resident", Capabilities: ["witness"]));
+                s.BindActor(new("hk-bob", "bob", "resident", Capabilities: ["witness"]));
+                s.AddNeed(new("alice", "energy", 95));
+                s.AddNeed(new("bob", "energy", 95));
+                s.SetupAutonomy(new([new("hub", [], [])], Execution: "sim"));
+                s.EnrollActor(new("alice", "hub", Threshold: 40)
+                {
+                    Discretionary = new(Enabled: true, Cooldown: 10, DwellTicks: 1, SocialWeight: 120,
+                        GatheringWeight: 0, SelfMaintenanceWeight: 0)
+                });
+                s.EnrollActor(new("bob", "hub", Threshold: 40));
+                if (withTrait)
+                {
+                    s.DefineTrait(new("mild", NeedModifiers: [new("energy", WeightBps: 10_500)]));
+                    s.SetTraits(new("alice", ["mild"]));
+                }
+                s.RecordSocial(new("talk-a", 0, "alice", "talk", Value: "on"));
+                s.RecordSocial(new("talk-b", 0, "bob", "talk", Value: "on"));
+                s.Observe(new("mem-bob", 0, "Pleasant greeting with bob.", ["alice"], Site: "hub", Kind: "social", Subject: "bob"));
+
+                long batch = 0;
+                AdvanceExact(s, 4, ref batch);
+                var entries = s.PollDeltas(new(0, 128)).Entries;
+                int compCount = entries.Count(e => e.Kind == "discretionaryCompleted" && e.ActorId == "alice" && e.SubjectId == "socialVisit");
+                Require(compCount == 1, $"Expected exactly 1 socialVisit completion in {worldName}, got {compCount}.");
+                int greetCount = entries.Count(e => e.Kind == "socialExchange" && e.ActorId == "alice" && e.ExchangeKind == "greet");
+                return (greetCount, JsonSerializer.Serialize(s.ReadSocial(new("alice"))));
+            }
+
+            var noTrait = RunVisit("reg-sv-clean", false);
+            var withTrait = RunVisit("reg-sv-trait", true);
+            Require(withTrait.GreetCount == 1 && noTrait.GreetCount == 1,
+                $"socialVisit dwell leaked extra SocialExchangeDelta greet on dryRun: clean={noTrait.GreetCount}, trait={withTrait.GreetCount}.");
+            Require(withTrait.SocialJson == noTrait.SocialJson,
+                "socialVisit dwell mutated Social relationship differently when dryRun passes executed.");
+        }
+
+        // 3. Counterfactual FindWork & Cooperation use evalActor.Levels rather than stale actors[who].Levels (Finding 3).
+        {
+            // 3a. Cook procedure waits for Start=2 so actors["alice"].Levels.At remains 0 while evalActor.Levels is materialized at tick 2 (35 < 50 vs unburned 55 >= 50).
+            string slot = Path.Combine(root, "reg-findwork-levels.sim");
+            var mf = Manifest("reg-findwork-levels", ["behavior"], ["witnesses", "habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 10, 1));
+            s.DefineResource(new("bread", 50));
+            s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 40)]));
+            s.SupplyTarget(new("bakery", "bread", 50, 1));
+            s.SetupAutonomy(new([new("hub", [], ["bakery"])], Execution: "host") { AttributeCauses = true });
+            s.DefineProcedure(new("cook", 1, [new("bake", "raw", "done", 1, Start: 2, Effects: [new("food", -26)])]));
+            s.BindActor(new("hk-alice", "alice", "resident", Capabilities: ["witness"]));
+            s.AddNeed(new("alice", "food", 75));
+            s.DefineTrait(new("fast_burn", NeedModifiers: [new("food", DrainBps: 20_000)]));
+            s.DefineTrait(new("benign", Public: true));
+            s.SetTraits(new("alice", ["benign", "fast_burn"]));
+            s.EnrollActor(new("alice", "hub", Threshold: 50, Importance: 10));
+            s.ReportFacility(new("alice", "hub", "ops", 1, 0, true, true, []));
+            s.OpenOrder(new("ord-c", "alice", "sub", 1, "raw", "cook", 1, "done", "hub", "ops", 40, Importance: 90));
+
+            long batch = 0;
+            AdvanceExact(s, 2, ref batch);
+            var aChoice = s.ReadAutonomy(new("alice")).Actor!;
+            Require(aChoice.Step?.ActionId == "eat" && aChoice.Choice?.TraitIds == null,
+                $"Expected FindWork with evalActor.Levels (35) to pick eat cleanly without false TraitIds, got step={aChoice.Step}, choice={aChoice.Choice}.");
+        }
+        {
+            // 3b. Same stale actors.At == 0 vs tick 2/3 evalActor.Levels across Cooperation WouldTryOrganize + TryOrganize.
+            string slot = Path.Combine(root, "reg-coop-levels.sim");
+            var mf = Manifest("reg-coop-levels",
+                ["behavior", "economy", "social", "institutions", "cooperation"],
+                ["witnesses", "habitat", "actions", "accountIds", "openingBalances"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 10, 1));
+            s.SetupAutonomy(new([new("hub", [], [])], Execution: "sim") { AttributeCauses = true });
+            s.BindActor(new("hk-alice", "alice", "resident", Capabilities: ["witness"]));
+            s.BindActor(new("hk-bob", "bob", "resident", Capabilities: ["witness"]));
+            s.AddNeed(new("alice", "food", 85));
+            s.AddNeed(new("bob", "food", 99));
+            s.OpenAccount(new("alice", "coin", 100));
+            s.OpenAccount(new("bob", "coin", 100));
+            s.DefineTrait(new("fast_burn", NeedModifiers: [new("food", DrainBps: 20_000)]));
+            s.SetTraits(new("alice", ["fast_burn"]));
+            s.EnrollActor(new("alice", "hub", Threshold: 50, Importance: 10));
+            s.EnrollActor(new("bob", "hub", Threshold: 20, Importance: 10));
+            s.RecordSocial(new("t-a", 0, "alice", "talk", Value: "on"));
+            s.RecordSocial(new("t-b", 0, "bob", "talk", Value: "on"));
+            s.RecordSocial(new("help-ba", 0, "bob", "help", Other: "alice"));
+            s.SetCooperation(new("alice", "food", 1, 100, 0, 20, 0, 20, 1));
+            s.SetCooperation(new("bob", "food", 1, 100, 0, 20, 0, 20, 1));
+
+            long batch = 0;
+            AdvanceExact(s, 3, ref batch);
+            var aliceCoop = s.ReadCooperation(new("alice"));
+            var aliceMind = s.ReadAutonomy(new("alice")).Actor!;
+            Require(aliceCoop.Last != null && aliceMind.Choice?.TraitIds == null,
+                $"Expected Cooperation WouldTryOrganize+TryOrganize to agree using evalActor.Levels (25), got last={aliceCoop.Last}, choice={aliceMind.Choice}.");
+        }
+
+        // 4. DeltaFeed IncludePrivate: false must hide private traits on remove, exclusion, and clear; Reject null traitId (Finding 4).
+        {
+            string pubSlot = Path.Combine(root, "reg-df-pub.sim");
+            string privSlot = Path.Combine(root, "reg-df-priv.sim");
+            var mfPub = Manifest("reg-df", ["behavior"]);
+            using var sPub = EngineSession.Connect(mfPub, pubSlot);
+            using var sPriv = EngineSession.Connect(mfPub, privSlot);
+            sPub.BeginDeltaFeed(new(128, IncludePrivate: false));
+            sPriv.BeginDeltaFeed(new(128, IncludePrivate: true));
+
+            foreach (var s in new[] { sPub, sPriv })
+            {
+                s.BindActor(new("a", "a", "person"));
+                s.DefineTrait(new("priv_t", Public: false));
+                s.DefineTrait(new("pub_t", Public: true));
+                s.DefineTraitExclusion(new("priv_t", "pub_t"));
+                s.SetTraits(new("a", ["priv_t"]));
+                s.SetTraits(new("a", []));
+                s.RemoveTrait(new("priv_t"));
+            }
+            Reject<ArgumentException>(() => sPub.RemoveTrait(new(null!)));
+
+            var pubDeltas = sPub.PollDeltas(new(0, 128)).Entries;
+            Require(!pubDeltas.Any(e => e.SubjectId == "priv_t" || e.ReferenceId == "priv_t"),
+                $"Public DeltaFeed leaked priv_t: {string.Join(", ", pubDeltas.Select(x => $"{x.Kind}:{x.SubjectId}/{x.ReferenceId}"))}.");
+            Require(!pubDeltas.Any(e => e.Kind == "setTraits"),
+                "Public DeltaFeed leaked setTraits transition involving private trait (assign or clear).");
+
+            var privDeltas = sPriv.PollDeltas(new(0, 128)).Entries;
+            Require(privDeltas.Any(e => e.Kind == "defineTrait" && e.SubjectId == "priv_t") &&
+                    privDeltas.Any(e => e.Kind == "defineTraitExclusion" && e.SubjectId == "priv_t") &&
+                    privDeltas.Count(e => e.Kind == "setTraits") == 2 &&
+                    privDeltas.Any(e => e.Kind == "removeTrait" && e.SubjectId == "priv_t"),
+                "Private DeltaFeed missed expected trait audit events.");
+        }
+
+        // 5. Parked behavior + live traits across Configure (skills/network) & SetTraits/DrawTraits guards (Finding 5).
+        {
+            string slot = Path.Combine(root, "reg-parked-beh.sim");
+            var mfAll = new HostManifest(1, "reg-parked-beh",
+                ["actorIds", "witnesses", "habitat", "actions", "opportunities", "actionOutcomes", "accountIds", "openingBalances"],
+                ["identity", "behavior", "skills", "social", "economy", "commerce", "network"]);
+            var mfParked = new HostManifest(1, "reg-parked-beh",
+                ["actorIds", "witnesses", "accountIds", "openingBalances"],
+                ["identity", "skills", "social", "economy", "commerce", "network"]);
+            var mfNoSkillsNet = new HostManifest(1, "reg-parked-beh",
+                ["actorIds", "witnesses", "accountIds", "openingBalances"],
+                ["identity", "social", "economy", "commerce"]);
+
+            using (var s = EngineSession.Connect(mfAll, slot))
+            {
+                s.DefineNeed(new("food", 100, 1, 5));
+                s.DefineResource(new("bread", 50));
+                s.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 20)]));
+                s.SupplyTarget(new("bakery", "bread", 20, 1));
+                s.SetupAutonomy(new([new("alpha", ["beta"], ["bakery"]), new("beta", ["alpha"], [])], Execution: "host"));
+                s.BindActor(new("hk-a", "a", "person", Capabilities: ["witness"]));
+                s.BindActor(new("hk-b", "b", "person", Capabilities: ["witness"]));
+                s.AddNeed(new("a", "food", 99));
+                s.AddNeed(new("b", "food", 99));
+                s.DefineTrait(new("metab", NeedModifiers: [new("food", DrainBps: 15_000, WeightBps: 40_000)]));
+                s.DefineTrait(new("plain_pub", Public: true));
+                s.SetTraits(new("a", ["metab"]));
+                s.EnrollActor(new("a", "alpha", Threshold: 50, Importance: 100));
+                s.EnrollActor(new("b", "alpha", Threshold: 50, Importance: 10));
+                long batch = 0;
+                AdvanceExact(s, 3, ref batch);
+
+                s.SetStartingSkill(new("sk-a", 3, "a", "smith", 20, "host"));
+                s.DefineSettlement(new("def-alpha", 3, "alpha"));
+                s.DefineSettlement(new("def-beta", 3, "beta"));
+                s.DefineRoute(new("def-road", 3, "road", "alpha", "beta", 5, 4));
+                s.ReportNeedDelta(new("reg-parked-beh", "nd-1", "a", "food", 1, 3, "host", "nudge"));
+                Require(s.RetireActor(new("reg-parked-beh", "ret-b", "b", 1, 0, 3, "done")), "Retire b failed.");
+
+                // Park behavior (identity+traits stay live, image.Traits becomes null, image.Skills + image.Network + image.Behavior non-null!).
+                s.Configure(mfParked);
+
+                // Toggling skills & network off and back on while behavior is parked must use live traits instead of throwing InvalidDataException!
+                s.Configure(mfNoSkillsNet);
+                s.Configure(mfParked);
+
+                // Mutating traits on actor with parked behavior history must refuse; idempotent replay stays allowed; retired parked actor refused!
+                Reject<InvalidOperationException>(() => s.SetTraits(new("a", [])), "parked behavior");
+                Reject<InvalidOperationException>(() => s.DrawTraits(new("a", 1, 0, 0)), "parked behavior");
+                Require(!s.SetTraits(new("a", ["metab"])).Applied, "Idempotent SetTraits replay on parked behavior actor failed.");
+                Reject<ArgumentException>(() => s.SetTraits(new("b", ["plain_pub"])), "retired");
+                Reject<ArgumentException>(() => s.DrawTraits(new("b", 2, 1, 2)), "retired");
+
+                // New actor without parked behavior history can still receive traits cleanly, and unparking behavior preserves all state.
+                s.BindActor(new("hk-c", "c", "person"));
+                Require(s.SetTraits(new("c", ["plain_pub"])).Applied, "Fresh actor trait assignment while behavior parked failed.");
+                s.Configure(mfAll);
+                Require(s.TraitStatus(new("a")).Actors[0].TraitIds.SequenceEqual(["metab"]), "Unparking lost a's metab trait.");
+            }
+        }
+
+        // 6. Trait-only InspectActor and bulk InclinationStatus visibility + neutral cancellation (Finding 6).
+        {
+            string slot = Path.Combine(root, "reg-inc-vis.sim");
+            var mf = Manifest("reg-inc-vis", ["behavior"], ["habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            foreach (string id in new[] { "a", "b", "c", "bob" })
+                s.BindActor(new(id, id, "person"));
+            s.DefineTrait(new("fam_pref", FamilyModifiers: [new("craft", 18_000)]));
+            s.DefineTrait(new("neut_a", FamilyModifiers: [new("craft", 12_000)]));
+            s.DefineTrait(new("neut_b", FamilyModifiers: [new("craft", 8_000)]));
+            s.SetTraits(new("a", ["fam_pref"]));
+            s.SetTraits(new("c", ["neut_a", "neut_b"])); // 10000 + 2000 - 2000 == 10000 (neutral)
+
+            var worldBulk = s.InclinationStatus();
+            Require(worldBulk.Actors.Length == 1 && worldBulk.Actors[0].ActorId == "a" &&
+                worldBulk.Actors[0].Factors!.Preferences.Single(p => p.Family == "craft").CombinedBps == 18_000,
+                $"Expected only 'a' with 18000 bps in world bulk InclinationStatus, got {worldBulk.Actors.Length}.");
+
+            var selfBulk = s.InclinationStatus(new(ListenerId: "a"));
+            Require(selfBulk.Actors.Length == 1 && selfBulk.Actors[0].ActorId == "a",
+                "Expected self bulk InclinationStatus(ListenerId: a) to include a.");
+            Require(s.InclinationStatus(new(ListenerId: "bob")).Actors.Length == 0 &&
+                    s.InclinationStatus(new("a", ListenerId: "bob")).Actors.Single() is { Perspective: "observer", Inclinations.Length: 0, FamilyExperience.Length: 0, Factors: null },
+                "External observer must not see trait-only InclinationStatus data.");
+
+            Require(s.InspectActor(new("a", "actor", ObserverId: "a")).Epistemic.Inclinations!.Factors!.Preferences
+                .Single(p => p.Family == "craft").CombinedBps == 18_000,
+                "InspectActor self view missing trait-only inclination preference.");
+            Require(s.InspectActor(new("a", "actor", ObserverId: "bob")).Epistemic.Inclinations == null,
+                "InspectActor external observer leaked trait-only inclination.");
+        }
+
+        // 7a. Deliberation 25_000 family preference clamp (beats capped 19_999 opponent) (Finding 7).
+        {
+            string slot = Path.Combine(root, "reg-delib-25k.sim");
+            var mf = Manifest("reg-delib-25k", ["behavior", "deliberation"], ["habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 1));
+            s.DefineNeed(new("rest", 100, 0, 1));
+            s.DefineResource(new("bread", 50));
+            s.DefineResource(new("canvas", 50));
+            // missing = 25 on both: paint (+14 -> 625-121=504, -1=503); cook (+11 -> 625-196=429, -1=428).
+            // art has exp 15_000 * 13_333 = 19_999 -> paint score = 503 * 19_999 / 10_000 = 1005.
+            // kitchen trait 25_000 -> 428 * 25_000 / 10_000 = 1070 > 1005 (whereas old 20_000 clamp -> 856 < 1005!).
+            s.DefineAction(new("cook", 1, "bread", 1, 1, [new("food", 11)]) { Family = "kitchen" });
+            s.DefineAction(new("paint", 1, "canvas", 1, 1, [new("rest", 14)]) { Family = "art" });
+            s.SupplyTarget(new("kitchen", "bread", 20, 1));
+            s.SupplyTarget(new("studio", "canvas", 20, 1));
+            s.SetupAutonomy(new([new("hub", [], ["kitchen", "studio"])], Execution: "host") { AttributeCauses = true });
+            s.BindActor(new("alice", "alice", "person"));
+            s.AddNeed(new("alice", "food", 75));
+            s.AddNeed(new("alice", "rest", 75));
+            s.DefineTrait(new("kitchen_25k", FamilyModifiers: [new("kitchen", 25_000)]));
+            s.SetTraits(new("alice", ["kitchen_25k"]));
+            s.EnrollActor(new("alice", "hub", Threshold: 50, Importance: 10));
+            s.SetInclination(new("alice", "art", 100, 1, 0, "host"));
+            s.RecordFamilyExperience(new("exp-art-1", "alice", "art", 0, true, "memory"));
+            Require(s.SetAmbition(new("alice", "food", 1, 20, Importance: 1, Depth: 3)
+            {
+                Rivals = [new Objective("rest", 20, Importance: 1)]
+            }), "SetAmbition failed.");
+            long batch = 0;
+            AdvanceExact(s, 1, ref batch);
+            var aView = s.ReadAutonomy(new("alice")).Actor!;
+            Require(aView.Step?.ActionId == "cook" && aView.Choice?.TraitIds?.SequenceEqual(["kitchen_25k"]) == true,
+                $"Expected Deliberation 25_000 clamp to select cook with kitchen_25k attribution, got step={aView.Step}, choice={aView.Choice}.");
+        }
+
+        // 7b. walkRef distinguishes same-site sustainedSeek targets on walk:seek counterfactuals (Finding 7).
+        {
+            string slot = Path.Combine(root, "reg-walkref.sim");
+            var mf = Manifest("reg-walkref", ["behavior"], ["habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 10));
+            s.DefineNeed(new("rest", 100, 0, 10));
+            s.DefineNeed(new("calm", 100, 0, 8));
+            s.DefineResource(new("bread", 50));
+            s.DefineResource(new("slot", 20));
+            s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 80)]));
+            s.SupplyTarget(new("bakery", "bread", 20, 1));
+            s.SupplyTarget(new("spaBed", "slot", 10, 1));
+            s.SetupAutonomy(new([new("hub", ["spa"], []), new("spa", ["hub"], ["bakery", "spaBed"])], Execution: "host")
+            {
+                AttributeCauses = true
+            });
+            s.BindActor(new("alice", "alice", "person"));
+            s.AddNeed(new("alice", "food", 20));
+            s.AddNeed(new("alice", "rest", 95));
+            s.AddNeed(new("alice", "calm", 95));
+            s.DefineTrait(new("calm_boost", NeedModifiers: [new("calm", WeightBps: 40_000)]));
+            s.SetTraits(new("alice", ["calm_boost"]));
+            s.EnrollActor(new("alice", "hub", Threshold: 50, Importance: 10));
+
+            // Walk to spa at tick 0->1, eat at tick 1->2, walk home to hub at tick 2->3 so alice knows spa while standing at hub.
+            long batch = 0;
+            AdvanceExact(s, 1, ref batch);
+            var walkToSpa = s.ReadAutonomy(new("alice")).Actor!.Step!;
+            Require(walkToSpa.Purpose == "explore" && walkToSpa.Destination == "spa",
+                $"Expected alice to explore spa at tick 1, got {walkToSpa}.");
+            Require(s.RespondAutonomy(new("alice", walkToSpa.Token, true)).Kind != "failed", "walkToSpa failed.");
+
+            AdvanceExact(s, 2, ref batch);
+            var eatStep = s.ReadAutonomy(new("alice")).Actor!.Step!;
+            Require(eatStep.ActionId == "eat", $"Expected alice to eat at spa at tick 2, got {eatStep}.");
+            Require(s.RespondAutonomy(new("alice", eatStep.Token, true)).Kind != "failed", "eat completion failed.");
+
+            AdvanceExact(s, 3, ref batch);
+            var walkHome = s.ReadAutonomy(new("alice")).Actor!.Step!;
+            Require(walkHome.Purpose == "return" && walkHome.Destination == "hub",
+                $"Expected alice to return to hub at tick 3, got {walkHome}.");
+            Require(s.RespondAutonomy(new("alice", walkHome.Token, true)).Kind != "failed", "walkHome failed.");
+
+            s.DefineSustainedActivity(new("sa_low", 1, "spa", IntervalTicks: 1, MinDuration: 1, MaxDuration: 10,
+                [new("rest", 10)], TargetId: "spaBed", CheckInterval: 1, StopThreshold: 90));
+            s.DefineSustainedActivity(new("sa_high", 1, "spa", IntervalTicks: 1, MinDuration: 1, MaxDuration: 10,
+                [new("calm", 10)], TargetId: "spaBed", CheckInterval: 1, StopThreshold: 90));
+            s.ReportNeedDelta(new("reg-walkref", "nd-rest", "alice", "rest", -55, 3, "host", "nudge"));
+            s.ReportNeedDelta(new("reg-walkref", "nd-calm", "alice", "calm", -55, 3, "host", "nudge"));
+            AdvanceExact(s, 3, ref batch);
+
+            var alice = s.ReadAutonomy(new("alice")).Actor!;
+            Require(alice.Step?.Purpose == "seek" && alice.Step.Destination == "spa" &&
+                alice.Choice?.Reason == "sustainedSeek" && alice.Choice.GoalId == "sa_high",
+                $"Expected sustainedSeek walk to sa_high at spa, got step={alice.Step}, choice={alice.Choice}.");
+            Require(alice.Choice!.TraitIds?.SequenceEqual(["calm_boost"]) == true &&
+                alice.Step!.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "calm_boost") == true,
+                $"Expected walkRef fallback to attribute calm_boost when sustainedSeek goalId changed at same site, got choice={alice.Choice}, attr={alice.Step?.Attribution}.");
+        }
+    }
+
     public static void Check(string directory)
     {
         CheckCounterfactualChoicesAndAttribution(directory);
@@ -760,6 +1179,7 @@ internal static class TraitsContract
         CheckDeterministicDrawBacktrackingAndRefusals(directory);
         CheckExternalObserverByteParity(directory);
         CheckPersistenceFoldingForksAndTamper(directory);
-        Console.WriteLine("PASS Traits (#436 Part 1a): counterfactual Choice/StepAttribution, 10k fractional decay, midlife immutability, 10k draw+backtracking, external observer byte parity, br1/br2/forks/parked, and tamper guards.");
+        CheckChallengerRegressions(directory);
+        Console.WriteLine("PASS Traits (#436 Part 1a): counterfactual Choice/StepAttribution, 10k fractional decay, midlife immutability, 10k draw+backtracking, external observer byte parity, br1/br2/forks/parked, tamper guards, and Challenger regressions.");
     }
 }
