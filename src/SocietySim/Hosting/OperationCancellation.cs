@@ -67,12 +67,18 @@ internal sealed partial class Behavior
             b.Cancellation?.Request.EvidenceId!=r.EvidenceId,"Stale or conflicting cancellation.");
 
         // Only after validation release the requested reservation. No early completion, learning or credit.
+        // They think again at once, because another way may work. If another operation was already
+        // cancelled for them in this tick, wait until the next tick so the clock moves on (#645).
+        bool cancelledThisTick =
+            (b.Cancellation?.Request is { ActorId: var prevActor, Tick: var prevTick } && prevActor == r.ActorId && prevTick == tick) ||
+            (m.LastResult is { Kind: "cancelled", Tick: var lastTick } && lastTick == tick);
         long? capRev=step.Work?.CapacityClaim is {} wc ? capacityReports[(wc.SiteId,wc.CapacityId)].Revision : null;
         var record=new CancellationRecord(durable,reports[(r.ActorId,m.Place)].Revision) { CapacityRevision=capRev };
         SettleWork(m,step,new HostResult(r.ActorId,r.Token,false) { Work=r.Work },ids,record);
         var result=batches[r.OrderId].Last!;
         queue.Remove(Key(m));
-        Schedule(m with { Step=null,Due=tick,Priority=Urgency(m.Profile,tick),Choice=null,
+        long again = cancelledThisTick ? tick + 1 : tick;
+        Schedule(m with { Step=null,Due=again,Priority=Urgency(m.Profile,again),Choice=null,
             LastResult=result,LastReceipt=null }, ids);
         WakeDueAssetHoldersForOrder(r.OrderId, r.ActorId);
         return result;
