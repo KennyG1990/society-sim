@@ -692,6 +692,32 @@ internal static class RelationsContract
         }
     }
 
+    // Whether Ada has a reason to lie to Ben only depends on events between the two. Time together and what a norm takes off don't count, and the save opens afterwards.
+    private static void ALie(string directory)
+    {
+        foreach (var (name, start, fit, norm, after, lies) in new[] { ("came to like him", -30, 100, false, 60, true), ("came to dislike him", 10, -300, false, -60, false), ("breach", 0, 0, true, -30, false), ("nothing", 0, 0, false, 0, false), ("always", -1, 0, false, -1, true) })
+        {
+            string slot = Path.Combine(directory, $"lie-{start}-{norm}.sim");
+            var game = Open(slot, null, "behavior", "coalitions");
+            foreach (string who in new[] { Ada, Ben }) { game.BindActor(new(who, who, "person", Capabilities: ["witness"])); Require(game.SetCharacter(new(who, 1) { Leanings = new() { ["lively"] = 100 } }), "Setup: a character."); }
+            game.DefineNeed(new("rest", 100, 0)); game.SetupAutonomy(new([new("camp", [], [])]));
+            Require(game.SetRelationRules(new(1) { Together = new(10, 1, 60), Fit = [new("lively", fit)] }) && game.RecordSocial(new("p", 0, Ada, "personality") { Personality = new(50, 60, 50, 50) }), "Setup: she could lie.");
+            if (start != 0) Require(game.RecordSocial(new("b", 0, Ada, "bond", Ben) { Affinity = start }), "Setup: how it starts.");
+            if (norm)
+            {
+                game.RecordSocial(new("saw", 0, Ada, "see", Subject: Ben, Predicate: "conduct", Value: "breach")); game.DefineNorm(new("n", 0, "norm", "conduct", 30, 30, 5, "No breaches."));
+                Require(game.ReportNormBreach(new("nb", 0, "norm", Ada, Ben, "saw")), "Setup: Ben has broken it.");
+            }
+            for (int t = 1; t <= 40; t++) { game.AdvanceAutonomy(new(t, 64, t)); if (fit != 0) game.RecordTogether(new([Ada, Ben], t)); }
+            Require(game.RecordSocial(new("s", 40, Ada, "see", Subject: "granary", Predicate: "availability", Value: "stocked")) && (Of(game, Ada, Ben)?.Affinity ?? 0) == after, $"{name}: {Text(Of(game, Ada, Ben))}");
+            string said = Refused(() => game.RecordSocial(new("lie", 40, Ada, "lie", Ben, Subject: "granary", Predicate: "availability", Value: "empty")));
+            Require(said == (lies ? "nothing" : "Actor has no motive to deceive this listener.") && (!lies || game.ReadSocial(new(Ada)).Deceptions is [{ Motive: "distrust" }]), $"{name}: {said} {Text(game.ReadSocial(new(Ada)).Deceptions)}");
+            game.Save(); game.Dispose();
+            using var again = Open(slot, null, "behavior", "coalitions");
+            Require((again.ReadSocial(new(Ada)).Deceptions?.Length ?? 0) == (lies ? 1 : 0) && (Of(again, Ada, Ben)?.Affinity ?? 0) == after, $"{name}, opened again: {Text(again.ReadSocial(new(Ada)))}");
+        }
+    }
+
     // An evening is an operation like any other. And whoever spends one with somebody hears the news.
     private static void AnEveningIsMoreThanPoints(string directory)
     {
@@ -767,7 +793,7 @@ internal static class RelationsContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { Fades, LikeCounting, TimeTogetherCounts, ItIsOneNumber, BackToNeutral, WhoSuitsWhom, HowItStarts, Reasons, FriendsComeAbout, AnyStep, HistoryAgain, WithoutRules, WrongCalls, TheyKnowEachOther, EachWithItsOwnClock, WhatTheyThinkThen, OnTheMap, AnEveningIsMoreThanPoints, WithoutTheMap, BrokenSaves }) scene(directory);
+        foreach (var scene in new[] { Fades, LikeCounting, TimeTogetherCounts, ItIsOneNumber, BackToNeutral, WhoSuitsWhom, HowItStarts, Reasons, FriendsComeAbout, AnyStep, HistoryAgain, WithoutRules, WrongCalls, TheyKnowEachOther, EachWithItsOwnClock, WhatTheyThinkThen, OnTheMap, ALie, AnEveningIsMoreThanPoints, WithoutTheMap, BrokenSaves }) scene(directory);
         Console.WriteLine("PASS: #441 relations change with time");
     }
 }
