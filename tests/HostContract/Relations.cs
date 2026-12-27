@@ -240,6 +240,14 @@ internal static class RelationsContract
         Require(game.RecordTogether(new([Ada, Ben])) == 1 && Likes(Ada, Ben) == 34, $"Bold and shy: {Likes(Ada, Ben)}");
         for (int t = 2; t < 90; t++) { game.AdvanceAutonomy(new(t, 64, t)); game.RecordTogether(new([Ada, Ben, Cleo])); }
         Require((Likes(Ada, Ben), Likes(Ben, Cleo)) == (60, -60), $"Up to the limit both ways: {Likes(Ada, Ben)} {Likes(Ben, Cleo)}");
+        // One evening that counts for a lot doesn't go beyond the limit either, and whoever is beyond it already stays there.
+        foreach (int way in new[] { 1, -1 })
+        {
+            using var much = Camp(Path.Combine(directory, $"much{way}.sim"), out _);
+            foreach (string who in new[] { Ada, Ben, Cleo }) Require(much.SetCharacter(new(who, 1) { Leanings = new() { ["lively"] = 100 } }), "Setup: a character.");
+            Require(much.SetRelationRules(new(1) { Together = new(100, 1, 60), Fit = [new("lively", way * 300)] }) && much.RecordSocial(new("b", 0, Ada, "bond", Cleo) { Affinity = way * 80 }) && much.RecordTogether(new([Ada, Ben, Cleo])) == 3, "Setup: an evening.");
+            Require((Of(much, Ada, Ben)!.Affinity, Of(much, Ada, Cleo)!.Affinity, Of(much, Cleo, Ada)!.Affinity) == (way * 60, way * 80, way * 60), $"{Of(much, Ada, Ben)!.Affinity} {Of(much, Ada, Cleo)!.Affinity} {Of(much, Cleo, Ada)!.Affinity}");
+        }
     }
 
     // The game says how it starts between two people, once and for each of them, with a reason.
@@ -600,6 +608,90 @@ internal static class RelationsContract
         }
     }
 
+    // On the map they decide at its tick, whether or not anything has been told since. Here everything they thought of each other has faded long ago.
+    private static void OnTheMap(string directory)
+    {
+        foreach (bool told in new[] { false, true })
+        {
+            long batch = 0;
+            EngineSession Map(string name, int rest, params string[] more)
+            {
+                var game = Town(Path.Combine(directory, $"{name}-{told}.sim"), null, ["behavior", .. more]);
+                game.DefineNeed(new("rest", 1_000, 1)); game.DefineResource(new("room", 1_000)); game.SupplyTarget(new("gate", "room", 900, 1));
+                game.DefineAction(new("watch", 1, "room", 1, 3, [new("rest", 20)]) { AgreementOnly = true });
+                game.SetupAutonomy(new([new("camp", ["hill"], ["gate"]), new("hill", ["camp"], [])]));
+                foreach (string who in new[] { Ada, Ben, Cleo }) game.AddNeed(new(who, "rest", rest));
+                Require(game.SetRelationRules(new(1) { Fade = 1, FadeTrust = 1 }), "Setup: rules.");
+                batch = 0; return game;
+            }
+            void To(EngineSession game, long tick)
+            {
+                for (long now = game.ReadAutonomy(new()).Tick; now < tick; now++) game.AdvanceAutonomy(new(now + 1, 64, ++batch));
+                if (told && tick % 10 == 0) At(game, tick);
+            }
+            // She only visits people she doesn't dislike.
+            using (var game = Map("visit", 1_000))
+            {
+                foreach (string who in new[] { Ada, Ben }) game.EnrollActor(new(who, "camp", 1) { Discretionary = who == Ada ? new(true, Cooldown: 4, DwellTicks: 4, GatheringWeight: 0, SelfMaintenanceWeight: 0) : null });
+                Require(game.RecordSocial(new("b", 0, Ada, "bond", Ben) { Affinity = -40 }), "Setup: she dislikes him.");
+                long first = 0;
+                while (first < 120 && game.DiscretionaryStatus(new(Ada)).Actors.Single().Active == null) To(game, ++first);
+                Require(first is > 20 and < 40, $"Told {told}: the first visit is at {first}.");
+            }
+            // She'd rather visit Cleo, whom she likes now, than Ben, whom she liked long ago.
+            using (var game = Map("whom", 1_000))
+            {
+                foreach (string who in new[] { Ada, Ben, Cleo }) game.EnrollActor(new(who, "camp", 1));
+                Require(game.RecordSocial(new("b", 0, Ada, "bond", Ben) { Trust = 100, Affinity = 100 }), "Setup: a friend.");
+                To(game, 200);
+                Require(game.RecordSocial(new("c", 200, Ada, "bond", Cleo) { Trust = 80, Affinity = 60 }) && game.SetDiscretionaryPolicy(new(Ada, 1, new(true, GatheringWeight: 0, SelfMaintenanceWeight: 0))), "Setup: another friend.");
+                for (long t = 201; t < 220 && game.DiscretionaryStatus(new(Ada)).Actors.Single().Active == null; t++) To(game, t);
+                Require(game.DiscretionaryStatus(new(Ada)).Actors.Single().Active is { PeerActorId: Cleo }, $"Told {told}: she visits {Text(game.DiscretionaryStatus(new(Ada)).Actors.Single().Active)}");
+            }
+            // How much it counts that a friend lives there.
+            using (var game = Map("near", 1_000))
+            {
+                foreach (string who in new[] { Ada, Ben }) game.EnrollActor(new(who, who == Ada ? "camp" : "hill", 1));
+                Require(game.DefineRubric(new("near", 1) { Peers = 1_000 }) && game.RecordSocial(new("b", 0, Ada, "bond", Ben) { Affinity = 40 }), "Setup: a friend.");
+                string points = string.Join(" ", new long[] { 15, 30, 45 }.Select(t => { To(game, t); return game.ChoosePlace(new(Ada, "near") { Options = [new("a"), new("b") { Peers = [Ben] }] }).Score; }));
+                Require(points == "250 100 0", $"Told {told}: how much a friend counts: {points}");
+            }
+            // She has trusted Cleo long ago. Now both are alike to her, so she asks the first one.
+            using (var game = Map("help", 150))
+            {
+                foreach (string who in new[] { Ada, Ben, Cleo }) game.EnrollActor(new(who, "camp", 1));
+                Require(game.RecordSocial(new("b", 0, Ada, "bond", Cleo) { Trust = 90, Affinity = 40 }) && game.SetHelpPolicy(new(Ada, 1, 0, 500, "rest", 50, 1, "assist", [new(Ben, "assist", true), new(Cleo, "assist", true)])), "Setup: she can ask for help.");
+                for (long t = 1; t < 140 && game.ReadHelpIntent(new(Ada)) == null; t++) To(game, t);
+                Require(game.ReadHelpIntent(new(Ada)) is { Recipient: Ben }, $"Told {told}: she asks {Text(game.ReadHelpIntent(new(Ada)))}");
+            }
+            // She didn't trust him, so she'd have declined.
+            using (var game = Map("offer", 600))
+            {
+                foreach (string who in new[] { Ada, Ben }) game.EnrollActor(new(who, "camp", 1));
+                Require(game.RecordSocial(new("b", 0, Ada, "bond", Ben) { Trust = 0 }), "Setup: she doesn't trust him.");
+                string Answer(string id, long now) { game.SubmitOffer(new(id, 1, Ada, Ben, "guild", now + 5, [new("t", "watch", 1, "gate", now, now + 20)])); return game.ConsiderOffer(new(id, 1, Ada, "guild")).Decision; }
+                To(game, 1); string early = Answer("early", 1); To(game, 200);
+                Require(early == "decline" && Answer("late", 200) == "accept", $"Told {told}: at first she says {early}.");
+            }
+            // Long ago they'd have voted for Ben, had asked Zoe, and Ben would have paid for Eve because he liked her.
+            using (var game = Map("share", 1_000, "economy", "institutions", "cooperation"))
+            {
+                game.DefineNeed(new("food", 100, 0));
+                foreach (var (who, starts, pays, gives) in new[] { (Ada, 80, 5, 0), (Ben, 70, 5, 0), ("eve", 0, 0, 0), ("xia", 0, 0, 12), ("zoe", 0, 0, 12) })
+                {
+                    if (who is not (Ada or Ben)) { game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "rest", 1_000)); }
+                    game.OpenAccount(new(who, "coin", 20)); game.AddNeed(new(who, "food", 95)); game.EnrollActor(new(who, "camp", 75));
+                    game.SetCooperation(new(who, "food", 1, starts, 25, pays, 5, gives, gives > 0 ? 5 : 0));
+                }
+                foreach (var (who, whom) in new[] { (Ada, Ben), ("eve", Ben), ("xia", Ben), ("zoe", Ben), ("eve", "zoe"), (Ben, "eve") }) Require(game.RecordSocial(new($"{who}-{whom}", 0, who, "bond", whom) { Trust = 90, Affinity = 40 }), "Setup: friends.");
+                To(game, 200);
+                game.ReportNeedDelta(new("town", "hungry", "eve", "food", -25, 200, "guild", "spoiled"));
+                for (long t = 201; t < 215 && game.ReadCooperation(new("eve")).Last == null; t++) To(game, t);
+                Require(game.ReadCooperation(new("eve")).Last is { Leader: Ada, Worker: "xia", Payments: [{ Actor: Ada }] }, $"Told {told}: who leads, gives and pays: {Text(game.ReadCooperation(new("eve")).Last)}");
+            }
+        }
+    }
+
     // An evening is an operation like any other. And whoever spends one with somebody hears the news.
     private static void AnEveningIsMoreThanPoints(string directory)
     {
@@ -675,7 +767,7 @@ internal static class RelationsContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { Fades, LikeCounting, TimeTogetherCounts, ItIsOneNumber, BackToNeutral, WhoSuitsWhom, HowItStarts, Reasons, FriendsComeAbout, AnyStep, HistoryAgain, WithoutRules, WrongCalls, TheyKnowEachOther, EachWithItsOwnClock, WhatTheyThinkThen, AnEveningIsMoreThanPoints, WithoutTheMap, BrokenSaves }) scene(directory);
+        foreach (var scene in new[] { Fades, LikeCounting, TimeTogetherCounts, ItIsOneNumber, BackToNeutral, WhoSuitsWhom, HowItStarts, Reasons, FriendsComeAbout, AnyStep, HistoryAgain, WithoutRules, WrongCalls, TheyKnowEachOther, EachWithItsOwnClock, WhatTheyThinkThen, OnTheMap, AnEveningIsMoreThanPoints, WithoutTheMap, BrokenSaves }) scene(directory);
         Console.WriteLine("PASS: #441 relations change with time");
     }
 }

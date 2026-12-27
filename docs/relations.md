@@ -61,7 +61,7 @@ When people eat at the same table or work side by side, tell the engine once in 
 | `every` | For the same two it counts once in so many ticks. You can report more often than that, and nothing happens. |
 | `most` | Time together doesn't raise an affinity beyond this, or lower it below minus as much. 50 if left out. |
 
-The first hours count most. If somebody's affinity is at half of `most` already, the same time does half as much. That goes for what came from events, too: there's one affinity, and everything goes into it. `together` in the answer says how often time together has counted and when it last did.
+The first hours count most. If somebody's affinity is at half of `most` already, the same time does half as much. That goes for what came from events, too: there's one affinity, and everything goes into it. Only a [lie](social.md) asks for less. For that one, only what has happened counts, and not the time they've spent together, because the engine has to be able to check it again when it opens a save. `together` in the answer says how often time together has counted and when it last did.
 
 With `behavior`, everybody has to be at the same place, not on the way, and `tick` can be left out. While somebody is in a [sustained activity](sustained-activities.md), such as sleep or a shift, they can't be reported. Do it before or after. Without `behavior`, `tick` says when it was.
 
