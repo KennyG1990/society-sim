@@ -108,13 +108,15 @@ internal static class CancelledOperationsContract
             }
         }
 
-        internal int RunTicks(long until, Func<PendingStep, bool>? shouldCancel = null)
+        internal (int MaxPerTick, int MinPerTick, int TotalCancels) RunTicks(
+            long until, Func<PendingStep, bool>? shouldCancel = null, Action<long>? onNewTick = null)
         {
-            int maxPerTick = 0;
+            var perTick = new Dictionary<long, int>();
             while (Now < until)
             {
                 long tick = Now;
-                int cancelsInTick = 0;
+                if (perTick.TryAdd(tick, 0))
+                    onNewTick?.Invoke(tick);
                 string? seenToken = null;
                 for (Advance(tick); Now == tick && Ada is { Waiting: false, Step: { } step } && step.DueTick > tick && step.Token != seenToken; Advance(tick))
                 {
@@ -122,9 +124,9 @@ internal static class CancelledOperationsContract
                     if (step.Work?.Operation != null && shouldCancel?.Invoke(step) == true)
                     {
                         CancelCurrent();
-                        cancelsInTick++;
-                        maxPerTick = Math.Max(maxPerTick, cancelsInTick);
-                        if (cancelsInTick >= 50) return maxPerTick;
+                        perTick[tick]++;
+                        if (perTick[tick] >= 50)
+                            return (perTick.Values.Max(), perTick.Values.Min(), perTick.Values.Sum());
                         continue;
                     }
                     break;
@@ -139,7 +141,9 @@ internal static class CancelledOperationsContract
                 else if (Now == tick && Ada is { Waiting: false, Step.DueTick: > 0 })
                     Advance(tick + 1);
             }
-            return maxPerTick;
+            return perTick.Count == 0
+                ? (0, 0, 0)
+                : (perTick.Values.Max(), perTick.Values.Min(), perTick.Values.Sum());
         }
 
         public void Dispose() => Game.Dispose();
@@ -147,31 +151,47 @@ internal static class CancelledOperationsContract
 
     private static void CheckContinuousCancellationMatrix(string directory)
     {
-        var cases = new (int Ops, int Benches, int Sites, int ExpectedMaxPerTick, bool NeedsRefresh)[]
+        var cases = new (int Ops, int Benches, int Sites, int ExpectedMax, int ExpectedMin, int ExpectedTotal, bool NeedsRefresh)[]
         {
-            (1, 0, 1, 1, true),
-            (2, 0, 1, 2, false),
-            (3, 0, 1, 2, false),
-            (1, 3, 1, 2, false),
-            (2, 3, 1, 2, false),
-            (1, 0, 2, 1, false),
-            (2, 0, 2, 2, false)
+            (1, 0, 1, 1, 0, 1, true),
+            (2, 0, 1, 2, 2, 40, false),
+            (3, 0, 1, 2, 2, 40, false),
+            (1, 3, 1, 2, 2, 40, false),
+            (2, 3, 1, 2, 2, 40, false),
+            (1, 0, 2, 1, 1, 20, false),
+            (2, 0, 2, 2, 2, 40, false)
         };
 
         foreach (string kind in new[] { "host", "mixed" })
         {
-            foreach (var (ops, benches, sites, expectedMax, needsRefresh) in cases)
+            foreach (var (ops, benches, sites, expectedMax, expectedMin, expectedTotal, needsRefresh) in cases)
             {
                 using var shop = new Shop(directory, kind, ops, benches, sites, $"loop-o{ops}-b{benches}-s{sites}");
                 long start = shop.Now;
-                int most = shop.RunTicks(start + 20, _ => true);
-                Require(most == expectedMax && shop.Now == start + 20,
-                    $"{kind} ops={ops} benches={benches} sites={sites}: expected maxPerTick={expectedMax} at tick {start + 20}, got most={most}, now={shop.Now}.");
+                var (most, least, total) = shop.RunTicks(start + 20, _ => true);
+                Require(most == expectedMax && least == expectedMin && total == expectedTotal && shop.Now == start + 20,
+                    $"{kind} ops={ops} benches={benches} sites={sites}: expected max={expectedMax}, min={expectedMin}, total={expectedTotal} at tick {start + 20}, got max={most}, min={least}, total={total}, now={shop.Now}.");
 
                 if (needsRefresh) shop.RefreshFacilities();
                 shop.RunTicks(shop.Now + 40, _ => false);
                 Require(shop.Order().Status == "delivered",
                     $"{kind} ops={ops} benches={benches} sites={sites}: failed to recover and deliver, status={shop.Order().Status}, blocker={shop.Order().Blocker}.");
+            }
+
+            // Single-op single-bench with fresh facility report every tick: still caps at 1 cancel/tick across all 20 ticks and delivers cleanly afterwards.
+            {
+                using var shop = new Shop(directory, kind, 1, 0, 1, "loop-o1-refresh");
+                long start = shop.Now;
+                var (most, least, total) = shop.RunTicks(start + 20, _ => true, t =>
+                {
+                    if (t > start) shop.RefreshFacilities();
+                });
+                Require(most == 1 && least == 1 && total == 20 && shop.Now == start + 20,
+                    $"{kind} refreshed 1-op 1-bench: expected max=1, min=1, total=20 at tick {start + 20}, got max={most}, min={least}, total={total}, now={shop.Now}.");
+                shop.RefreshFacilities();
+                shop.RunTicks(shop.Now + 20, _ => false);
+                Require(shop.Order().Status == "delivered",
+                    $"{kind} refreshed 1-op 1-bench failed to recover and deliver, status={shop.Order().Status}.");
             }
         }
     }
@@ -232,9 +252,11 @@ internal static class CancelledOperationsContract
     {
         var manifest = new HostManifest(1, "cancel-ops-edge", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
 
-        // 1. Save/reopen after first cancel, second cancel in same tick yields Due = tick + 1, and exact replay stays Due = tick + 1.
+        // 1. Save/reopen after 1st cancel and after 2nd cancel (Due = tick + 1), replay, then recover and deliver.
         {
             string slot = Path.Combine(directory, "persist-replay.sim");
+            OperationCancellation req2;
+            LifeEvent ev2;
             using (var s = EngineSession.Connect(manifest, slot))
             {
                 s.DefineNeed(new("rest", 100, 0));
@@ -257,17 +279,38 @@ internal static class CancelledOperationsContract
                 s.AdvanceAutonomy(new(0, 64, 2));
                 var st2 = s.ReadAutonomy(new("ada")).Actor!.Step!;
                 Require(st2.Work?.Operation == "op2", $"Expected op2 after reopen at tick 0, got {st2.Work?.Operation}.");
-                var req2 = new OperationCancellation("ada", st2.Token, "ord1", "ops", 0, 1, 0, "c2", true,
+                req2 = new OperationCancellation("ada", st2.Token, "ord1", "ops", 0, 1, 0, "c2", true,
                     new("ord1", "sub1", 1, "raw", "shop", "ops", "interrupted"));
-                var ev2 = s.CancelOperation(req2);
+                ev2 = s.CancelOperation(req2);
                 Require(s.ReadAutonomy(new("ada")).Actor!.Due == 1,
                     $"Expected Due == 1 after second cancel at tick 0 post-reopen, got {s.ReadAutonomy(new("ada")).Actor!.Due}.");
                 Require(s.CancelOperation(req2) == ev2 && s.ReadAutonomy(new("ada")).Actor!.Due == 1,
                     "Replay of second cancellation changed outcome or Due.");
+                s.Save();
+            }
+            using (var s = EngineSession.Connect(manifest, slot))
+            {
+                var ada = s.ReadAutonomy(new("ada")).Actor!;
+                Require(ada.Due == 1 && ada.Step == null &&
+                    ada.LastResult?.Kind == "cancelled" && ada.LastResult.Tick == 0,
+                    $"Expected reopened Due=1 and LastResult cancelled@0 after 2nd cancel save, got {ada}.");
+                Require(s.CancelOperation(req2) == ev2 && s.ReadAutonomy(new("ada")).Actor!.Due == 1,
+                    "Post-reopen replay of 2nd cancellation changed outcome or Due.");
+
+                s.AdvanceAutonomy(new(1, 64, 3));
+                var stRec = s.ReadAutonomy(new("ada")).Actor!.Step!;
+                Require(stRec.Work?.Operation == "op1" && stRec.DueTick == 6, $"Expected op1 recovery at tick 1, got {stRec}.");
+                s.AdvanceAutonomy(new(6, 64, 4));
+                s.RespondAutonomy(new("ada", stRec.Token, true) { Work = new("ord1", "sub1", 1, "done", "shop", "ops") });
+                s.AdvanceAutonomy(new(6, 64, 5));
+                var deliv = s.ReadAutonomy(new("ada")).Actor!.Step!;
+                s.AdvanceAutonomy(new(7, 64, 6));
+                s.RespondAutonomy(new("ada", deliv.Token, true) { Work = new("ord1", "sub1", 1, "done", "shop", "ops") });
+                Require(s.OrderStatus(new("ord1")).Status == "delivered", "Reopened order failed to deliver after recovery.");
             }
         }
 
-        // 2. Cross-actor handoff via TransferOrder: A's cancel at tick 0 must NOT push B's first cancel at tick 0 to tick 1.
+        // 2. Cross-actor handoff via TransferOrder: A's cancel at tick 0 must NOT push B's first cancel at tick 0 to tick 1, while B's 2nd cancel reaches tick 1.
         {
             string slot = Path.Combine(directory, "cross-actor.sim");
             using var s = EngineSession.Connect(manifest, slot);
@@ -304,6 +347,10 @@ internal static class CancelledOperationsContract
             var stB2 = s.ReadAutonomy(new("b")).Actor!.Step!;
             Require(stB2.Work?.Operation == "op2" && stB2.DueTick == 5,
                 $"Expected B to start op2 immediately at tick 0 after handoff, got {stB2}.");
+            s.CancelOperation(new("b", stB2.Token, "ord1", "ops", 1, 1, 0, "c-b2", true,
+                new("ord1", "sub1", 1, "raw", "shop", "ops", "interrupted")));
+            Require(s.ReadAutonomy(new("b")).Actor!.Due == 1,
+                $"Expected B's 2nd cancel at tick 0 to yield Due=1, got {s.ReadAutonomy(new("b")).Actor!.Due}.");
         }
 
         // 3. Cross-order same actor: return ord1 after cancel at tick 0, open ord2 at tick 0, cancel ord2 at tick 0 => Due = 1 via LastResult.
@@ -341,6 +388,117 @@ internal static class CancelledOperationsContract
             s.AdvanceAutonomy(new(0, 64, 3));
             Require(s.ReadAutonomy(new("a")).Actor!.Step == null && s.ReadAutonomy(new()).Tick == 0,
                 "Expected actor not to run another operation in tick 0 after ord2 cancel.");
+        }
+
+        // 4. Cross-tick isolation: prior-tick cancellation on same order (prevTick < tick) and prior-tick LastResult across orders (lastTick < tick) must NOT delay next tick.
+        {
+            // 4a. Same-order cross-tick (exercises prevTick == tick independently).
+            {
+                string slot = Path.Combine(directory, "cross-tick-same-order.sim");
+                using var s = EngineSession.Connect(manifest, slot);
+                s.DefineNeed(new("rest", 100, 0));
+                s.SetupAutonomy(new([new("shop", [], [])], Execution: "host", Retention: 100));
+                s.DefineProcedure(new("weave", 1, [new("op1", "raw", "done", 5), new("op2", "raw", "done", 5)]));
+                s.BindActor(new("a", "a", "weaver"));
+                s.AddNeed(new("a", "rest", 100));
+                s.EnrollActor(new("a", "shop"));
+                s.ReportFacility(new("a", "shop", "ops", 1, 0, true, true, []));
+                s.OpenOrder(new("ord1", "a", "sub1", 1, "raw", "weave", 1, "done", "shop", "ops", 50));
+
+                s.AdvanceAutonomy(new(0, 64, 1));
+                s.CancelOperation(new("a", s.ReadAutonomy(new("a")).Actor!.Step!.Token, "ord1", "ops", 0, 1, 0, "c0-1", true,
+                    new("ord1", "sub1", 1, "raw", "shop", "ops", "interrupted")));
+                s.AdvanceAutonomy(new(0, 64, 2));
+                s.CancelOperation(new("a", s.ReadAutonomy(new("a")).Actor!.Step!.Token, "ord1", "ops", 0, 1, 0, "c0-2", true,
+                    new("ord1", "sub1", 1, "raw", "shop", "ops", "interrupted")));
+                Require(s.ReadAutonomy(new("a")).Actor!.Due == 1, "Expected tick 0 2nd cancel -> Due=1.");
+
+                s.AdvanceAutonomy(new(1, 64, 3));
+                var st1 = s.ReadAutonomy(new("a")).Actor!.Step!;
+                Require(st1.Work?.Operation == "op1", $"Expected op1 at tick 1, got {st1.Work?.Operation}.");
+                s.CancelOperation(new("a", st1.Token, "ord1", "ops", 0, 1, 1, "c1-1", true,
+                    new("ord1", "sub1", 1, "raw", "shop", "ops", "interrupted")));
+                Require(s.ReadAutonomy(new("a")).Actor!.Due == 1,
+                    $"Prior-tick b.Cancellation at tick 0 must NOT delay first cancel at tick 1, got Due={s.ReadAutonomy(new("a")).Actor!.Due}.");
+                s.AdvanceAutonomy(new(1, 64, 4));
+                Require(s.ReadAutonomy(new("a")).Actor!.Step?.Work?.Operation == "op2",
+                    "Expected op2 immediately at tick 1 after first tick-1 cancel.");
+            }
+
+            // 4b. Cross-order cross-tick (exercises lastTick == tick independently).
+            {
+                string slot = Path.Combine(directory, "cross-tick-cross-order.sim");
+                using var s = EngineSession.Connect(manifest, slot);
+                s.DefineNeed(new("rest", 100, 0));
+                s.SetupAutonomy(new([new("shop", [], [])], Execution: "host", Retention: 100));
+                s.DefineProcedure(new("weave", 1, [new("op1", "raw", "done", 5), new("op2", "raw", "done", 5)]));
+                s.BindActor(new("a", "a", "weaver"));
+                s.AddNeed(new("a", "rest", 100));
+                s.EnrollActor(new("a", "shop"));
+                s.ReportFacility(new("a", "shop", "ops", 1, 0, true, true, []));
+                s.OpenOrder(new("ord1", "a", "sub1", 1, "raw", "weave", 1, "done", "shop", "ops", 50));
+
+                s.AdvanceAutonomy(new(0, 64, 1));
+                var st0 = s.ReadAutonomy(new("a")).Actor!.Step!;
+                s.CancelOperation(new("a", st0.Token, "ord1", "ops", 0, 1, 0, "ct-c0", true,
+                    new("ord1", "sub1", 1, "raw", "shop", "ops", "interrupted")));
+                Require(s.ReturnOrder(new("ord1", "a", "ops", 0, "shop", "sub1", 1, "raw")), "ReturnOrder ord1 failed.");
+                // Advance to tick 1 while LastResult stays cancelled@0, then open ord2 at tick 1.
+                s.AdvanceAutonomy(new(1, 64, 2));
+                Require(s.OpenOrder(new("ord2", "a", "sub2", 1, "raw", "weave", 1, "done", "shop", "ops", 50)), "OpenOrder ord2 at tick 1 failed.");
+                s.AdvanceAutonomy(new(1, 64, 3));
+                var st1 = s.ReadAutonomy(new("a")).Actor!.Step!;
+                Require(st1.Work?.OrderId == "ord2" && st1.Work.Operation == "op1", $"Expected ord2 op1 at tick 1, got {st1.Work}.");
+                s.CancelOperation(new("a", st1.Token, "ord2", "ops", 0, 1, 1, "ct-c1", true,
+                    new("ord2", "sub2", 1, "raw", "shop", "ops", "interrupted")));
+                Require(s.ReadAutonomy(new("a")).Actor!.Due == 1,
+                    $"Prior-tick LastResult cancelled@0 must NOT delay first cancel on ord2 at tick 1, got Due={s.ReadAutonomy(new("a")).Actor!.Due}.");
+                s.AdvanceAutonomy(new(1, 64, 4));
+                Require(s.ReadAutonomy(new("a")).Actor!.Step?.Work?.Operation == "op2",
+                    "Expected ord2 op2 immediately at tick 1 after first tick-1 cancel.");
+            }
+        }
+
+        // 5. Clause 1 isolation: CancelOperation -> same-tick CancelStep ("stepCancelled" overwrites LastResult) -> CancelOperation => Due = 1 via b.Cancellation.
+        {
+            string slot = Path.Combine(directory, "clause1-batch-only.sim");
+            using var s = EngineSession.Connect(manifest, slot);
+            s.DefineNeed(new("rest", 100, 0));
+            s.SetupAutonomy(new([new("shop1", ["shop2"], []), new("shop2", ["shop1"], [])], Execution: "host", Retention: 100));
+            s.DefineProcedure(new("weave", 1, [new("op1", "raw", "done", 5, Tool: "t1"), new("op2", "raw", "done", 5, Tool: "t2")]));
+            s.BindActor(new("ada", "ada", "weaver"));
+            s.AddNeed(new("ada", "rest", 100));
+            s.EnrollActor(new("ada", "shop1"));
+            Require(s.ReportFacility(new("ada", "shop1", "ops", 1, 0, true, true, ["t1"])), "ReportFacility shop1 rev 1 failed.");
+            Require(s.ReportFacility(new("ada", "shop2", "ops", 1, 0, true, true, ["t2"])), "ReportFacility shop2 rev 1 failed.");
+            Require(s.OpenOrder(new("ord1", "ada", "sub1", 1, "raw", "weave", 1, "done", "shop1", "ops", 50)), "OpenOrder failed.");
+
+            s.AdvanceAutonomy(new(0, 64, 1));
+            var opStep1 = s.ReadAutonomy(new("ada")).Actor!.Step!;
+            Require(opStep1.Work?.Operation == "op1", $"Expected op1 at shop1, got {opStep1}.");
+            s.CancelOperation(new("ada", opStep1.Token, "ord1", "ops", 0, 1, 0, "cl1-op1", true,
+                new("ord1", "sub1", 1, "raw", "shop1", "ops", "interrupted")));
+            Require(s.ReadAutonomy(new("ada")).Actor!.Due == 0, "Expected Due == 0 after 1st op cancel.");
+
+            s.AdvanceAutonomy(new(0, 64, 2));
+            var walkStep = s.ReadAutonomy(new("ada")).Actor!.Step!;
+            Require(walkStep.Purpose == "seek" && walkStep.Work == null && walkStep.Destination == "shop2",
+                $"Expected seek walk to shop2, got {walkStep}.");
+            s.CancelStep(new("ada", walkStep.Token, 0, "cl1-step", "Blocked road."));
+            var afterStepCancel = s.ReadAutonomy(new("ada")).Actor!;
+            Require(afterStepCancel.Due == 0 && afterStepCancel.LastResult?.Kind == "stepCancelled",
+                $"Expected stepCancelled at tick 0 with Due=0, got {afterStepCancel}.");
+
+            Require(s.ReportFacility(new("ada", "shop1", "ops", 2, 0, true, true, ["t1", "t2"])), "ReportFacility shop1 rev 2 failed.");
+            s.AdvanceAutonomy(new(0, 64, 3));
+            var opStep2 = s.ReadAutonomy(new("ada")).Actor!.Step!;
+            Require(opStep2.Work?.Operation != null && opStep2.Destination == "shop1",
+                $"Expected 2nd op at shop1 in tick 0 after facility update, got {opStep2}.");
+            s.CancelOperation(new("ada", opStep2.Token, "ord1", "ops", 0, 1, 0, "cl1-op2", true,
+                new("ord1", "sub1", 1, "raw", "shop1", "ops", "interrupted")));
+            var finalAda = s.ReadAutonomy(new("ada")).Actor!;
+            Require(finalAda.Due == 1 && finalAda.Step == null,
+                $"Expected b.Cancellation Clause 1 to set Due=1 even though LastResult was stepCancelled, got Due={finalAda.Due}, step={finalAda.Step}.");
         }
     }
 
