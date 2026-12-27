@@ -698,12 +698,12 @@ internal sealed class TraitsBook
             ? VisibleTraitsFor(list, observerId, actorId)
             : null;
 
-    internal bool HasEffectiveFamilyModifier(string actorId)
+    internal bool HasEffectiveFamilyModifier(string actorId, bool ignoreAll = false, string? ignoreSingle = null)
     {
-        if (!actorTraits.TryGetValue(actorId, out _)) return false;
+        if (ignoreAll || !actorTraits.TryGetValue(actorId, out _)) return false;
         foreach (string fam in ModifiedFamilies(actorId).Distinct(StringComparer.Ordinal))
         {
-            if (EffectiveFamilyPreferenceBps(actorId, fam) != NeutralBps)
+            if (EffectiveFamilyPreferenceBps(actorId, fam, ignoreAll, ignoreSingle) != NeutralBps)
                 return true;
         }
         return false;

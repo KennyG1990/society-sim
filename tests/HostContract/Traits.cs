@@ -1684,6 +1684,238 @@ internal static class TraitsContract
                 alice.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "duty_boost") == true,
                 $"Expected shelter AutonomyChoiceKey to include TargetSiteId (refugeB vs refugeA behind bridge) and attribute duty_boost, got step={alice.Step}, shelter={alice.Shelter}, choice={alice.Choice}.");
         }
+
+        // R5-1. Cancelling family traits in single-trait counterfactual (manual & autonomy).
+        {
+            // Manual ChooseAction
+            {
+                string slot = Path.Combine(root, "reg-r5-1-manual.sim");
+                var mf = Manifest("reg-r5-1-manual", ["behavior"], ["opportunities", "actionOutcomes"]);
+                using var s = EngineSession.Connect(mf, slot);
+                s.BindActor(new("a", "a", "person"));
+                s.DefineNeed(new("food", 100, 0, 1));
+                s.DefineNeed(new("rest", 100, 0, 1));
+                s.DefineResource(new("meal_res", 20));
+                s.DefineResource(new("snack_res", 20));
+                s.DefineResource(new("bed_res", 20));
+                s.DefineAction(new("eat", 1, "meal_res", 1, 1, [new("food", 20)]) { Family = "kitchen" });
+                s.DefineAction(new("snack", 1, "snack_res", 1, 1, [new("food", 22)]));
+                s.DefineAction(new("nap", 1, "bed_res", 1, 1, [new("rest", 30)]));
+                s.SupplyTarget(new("bakery", "meal_res", 10, 1));
+                s.SupplyTarget(new("pantry", "snack_res", 10, 1));
+                s.SupplyTarget(new("inn", "bed_res", 10, 1));
+                s.AddNeed(new("a", "food", 60));
+                s.AddNeed(new("a", "rest", 60));
+                s.DefineTrait(new("t1", NeedModifiers: [new("food", WeightBps: 40_000)], FamilyModifiers: [new("kitchen", 15_000)]));
+                s.DefineTrait(new("t2", FamilyModifiers: [new("kitchen", 5_000)]));
+                s.SetTraits(new("a", ["t1", "t2"]));
+
+                var dec = s.ChooseAction(new("a", 1, 0, [new("bakery"), new("pantry"), new("inn")]));
+                Require(dec.Intent?.ActionId == "snack" && dec.TraitIds?.SequenceEqual(["t1", "t2"]) == true,
+                    $"Expected manual Choice snack with both t1 and t2 attributed despite 15000+5000=10000 cancellation, got {dec}.");
+            }
+
+            // Autonomous mode
+            {
+                string slot = Path.Combine(root, "reg-r5-1-auto.sim");
+                var mf = Manifest("reg-r5-1-auto", ["behavior"], ["actorIds", "habitat", "actions"]);
+                using var s = EngineSession.Connect(mf, slot);
+                s.DefineNeed(new("food", 100, 0, 1));
+                s.DefineNeed(new("rest", 100, 0, 1));
+                s.DefineResource(new("meal_res", 20));
+                s.DefineResource(new("snack_res", 20));
+                s.DefineResource(new("bed_res", 20));
+                s.DefineAction(new("eat", 1, "meal_res", 1, 1, [new("food", 20)]) { Family = "kitchen" });
+                s.DefineAction(new("snack", 1, "snack_res", 1, 1, [new("food", 22)]));
+                s.DefineAction(new("nap", 1, "bed_res", 1, 1, [new("rest", 30)]));
+                s.SupplyTarget(new("bakery", "meal_res", 10, 1));
+                s.SupplyTarget(new("pantry", "snack_res", 10, 1));
+                s.SupplyTarget(new("inn", "bed_res", 10, 1));
+                s.SetupAutonomy(new([new("hub", [], ["bakery", "pantry", "inn"])], Execution: "host")
+                {
+                    AttributeCauses = true
+                });
+                s.BindActor(new("a", "a", "person"));
+                s.AddNeed(new("a", "food", 60));
+                s.AddNeed(new("a", "rest", 60));
+                s.DefineTrait(new("t1", NeedModifiers: [new("food", WeightBps: 40_000)], FamilyModifiers: [new("kitchen", 15_000)]));
+                s.DefineTrait(new("t2", FamilyModifiers: [new("kitchen", 5_000)]));
+                s.SetTraits(new("a", ["t1", "t2"]));
+                s.EnrollActor(new("a", "hub", Threshold: 90, Importance: 10));
+
+                long batch = 0;
+                AdvanceExact(s, 0, ref batch);
+                var a = s.ReadAutonomy(new("a")).Actor!;
+                Require(a.Step?.ActionId == "snack" &&
+                    a.Choice?.TraitIds?.SequenceEqual(["t1", "t2"]) == true &&
+                    a.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "t1") == true &&
+                    a.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "t2") == true,
+                    $"Expected autonomy snack with t1 and t2 attributed despite 15000+5000=10000 cancellation, got step={a.Step}, choice={a.Choice}.");
+            }
+        }
+
+        // R5-2. walkRef distinguishes Discretionary 4D AllowExplore from "return" home even when both walk to home.
+        {
+            string slot = Path.Combine(root, "reg-r5-2-allow-explore.sim");
+            var mf = Manifest("reg-r5-2-allow-explore", ["behavior"], ["actorIds", "habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 1));
+            s.DefineNeed(new("stamina", 100, 5, 1));
+            s.DefineResource(new("bell", 10));
+            s.DefineResource(new("track", 10));
+            s.DefineAction(new("ring", 1, "bell", 1, 1, [new("food", 80)]));
+            s.DefineAction(new("sprint", 1, "track", 1, 1, [new("stamina", -80), new("food", 1)]));
+            s.SupplyTarget(new("t_out", "bell", 5, 1));
+            s.SupplyTarget(new("t_home", "track", 5, 1));
+            s.SetupAutonomy(new([
+                new("home", ["outpost"], ["t_home"]),
+                new("outpost", ["home"], ["t_out"])
+            ], Execution: "host", Retention: 2)
+            {
+                AttributeCauses = true
+            });
+            Require(s.ReviseHabitat(new(1, "connect", "outpost", "home", Cost: 2)), "Cost connect outpost->home failed.");
+            s.BindActor(new("alice", "alice", "person"));
+            s.AddNeed(new("alice", "food", 20));
+            s.AddNeed(new("alice", "stamina", 100));
+            s.DefineTrait(new("fast_drain", NeedModifiers: [new("stamina", DrainBps: 20_000)]));
+            s.EnrollActor(new("alice", "home", Threshold: 50, Importance: 10));
+
+            // Move to outpost and fulfill food there so home (tick 0) expires at tick 2 (Retention=2).
+            long batch = 0;
+            AdvanceExact(s, 1, ref batch);
+            Require(s.RespondAutonomy(new("alice", s.ReadAutonomy(new("alice")).Actor!.Step!.Token, true)).Kind != "failed", "Walk to outpost failed.");
+            AdvanceExact(s, 2, ref batch);
+            Require(s.RespondAutonomy(new("alice", s.ReadAutonomy(new("alice")).Actor!.Step!.Token, true)).Kind != "failed", "Ring at outpost failed.");
+
+            long curTick = s.ReadAutonomy(new()).Tick;
+            int curStamina = s.ReadBehavior(new(ActorId: "alice")).Levels!.Single(l => l.NeedId == "stamina").Level;
+            if (curStamina != 100)
+                s.ReportNeedDelta(new("reg-r5-2-allow-explore", "nd-stam", "alice", "stamina", 100 - curStamina, curTick, "host", "rested"));
+
+            Require(s.SetCommitment(new("alice", "g1", "guild", 1, "sprint", curTick + 3, curTick + 5, 100, "t_home")), "SetCommitment g1 failed.");
+            Require(s.ReportDirection(new("alice", "g1", 1, 1, curTick, curTick + 10, "home", "t_home", "guild", "reported")), "ReportDirection g1 failed.");
+            s.SetDiscretionaryPolicy(new("alice", 1, new(Enabled: true, Cooldown: 0, DwellTicks: 1, SocialWeight: 0,
+                GatheringWeight: 0, SelfMaintenanceWeight: 0, AllowExplore: true)));
+            s.SetTraits(new("alice", ["fast_drain"]));
+
+            AdvanceExact(s, curTick, ref batch);
+            var alice = s.ReadAutonomy(new("alice")).Actor!;
+            Require(alice.Step?.Purpose == "return" && alice.Step.Destination == "home" &&
+                alice.Choice?.Reason == "discretionary" && alice.Choice.GoalId == "explore" &&
+                alice.Choice.TraitIds?.SequenceEqual(["fast_drain"]) == true &&
+                alice.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "fast_drain") == true,
+                $"Expected AllowExplore walk to home to be distinguished from plain return and attribute fast_drain, got step={alice.Step}, choice={alice.Choice}.");
+        }
+
+        // R5-3. "act" AutonomyChoiceKey includes plan.FollowUp so multi-step second-action flip attributes trait.
+        {
+            string slot = Path.Combine(root, "reg-r5-3-act-followup.sim");
+            var mf = Manifest("reg-r5-3-act-followup", ["behavior"], ["actorIds", "habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("energy", 100, 0, 1));
+            s.DefineNeed(new("food", 100, 0, 10));
+            s.DefineNeed(new("warmth", 100, 0, 10));
+            s.DefineResource(new("cot", 10));
+            s.DefineResource(new("stove", 10));
+            s.DefineResource(new("hearth", 10));
+            s.DefineAction(new("rest_prep", 1, "cot", 1, 1, [new("energy", 20)]));
+            s.DefineAction(new("cook_food", 1, "stove", 1, 1, [new("energy", -15), new("food", 32)]));
+            s.DefineAction(new("light_fire", 1, "hearth", 1, 1, [new("energy", -15), new("warmth", 30)]));
+            s.SupplyTarget(new("bed-1", "cot", 5, 1));
+            s.SupplyTarget(new("stove-1", "stove", 5, 1));
+            s.SupplyTarget(new("hearth-1", "hearth", 5, 1));
+            s.SetupAutonomy(new([new("hub", [], ["bed-1", "stove-1", "hearth-1"])], Execution: "host")
+            {
+                AttributeCauses = true
+            });
+            s.BindActor(new("alice", "alice", "person"));
+            s.AddNeed(new("alice", "energy", 10));
+            s.AddNeed(new("alice", "food", 50));
+            s.AddNeed(new("alice", "warmth", 50));
+            s.DefineTrait(new("chilly", NeedModifiers: [new("warmth", WeightBps: 20_000)]));
+            s.SetTraits(new("alice", ["chilly"]));
+            s.EnrollActor(new("alice", "hub", Threshold: 95, Importance: 10));
+
+            long batch = 0;
+            AdvanceExact(s, 0, ref batch);
+            var alice = s.ReadAutonomy(new("alice")).Actor!;
+            Require(alice.Step?.ActionId == "rest_prep" && alice.Step.NextAction == "light_fire" &&
+                alice.Choice?.TraitIds?.SequenceEqual(["chilly"]) == true &&
+                alice.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "chilly") == true,
+                $"Expected act FollowUp flip (light_fire vs cook_food) to attribute chilly, got step={alice.Step}, choice={alice.Choice}.");
+        }
+
+        // R5-4. "idle" AutonomyChoiceKey includes mind.Choice.GoalId when trait shifts which lead fails last.
+        {
+            string slot = Path.Combine(root, "reg-r5-4-idle-goalid.sim");
+            var mf = Manifest("reg-r5-4-idle-goalid", ["behavior"], ["actorIds", "habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 1));
+            s.DefineNeed(new("stamina", 100, 5, 1));
+            s.DefineResource(new("r_t1", 10));
+            s.DefineResource(new("r_t2", 10));
+            s.DefineAction(new("task1", 1, "r_t1", 1, 1, [new("stamina", -95), new("food", 1)]));
+            s.DefineAction(new("task2", 1, "r_t2", 1, 1, [new("stamina", -80), new("food", 1)]));
+            s.SupplyTarget(new("t_east", "r_t1", 5, 1));
+            s.SupplyTarget(new("t_west", "r_t2", 5, 1));
+            s.SetupAutonomy(new([
+                new("hub", ["east", "west"], []),
+                new("east", ["hub"], ["t_east"]),
+                new("west", ["hub"], ["t_west"])
+            ], Execution: "host"));
+            s.BindActor(new("alice", "alice", "person"));
+            s.AddNeed(new("alice", "food", 100));
+            s.AddNeed(new("alice", "stamina", 100));
+            s.DefineTrait(new("fast_drain", NeedModifiers: [new("stamina", DrainBps: 20_000)]));
+            s.SetTraits(new("alice", ["fast_drain"]));
+            s.EnrollActor(new("alice", "hub", Threshold: 50, Importance: 10));
+            Require(s.SetCommitment(new("alice", "g1", "guild", 1, "task1", 3, 5, 1, "t_east")), "Commit g1 failed.");
+            Require(s.SetCommitment(new("alice", "g2", "guild", 1, "task2", 3, 5, 1, "t_west")), "Commit g2 failed.");
+            Require(s.ReportDirection(new("alice", "g1", 1, 1, 0, 10, "east", "t_east", "guild", "reported")), "Lead g1 failed.");
+            Require(s.ReportDirection(new("alice", "g2", 1, 1, 0, 10, "west", "t_west", "guild", "reported")), "Lead g2 failed.");
+
+            long batch = 0;
+            AdvanceExact(s, 0, ref batch);
+            var alice = s.ReadAutonomy(new("alice")).Actor!;
+            Require(alice.Step == null &&
+                alice.Choice?.Reason == "leadInfeasible" && alice.Choice.GoalId == "g2" &&
+                alice.Choice.TraitIds?.SequenceEqual(["fast_drain"]) == true,
+                $"Expected idle Choice GoalId shift g1->g2 to attribute fast_drain, got step={alice.Step}, choice={alice.Choice}.");
+        }
+
+        // R5-5. Autonomous shortage claim via trait while falling through to "act" preserves ClaimedShortageId in ChoiceKey.
+        {
+            string slot = Path.Combine(root, "reg-r5-5-shortage-act.sim");
+            var mf = Manifest("reg-r5-5-shortage-act", ["behavior"], ["actorIds", "habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 1));
+            s.DefineResource(new("meal", 50));
+            s.DefineAction(new("eat", 1, "meal", 1, 1, [new("food", 10)]));
+            s.SupplyTarget(new("pantry", "meal", 10, 1));
+            s.SetupAutonomy(new([new("hub", [], ["pantry"])], Execution: "host")
+            {
+                AttributeCauses = true
+            });
+            s.DefineProcedure(new("smelt-proc", 1, [new("smelt", "ore", "bar", 1) { Family = "smithing" }]));
+            s.BindActor(new("alice", "alice", "smith"));
+            s.AddNeed(new("alice", "food", 90));
+            s.DefineTrait(new("smith_love", FamilyModifiers: [new("smithing", 20_000)]));
+            s.SetTraits(new("alice", ["smith_love"]));
+            s.EnrollActor(new("alice", "hub", Threshold: 95, Importance: 10));
+            Require(s.PostShortageOrder(new("tkt-1", "ord-1", "sub-1", 1, "ore", "smelt-proc", 1, "bar", "hub", "ops", 50, Importance: 1)),
+                "PostShortageOrder tkt-1 failed.");
+
+            long batch = 0;
+            AdvanceExact(s, 0, ref batch);
+            var alice = s.ReadAutonomy(new("alice")).Actor!;
+            var ticket = s.ShortageStatus(new("tkt-1")).Tickets.Single();
+            Require(alice.Step?.ActionId == "eat" &&
+                ticket.Status == "claimed" && ticket.Claimant == "alice" &&
+                alice.Choice?.TraitIds?.SequenceEqual(["smith_love"]) == true &&
+                alice.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "smith_love") == true,
+                $"Expected shortage claim during act fallthrough to attribute smith_love, got step={alice.Step}, ticket={ticket}, choice={alice.Choice}.");
+        }
     }
 
     public static void Check(string directory)
