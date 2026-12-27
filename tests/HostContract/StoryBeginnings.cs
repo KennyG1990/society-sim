@@ -17,9 +17,9 @@ internal sealed partial class StoryWriter
         {
             string group = One(["north", "south"]), place = One(places);
             foreach (string what in new[] { "meals", "places" }.Where(_ => Often(80))) yield return With("reviseHabitat", new { kind = "measure", siteId = place, other = what, value = dice.Next(0, 8) });
-            yield return With("setGroupPlan", new { affiliationId = group, siteId = place, lacks = new GroupLack[] { new("food", "meals", 90) { Each = 3, SafeEach = 1 }, new("rest", "places", 60) { Each = 1 } } });
-            yield return With("offerProject", new { affiliationId = group, projectId = "gather", closes = new[] { "food" } });
-            yield return With("offerProject", new { affiliationId = group, projectId = "build", closes = new[] { "rest" } });
+            yield return With("setGroupPlan", new { affiliationId = group, siteId = place, lacks = new GroupLack[] { new("food", "meals", 90) { Each = 3, SafeEach = 1 }, new("rest", "places", 60) { Each = 1 } }, importance = Often(50) ? dice.Next(1, 100) : (int?)null, workers = Often(50) ? new GroupWorkers(dice.Next(1, 3), dice.Next(0, 101)) : null });
+            yield return Step.Of("offerProject", ByThemselves(new(group, "gather", 1, ["food"])));
+            yield return Step.Of("offerProject", ByThemselves(new(group, "build", 1, ["rest"])));
         }
         if (Has("institutions"))
             foreach (var step in Council()) yield return step;

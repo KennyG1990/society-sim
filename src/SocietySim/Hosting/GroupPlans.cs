@@ -19,13 +19,34 @@ public sealed record GroupPlan(string AffiliationId, int Revision, string SiteId
 {
     /// <summary>How many points better something else must be before they leave a project that they've begun. If it's null, they finish it first.</summary>
     public int? Stay { get; init; }
+    /// <summary>How many of them work on a project that the members do themselves. If it's null, everybody who can.</summary>
+    public GroupWorkers? Workers { get; init; }
+    /// <summary>How important a share of the work is to them, from 1 to 100, like a commitment. 50 if it's null.</summary>
+    public int? Importance { get; init; }
+    /// <summary>The same for a project that closes a pressing lack.</summary>
+    public int? PressingImportance { get; init; }
 }
+
+/// <param name="Least">So many in any case, if there are as many.</param>
+/// <param name="Percent">So many of a hundred members.</param>
+public sealed record GroupWorkers(int Least, int Percent);
 
 /// <summary>Something that a group could do about what it lacks.</summary>
 public sealed record ProjectOffer(string AffiliationId, string ProjectId, int Revision, string[] Closes)
 {
     /// <summary>Points that it costs.</summary>
     public int? Effort { get; init; }
+    /// <summary>What a member does for one share of the work, and where. If they're null, the game does the work.</summary>
+    public string? ActionId { get; init; }
+    public string? TargetId { get; init; }
+    /// <summary>Each worker does one share in so many ticks.</summary>
+    public int? Within { get; init; }
+    /// <summary>No more than so many at once.</summary>
+    public int? Most { get; init; }
+    /// <summary>The kind of work. Whoever likes it is asked first.</summary>
+    public string? Family { get; init; }
+    /// <summary>The skill that helps with it. Whoever is good at it is asked first.</summary>
+    public string? Skill { get; init; }
 }
 
 /// <param name="Outcome">done, failed or refused.</param>
@@ -56,6 +77,8 @@ public sealed record GroupProjectView(string ProjectId, int Revision, string Sta
     public string? Reason { get; init; }
     public int? Wins { get; init; }
     public int? Losses { get; init; }
+    /// <summary>Who has a commitment to work on it.</summary>
+    public string[]? Workers { get; init; }
 }
 
 /// <param name="Reasons">The lacks that speak most for the choice.</param>
@@ -71,6 +94,9 @@ internal sealed record ProjectImage(ProjectOffer Offer)
     public ProjectReport? Last { get; init; }
     public int? Wins { get; init; }
     public int? Losses { get; init; }
+    public string[]? Workers { get; init; }
+    /// <summary>If there were too few who could work: for whom that was found out. Nobody is asked again before the group has changed.</summary>
+    public string? TooFew { get; init; }
     internal bool Over => Last?.Revision == Offer.Revision;
 }
 
@@ -147,15 +173,28 @@ internal sealed partial class Behavior
         }
         Require(p.Revision > 0 && !(p.Stay is < 0 or > MaxPoints) && p.Lacks.Length <= MaxLacks && p.Lacks.DistinctBy(l => l.LackId).Count() == p.Lacks.Length,
             $"A plan has a revision from 1, up to {MaxLacks} different lacks, and stay goes from 0 to {MaxPoints}.");
+        Require(!(p.Importance is < 1 or > 100) && !(p.PressingImportance is < 1 or > 100) && p.Workers is not ({ Least: < 0 or > MaxPoints } or { Percent: < 0 or > 100 } or { Least: 0, Percent: 0 }),
+            $"Work has an importance from 1 to 100, and either at least one worker or a percentage up to 100.");
         return p with { Lacks = [.. p.Lacks.OrderBy(l => l.LackId, StringComparer.Ordinal).Select(l => l with { Leanings = Levels(l.Leanings, MaxLeanings, 1_000, "effects of leanings") })] };
     }
 
-    private static ProjectOffer Checked(ProjectOffer o)
+    private ProjectOffer Checked(ProjectOffer o, bool saved = false)
     {
         ModuleCatalog.CheckId(o.AffiliationId, "affiliationId");
         ModuleCatalog.CheckId(o.ProjectId, "projectId");
         var closes = Names(o.Closes, MaxLacks, "lacks");
         Require(o.Revision > 0 && !(o.Effort is < 0 or > MaxPoints) && closes != null, $"A project has a revision from 1, an effort from 0 to {MaxPoints}, and at least one lack that it closes.");
+        if (o.ActionId == null) Require(o.TargetId == null && o.Within == null && o.Most == null && o.Family == null && o.Skill == null, "How they work on a project needs an action.");
+        else
+        {
+            var rule = actions.GetValueOrDefault(o.ActionId);
+            Require(rule is { } && rule.AgreementOnly != true && rule.Discretionary != true, "Unknown action, or one that nobody can be asked to do.");
+            Require(o.TargetId != null && targets.TryGetValue(o.TargetId, out var supply) && supply.Last.ResourceId == rule!.ResourceId, "Unknown target, or not one for this action.");
+            // The action can have changed since the offer was made, so a save isn't measured against it.
+            Require(o.Within >= (saved ? 1 : rule!.Duration) && o.Within <= MaxCost && !(o.Most is < 1 or > MaxPoints), $"A share is done within a time from what it takes to {MaxCost} ticks, and by at least one.");
+            if (o.Family != null) ModuleCatalog.CheckId(o.Family, "family");
+            if (o.Skill != null) ModuleCatalog.CheckId(o.Skill, "skill");
+        }
         return o with { Closes = closes! };
     }
 
@@ -242,6 +281,8 @@ internal sealed partial class Behavior
         Require(report.Revision == project.Offer.Revision && !project.Over && report.Tick == tick, "Report a project that isn't over yet, with its revision and the current tick.");
         static int? More(int? count, bool one) => one ? Math.Min((count ?? 0) + 1, MaxTries) : count;
         var over = project with { Last = report, Begun = null, Unfinished = null, Because = null, Wins = More(project.Wins, report.Outcome == "done"), Losses = More(project.Losses, report.Outcome == "failed") };
+        // Whoever has worked on it for nothing likes this kind of work a little less.
+        if (report.Outcome == "failed") foreach (string who in project.Workers ?? []) RecordFamilyOutcome(who, project.Offer.Family, false, tick);
         Settle(group with { Projects = [.. group.Projects.Select(p => p == project ? over : p)] }, Members(ids)[report.AffiliationId], group);
         return true;
     }
@@ -254,8 +295,84 @@ internal sealed partial class Behavior
     private void Settle(GroupImage changed, List<string> members, GroupImage? before, bool begins = false)
     {
         var next = Review(changed, members, begins).Group;
+        if (begins) next = AssignWork(next, members);
         groups[next.Plan.AffiliationId] = next;
         if (next.Choice != before?.Choice) GroupDelta?.Invoke(tick, next.Plan.AffiliationId, next.Plan.SiteId, next.Choice);
+    }
+
+    /// <summary>How good somebody is at something, and how much talent they have for it in parts of 10,000.</summary>
+    internal Func<string, string, (int Level, int Talent)>? SkillOf { get; set; }
+
+    private static string WorkGoal(ProjectOffer o) => $"{o.ProjectId}/{o.Revision}@{o.AffiliationId}" is { Length: <= 256 } id ? id : Hash(new { o.AffiliationId, o.ProjectId, o.Revision });
+
+    // Whoever works on what they've chosen gets a commitment for it: one share in so many ticks. So hunger, danger and everything else they've promised count as for any other. Nobody works any more on what waits or is over.
+    private GroupImage AssignWork(GroupImage g, List<string> members)
+    {
+        if (g.Projects?.Any(p => p.Offer.ActionId != null || p.Workers != null) != true) return g;
+        return g with { Projects = [.. g.Projects.Select(p => p.Offer.ProjectId == g.Current && p.Offer.ActionId != null ? Employ(g, p, members) : Release(p))] };
+    }
+
+    private ProjectImage Release(ProjectImage p)
+    {
+        foreach (string who in p.Workers ?? []) TakeBack(who, p.Offer, null);
+        return p.Workers == null && p.TooFew == null ? p : p with { Workers = null, TooFew = null };
+    }
+
+    // A share that somebody has begun they still finish.
+    private void TakeBack(string who, ProjectOffer o, string? except)
+    {
+        if (minds.GetValueOrDefault(who) is not { RetiredAt: null, Goals: { } goals }) return;
+        foreach (var goal in goals.Where(x => x.Rule.Active && x.Rule.ProjectId == o.ProjectId && x.Rule.Authority == o.AffiliationId && x.Rule.GoalId != except))
+            Takes(goal.Rule with { Revision = goal.Rule.Revision + 1, Active = false });
+    }
+
+    private bool Takes(Commitment work)
+    {
+        try { return SetGoal(work); }
+        // They've promised too much else, or somebody helps them with an earlier one of the same name.
+        catch (ArgumentException) { return false; }
+    }
+
+    private ProjectImage Employ(GroupImage g, ProjectImage p, List<string> members)
+    {
+        var o = p.Offer;
+        var rule = actions[o.ActionId!];
+        string goal = WorkGoal(o);
+        // Everything in here only changes when the game does something. What changes with time doesn't belong here, or it would matter how big a step the game takes.
+        bool Able(string who) => minds.ContainsKey(who) && ActorCanWork?.Invoke(who) != false &&
+            rule.Effects.All(e => actors[who].Levels.Any(l => l.NeedId == e.NeedId));
+        var here = p.Workers == null ? null : members.ToHashSet(StringComparer.Ordinal);
+        var workers = (p.Workers ?? []).Where(w => here!.Contains(w) && Able(w)).ToList();
+        foreach (string gone in (p.Workers ?? []).Except(workers)) TakeBack(gone, o, null);
+        int importance = o.Closes.Any(id => g.Pressing?.Contains(id, StringComparer.Ordinal) == true) ? g.Plan.PressingImportance ?? g.Plan.Importance ?? 50 : g.Plan.Importance ?? 50;
+        bool Works(string who)
+        {
+            TakeBack(who, o, goal);
+            var had = minds[who].Goals?.FirstOrDefault(x => x.Rule.GoalId == goal)?.Rule;
+            if (had is { Active: true } && had.Importance == importance) return true;
+            return Takes(had != null ? had with { Revision = had.Revision + 1, Active = true, Importance = importance }
+                : new(who, goal, o.AffiliationId, 1, o.ActionId!, tick, tick + o.Within!.Value, importance, o.TargetId, o.Within.Value) { Family = o.Family, ProjectId = o.ProjectId });
+        }
+        workers = [.. workers.Where(Works)];
+        long need = g.Plan.Workers is { } w ? Math.Max(w.Least, (long)members.Count * w.Percent / 100) : members.Count;
+        need = Math.Min(need, o.Most ?? int.MaxValue);
+        if (workers.Count >= need) return p with { Workers = [.. workers], TooFew = null };
+        // Somebody is missing. Who could do it?
+        string[] able = tick <= MaxTick - o.Within!.Value ? [.. members.Where(Able).Order(StringComparer.Ordinal)] : [];
+        string asked = Hash(able);
+        if (p.TooFew != asked)
+        {
+            // The best and most willing first. But liking it only decides who's asked first: if there are only two, both work.
+            long Suits(string who) => SkillOf != null && o.Skill != null && SkillOf(who, o.Skill) is var (level, talent) ? (Int128)(1_000 + level) * talent * FamilyPreferenceBps(who, o.Family, tick) is var all ? (long)all : 0
+                : FamilyPreferenceBps(who, o.Family, tick);
+            foreach (string who in able.Except(workers).OrderByDescending(Suits).ThenBy(a => a, StringComparer.Ordinal).ToArray())
+            {
+                if (workers.Count >= need) break;
+                if (Works(who)) workers.Add(who);
+            }
+        }
+        workers.Sort(StringComparer.Ordinal);
+        return p with { Workers = workers.Count == 0 ? null : [.. workers], TooFew = workers.Count < need ? asked : null };
     }
 
     // People come and go between two steps, and what they lean to changes. Whoever plans with them finds out before anybody moves.
@@ -298,7 +415,8 @@ internal sealed partial class Behavior
     private sealed record LackNow(GroupLack Lack, int? Have, long Enough, long Points, bool Missing, bool Pressing);
     /// <param name="Closes">Something that it closes is missing.</param>
     /// <param name="Enough">They know that there's enough of everything that it closes. If nobody is there or something is unknown, nothing is missing, but it isn't enough either.</param>
-    private sealed record ProjectNow(ProjectImage Project, long Score, bool Closes, bool Urgent, bool Enough);
+    /// <param name="Kept">The score without the effort. That's for beginning, so it doesn't count any more for what they're working on.</param>
+    private sealed record ProjectNow(ProjectImage Project, long Score, long Kept, bool Closes, bool Urgent, bool Enough);
 
     // The same group with the same members always comes to the same result, and thinking twice changes nothing.
     private (GroupImage Group, LackNow[] Lacks, ProjectNow[] Projects) Review(GroupImage g, List<string> members, bool begins = false)
@@ -318,8 +436,9 @@ internal sealed partial class Behavior
         var open = (g.Projects ?? []).Select(p =>
         {
             var own = lacks.Where(l => l.Missing && p.Offer.Closes.Contains(l.Lack.LackId, StringComparer.Ordinal)).ToArray();
-            long worth = own.Sum(l => l.Points) - (p.Offer.Effort ?? 0), wins = p.Wins ?? 0, losses = p.Losses ?? 0;
-            return new ProjectNow(p, own.Length == 0 ? 0 : (long)((Int128)worth * 2 * (wins + 1) / (wins + losses + 2)), own.Length > 0, own.Any(l => l.Pressing),
+            long points = own.Sum(l => l.Points), wins = p.Wins ?? 0, losses = p.Losses ?? 0;
+            long Counts(long worth) => own.Length == 0 ? 0 : (long)((Int128)worth * 2 * (wins + 1) / (wins + losses + 2));
+            return new ProjectNow(p, Counts(points - (p.Offer.Effort ?? 0)), Counts(points), own.Length > 0, own.Any(l => l.Pressing),
                 members.Count > 0 && lacks.All(l => !l.Missing && l.Have != null || !p.Offer.Closes.Contains(l.Lack.LackId, StringComparer.Ordinal)));
         }).ToArray();
         bool Began(ProjectNow p) => p.Project.Begun == true;
@@ -331,7 +450,7 @@ internal sealed partial class Behavior
         if (can.Any(p => p.Urgent)) can = [.. can.Where(p => p.Urgent)];
         // They only leave what they're working on for something that's better by so much. If what they've put aside counted just as much as that, they'd go back and forth and never finish anything.
         var current = can.FirstOrDefault(Current);
-        if (current != null) can = can.Where(p => p.Score > current.Score + g.Plan.Stay).ToArray() is { Length: > 0 } better ? better : [current];
+        if (current != null) can = can.Where(p => p != current && p.Score > current.Kept + g.Plan.Stay).ToArray() is { Length: > 0 } better ? better : [current];
         var pick = can.OrderByDescending(p => g.Plan.Stay == null && Began(p)).ThenByDescending(p => p.Score + (Began(p) ? g.Plan.Stay ?? 0 : 0))
             .ThenByDescending(Began).ThenBy(p => p.Project.Offer.ProjectId, StringComparer.Ordinal).FirstOrDefault();
         GroupCause? Why(ProjectNow p) => !p.Closes ? new("enough") : pick is { Urgent: true } && !p.Urgent ? new("lack", Speaking(pick, lacks).First(l => l.Pressing).Lack.LackId)
@@ -359,7 +478,7 @@ internal sealed partial class Behavior
             [.. lacks.Select(l => new GroupLackView(l.Lack.LackId, l.Have, l.Enough, l.Points) { Pressing = l.Pressing ? true : null })],
             [.. projects.Select(p => new GroupProjectView(p.Project.Offer.ProjectId, p.Project.Offer.Revision, p.Project.Over ? p.Project.Last!.Outcome : p == chosen ? "chosen" : p.Project.Begun == true ? "waiting" : "open", p.Score)
             {
-                Because = p.Project.Because, Reason = p.Project.Over ? p.Project.Last!.Reason : null, Wins = p.Project.Wins, Losses = p.Project.Losses
+                Because = p.Project.Because, Reason = p.Project.Over ? p.Project.Last!.Reason : null, Wins = p.Project.Wins, Losses = p.Project.Losses, Workers = p.Project.Workers
             })]);
     }
 
@@ -386,7 +505,7 @@ internal sealed partial class Behavior
             foreach (var p in g.Projects ?? [])
             {
                 ArgumentNullException.ThrowIfNull(p?.Offer);
-                Require(Same(Checked(p.Offer), p.Offer) && p.Offer.AffiliationId == g.Plan.AffiliationId && string.CompareOrdinal(last, p.Offer.ProjectId) < 0, "Invalid saved project.");
+                Require(Same(Checked(p.Offer, saved: true), p.Offer) && p.Offer.AffiliationId == g.Plan.AffiliationId && string.CompareOrdinal(last, p.Offer.ProjectId) < 0, "Invalid saved project.");
                 last = p.Offer.ProjectId;
                 if (p.Last is { } r)
                 {
@@ -396,6 +515,10 @@ internal sealed partial class Behavior
                 Require(p.Begun != false && p.Unfinished != false && !(p.Over && p.Begun == true) && !(p.Unfinished == true && (p.Begun != true || p.Offer.ProjectId == g.Current)) && !(p.Wins is < 1 or > MaxTries) && !(p.Losses is < 1 or > MaxTries), "Invalid saved project.");
                 Require(p.Because == null || p.Begun == true && p.Offer.ProjectId != g.Choice && p.Because is { Kind: "lack" or "project", Id: not null } or { Kind: "enough" or "effort", Id: null }, "Invalid saved cause.");
                 if (p.Because?.Id != null) ModuleCatalog.CheckId(p.Because.Id, "cause");
+                // Some of them can be dead or gone by now, and the project can be over or the game's again. The group finds that out when time goes on.
+                Require(p.Workers is not { Length: 0 } && !(p.TooFew is { Length: not 64 }), "Invalid saved workers.");
+                for (int i = 0; i < p.Workers?.Length; i++)
+                    Require(minds.ContainsKey(p.Workers[i]) && (i == 0 || string.CompareOrdinal(p.Workers[i - 1], p.Workers[i]) < 0), "Invalid saved workers.");
             }
             Require(g.Choice == null || g.Projects?.Any(p => p.Offer.ProjectId == g.Choice && !p.Over) == true, "Invalid saved choice.");
             Require(g.Current == null || g.Projects?.Any(p => p.Offer.ProjectId == g.Current && p.Begun == true) == true, "Invalid saved current project.");

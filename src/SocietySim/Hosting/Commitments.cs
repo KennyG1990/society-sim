@@ -8,6 +8,8 @@ public sealed record Commitment(string ActorId, string GoalId, string Authority,
     public string? Family { get; init; }
     public long? Until { get; init; }
     public bool? ReleaseOnFulfillment { get; init; }
+    /// <summary>The project of a group that this is work for (<see cref="GroupPlan"/>). The group gives it to its members and takes it back. Nobody else can set or change it.</summary>
+    public string? ProjectId { get; init; }
 }
 public sealed record GoalState(Commitment Rule,long? Fulfilled=null,long IssuedTurn=0)
 {
@@ -92,6 +94,7 @@ public sealed partial class EngineSession
         CheckForkMutation();
         if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(input.ActorId))
             throw new ArgumentException("The workday already owns this actor's schedule.");
+        if (input.ProjectId != null) throw new ArgumentException("Only a group gives its members work on a project.");
         return RecordApplied(Decisions.SetGoal(input, ids: identities), CurrentMaxTick(), "behavior", "commitment",
             actorId: input.ActorId, subjectId: input.ActionId, referenceId: input.GoalId);
     }
@@ -141,6 +144,7 @@ internal sealed partial class Behavior
         ModuleCatalog.CheckId(c.Authority,"authority");
         if (c.TargetId!=null) ModuleCatalog.CheckId(c.TargetId,"target");
         if (c.Family!=null) ModuleCatalog.CheckId(c.Family,"family");
+        if (c.ProjectId!=null) ModuleCatalog.CheckId(c.ProjectId,"project");
         Require(c.ActorId==actor && c.Revision>0 && actions.ContainsKey(c.ActionId) &&
             actions[c.ActionId].Discretionary != true &&
             c.Start>=0 && c.End>c.Start && c.End<=MaxTick &&
@@ -199,6 +203,7 @@ internal sealed partial class Behavior
         else goals=goals.Where(g=>g.FulfilledAt==null).ToArray();
         var old=goals.FirstOrDefault(g=>g.Rule.GoalId==c.GoalId);
         if (old?.Rule==c) return false;
+        Require(old==null || old.Rule.ProjectId==c.ProjectId,"That's work for a group. Report the project or give the group another plan instead.");
         if (!authorized && old==null && goals.Length>=CommitmentLimit.Allowed)
             goals=goals.Where(g=>g.Rule.ProposalId==null || IsGoalLiveForCap(g.Rule,tick)).ToArray();
         Require(NetworkTransit?.Invoke(c.ActorId) != true, "In-transit participant cannot accept local commitments.");

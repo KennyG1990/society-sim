@@ -321,6 +321,21 @@ internal static class GroupPlansContract
             camp.Count("places", 3);
             Require(camp.To(7).Chosen == null && camp.Project("build") is { State: "waiting", Because.Kind: "effort" }, $"One is missing again: {Text(camp.Plan)}");
         }
+        // A new plan doesn't name sleeping places, and the next one does again. They don't go back to it, because they've stopped wanting it in between.
+        using var other = new Camp(Path.Combine(directory, "other.sim"), members: 4, has: new() { ["meals"] = 12, ["places"] = 2 });
+        other.Game.SetGroupPlan(FoodAndRest());
+        Require(other.Game.OfferProject(new(North, "build", 1, ["rest"]) { Effort = 20 }) && other.To(1).Chosen == "build", $"Setup: they build. {Text(other.Plan)}");
+        other.Count("places", 3);
+        Require(other.Game.SetGroupPlan(FoodAndRest(2) with { Lacks = [FoodAndRest().Lacks[0]] }) && other.To(2).Chosen == null && other.Game.SetGroupPlan(FoodAndRest(3)) && other.To(3).Chosen == null &&
+            other.Project("build") is { State: "waiting", Score: -5, Because.Kind: "effort" }, $"They didn't want it for a while: {Text(other.Plan)}");
+        // It was a lot of work to begin with, and it's almost done. One missing meal is no reason to leave it, only something that's really more than "stay" better.
+        using var almost = new Camp(Path.Combine(directory, "almost.sim"), members: 4, has: new() { ["meals"] = 12, ["places"] = 0 });
+        almost.Game.SetGroupPlan(FoodAndRest(stay: 27)); almost.Offer("gather", 1, "food");
+        Require(almost.Game.OfferProject(new(North, "build", 1, ["rest"]) { Effort = 53 }) && almost.To(1).Chosen == "build", $"Setup: they build. {Text(almost.Plan)}");
+        almost.Count("places", 3); almost.Count("meals", 11);
+        Require(almost.To(2).Chosen == "build" && almost.Project("build").Score == -38 && almost.Project("gather").Score == 7, $"One meal is missing: {Text(almost.Plan)}");
+        almost.Count("meals", 6);
+        Require(almost.To(3).Chosen == "gather" && almost.Project("gather").Score == 45, $"45 is more than 15 and 27: {Text(almost.Plan)}");
         // There's a fourth place, and then only three again, before time goes on. They've seen that there was enough, whether they were building right then or gathering.
         foreach (bool interrupted in new[] { false, true })
         {
@@ -353,8 +368,8 @@ internal static class GroupPlansContract
         using var better = new Camp(Path.Combine(directory, "better.sim"), members: 4, has: new() { ["meals"] = 12, ["places"] = 2 });
         better.Game.SetGroupPlan(FoodAndRest(stay: 10));
         Require(better.Game.OfferProject(new(North, "build", 1, ["rest"]) { Effort = 20 }) && better.To(1).Chosen == "build", $"Setup: they build. {Text(better.Plan)}");
-        better.Count("places", 3); better.To(2); better.Offer("hall", 1, "rest");
-        Require(better.To(3).Chosen == "hall" && better.Project("build") is { State: "waiting", Score: -5, Because: { Kind: "project", Id: "hall" } }, $"A hall is better: {Text(better.Plan)}");
+        better.Count("places", 3); better.Count("meals", 8); better.To(2); better.Offer("hall", 1, "rest", "food");
+        Require(better.To(3).Chosen == "hall" && better.Project("build") is { State: "waiting", Score: -5, Because: { Kind: "project", Id: "hall" } }, $"A hall is good for both: {Text(better.Plan)}");
         better.Report("build", 1, "done"); better.Reopen();
         Require(better.Chosen == "hall" && better.Project("build") is { State: "done", Because: null }, $"Somebody else has built it: {Text(better.Plan)}");
         // Nothing is pressing here, and what's missing counts no points any more. They go on, and the answer still says what for.

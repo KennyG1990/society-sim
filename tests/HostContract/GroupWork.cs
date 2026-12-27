@@ -1,0 +1,341 @@
+#nullable enable
+using System.Text.Json;
+using SocietySim.Hosting;
+
+/// <summary>The members of a group set off by themselves and do what it has chosen (#309, part 2).</summary>
+internal static class GroupWorkContract
+{
+    private const string North = "north";
+
+    private static void Require(bool ok, string message)
+    {
+        if (!ok) throw new Exception(message);
+    }
+
+    private static string Text(object? value) => JsonSerializer.Serialize(value, EngineSession.Json);
+
+    /// <summary>A camp with a fire, beds and a stock of meals, and a plot two ticks away where they can build. The wood where they gather is two ticks away as well.</summary>
+    private sealed class Camp : IDisposable
+    {
+        internal readonly HostManifest Manifest;
+        private readonly string slot;
+        private readonly int step;
+        private readonly bool reopen, host;
+        private int map, meals, places;
+        internal EngineSession Game { get; private set; }
+        internal readonly List<LifeEvent> Log = [];
+        /// <summary>What the game does with what they've done: each share of gathering brings two meals, and eight shares of building make a place to sleep.</summary>
+        internal int Built;
+        /// <summary>The game only watches, and changes nothing by itself.</summary>
+        internal bool Watches;
+
+        internal Camp(string slot, int members, int meals, int places, int step = 1, bool reopen = false, string execution = "sim", string? encoding = null, params string[] more)
+        {
+            (this.slot, this.step, this.reopen, host) = (slot, step, reopen, execution == "host");
+            Manifest = new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", .. more.Where(m => m != "")]) { CheckpointEncoding = encoding };
+            Game = EngineSession.Connect(Manifest, slot);
+            foreach (string need in new[] { "rest", "use" }) Game.DefineNeed(new(need, 100, need == "rest" ? 1 : 0));
+            foreach (string resource in new[] { "bed", "plot", "wood" }) Game.DefineResource(new(resource, 100_000));
+            Game.DefineAction(new("nap", 1, "bed", 1, 4, [new("rest", 60)]));
+            Game.DefineAction(new("raise", 1, "plot", 1, 3, [new("use", 1)])); Game.DefineAction(new("pick", 1, "wood", 1, 2, [new("use", 1)]));
+            foreach (var (target, resource) in new[] { ("bed-camp", "bed"), ("plot-hill", "plot"), ("wood-lake", "wood") }) Game.SupplyTarget(new(target, resource, 90_000, 1));
+            Game.SetupAutonomy(new([new("camp", ["hill", "lake"], ["bed-camp"]) { Attributes = new() { ["meals"] = meals, ["places"] = places } }, new("hill", ["camp"], ["plot-hill"]), new("lake", ["camp"], ["wood-lake"])], Execution: execution, Retention: 5_000));
+            foreach (var (from, to) in new[] { ("camp", "hill"), ("hill", "camp"), ("camp", "lake"), ("lake", "camp") }) Game.ReviseHabitat(new(++map, "connect", from, to, 2));
+            (this.meals, this.places) = (meals, places);
+            for (int i = 0; i < members; i++) Join("m" + i);
+        }
+
+        internal void Join(string who)
+        {
+            Game.BindActor(new(who, who, "person", Affiliations: [North])); Game.AddNeed(new(who, "rest", 90)); Game.AddNeed(new(who, "use", 100)); Game.EnrollActor(new(who, "camp"));
+        }
+
+        internal long Now => Game.ReadAutonomy(new()).Tick;
+        internal GroupPlanView Plan => Game.GroupPlanStatus(new(North));
+        internal GroupProjectView Project(string id) => Plan.Projects.Single(p => p.ProjectId == id);
+        internal string[] Did(string action, long from = 0) => [.. Log.Where(e => e.Tick >= from && e.Kind == "completed" && e.Step?.ActionId == action).Select(e => e.ActorId)];
+        internal GoalState? Work(string who, string project) => Game.ReadAutonomy(new(who)).Actor!.Goals?.FirstOrDefault(g => g.Rule.ProjectId == project && g.Rule.Active);
+
+        internal void Offer(string id, int revision, string lack, string action, string target, int within = 12, int? most = null, string? family = null, string? skill = null, int? effort = null) =>
+            Require(Game.OfferProject(new(North, id, revision, [lack]) { ActionId = action, TargetId = target, Within = within, Most = most, Family = family, Skill = skill, Effort = effort }), $"Setup: {id}.");
+
+        internal void Count(string what, int amount) => Require(Game.ReviseHabitat(new(++map, "measure", "camp", what) { Value = amount }), "Setup: a count.");
+        internal void Eat(int amount) => Count("meals", meals -= amount);
+        internal void Reopen() { Game.Save(); Game.Dispose(); Game = EngineSession.Connect(Manifest, slot); }
+
+        /// <summary>Time goes on. The game does what a game does: it notices what they've done, and changes the counts.</summary>
+        internal Camp To(long until)
+        {
+            while (Now < until)
+            {
+                var batch = Game.AdvanceAutonomy(new(Math.Min(until, Now + step), 512, Game.ReadAutonomy(new()).Batch + 1));
+                Log.AddRange(batch.Events);
+                if (host) foreach (var ask in batch.Events.Where(e => e.Kind == "awaiting")) Log.Add(Game.RespondAutonomy(new(ask.ActorId, ask.Step!.Token, true)));
+                foreach (var e in Watches ? [] : Log.Skip(seen).ToArray())
+                    if (e.Kind == "completed" && e.Step?.ActionId == "pick") Count("meals", meals += 2);
+                    else if (e.Kind == "completed" && e.Step?.ActionId == "raise" && ++Built % 8 == 0) Count("places", ++places);
+                seen = Log.Count;
+                if (reopen) Reopen();
+            }
+            return this;
+        }
+        private int seen;
+        public void Dispose() => Game.Dispose();
+    }
+
+    private static GroupPlan FoodAndRest(GroupWorkers? workers = null, int importance = 40, int pressing = 80) => new(North, 1, "camp",
+        [new("food", "meals", 90) { Each = 3, SafeEach = 1 }, new("rest", "places", 60) { Each = 1 }]) { Workers = workers, Importance = importance, PressingImportance = pressing };
+
+    // Two share a camp. Everybody should have a place to sleep, so they build one, and nobody tells them to. Food runs low in the middle of it. They gather until there's enough, and then the same building goes on. After that there's nothing to do, and nobody does anything.
+    private static void TheyDoIt(string directory)
+    {
+        string? first = null;
+        foreach (string execution in new[] { "sim", "host" }) foreach (int step in new[] { 1, 5 }) foreach (bool reopen in new[] { false, true }) foreach (string? encoding in reopen ? new[] { null, "br1", "br2" } : [null])
+        {
+            string name = $"{execution}, steps of {step}, opened again {reopen}, {encoding}";
+            using var camp = new Camp(Path.Combine(directory, $"they-{execution}-{step}-{reopen}-{encoding}.sim"), 2, meals: 6, places: 1, step: step, reopen: reopen, execution: execution, encoding: encoding);
+            Require(camp.Game.SetGroupPlan(FoodAndRest()), "Setup: a plan.");
+            camp.Offer("build", 1, "rest", "raise", "plot-hill"); camp.Offer("gather", 1, "food", "pick", "wood-lake");
+            Require(camp.Project("build").Workers == null && camp.Work("m0", "build") == null, "Nobody has begun before time goes on.");
+            camp.To(15);
+            Require(camp.Project("build") is { State: "chosen", Workers: ["m0", "m1"] } && camp.Did("raise").Distinct().Count() == 2 && camp.Work("m0", "build") is { Rule: { Importance: 40, Authority: North, Period: 12 } }, $"{name}: both build. {Text(camp.Plan)}");
+            int built = camp.Did("raise").Length;
+            camp.Eat(5);
+            camp.To(20);
+            Require(camp.Project("gather") is { State: "chosen", Workers: ["m0", "m1"] } && camp.Project("build") is { State: "waiting", Workers: null, Because.Id: "food" } && camp.Work("m0", "gather") is { Rule.Importance: 80 } && camp.Work("m0", "build") == null, $"{name}: food comes first. {Text(camp.Plan)}");
+            camp.To(60);
+            Require(camp.Did("pick").Length is 3 or 4 && camp.Plan.Lacks[0] is { Points: 0 }, $"{name}: there's enough again. {camp.Did("pick").Length} {Text(camp.Plan)}");
+            camp.To(130);
+            Require(camp.Did("raise").Length > built && camp.Plan is { Choice: null, Lacks: [_, { Points: 0 }] } && camp.Built is 8 or 9, $"{name}: the place to sleep is done. {camp.Built} {Text(camp.Plan)}");
+            Require(camp.Plan.Projects.All(p => p.Workers == null) && camp.Work("m0", "build") == null && camp.Did("raise", 115).Length == 0 && camp.Did("nap").Length > 2, $"{name}: nobody has anything to do. {Text(camp.Plan)}");
+            if (execution == "sim" && step == 1)
+            {
+                string life = string.Join(" ", camp.Log.Where(e => e.Kind == "completed").Select(e => $"{e.Tick}{e.ActorId}{e.Step?.ActionId}"));
+                Require((first ??= life) == life, $"{name}: {life} instead of {first}");
+            }
+        }
+    }
+
+    // One big step and many small ones, with counts that only change between them. Whoever works, when, and what's in the save is the same.
+    private static void AnyStep(string directory)
+    {
+        string? first = null;
+        foreach (int step in new[] { 100, 1, 7 })
+        {
+            using var camp = new Camp(Path.Combine(directory, $"step-{step}.sim"), 5, meals: 15, places: 1, step: step) { Watches = true };
+            camp.Game.SetGroupPlan(FoodAndRest(new(1, 50))); camp.Offer("build", 1, "rest", "raise", "plot-hill", within: 40); camp.Offer("gather", 1, "food", "pick", "wood-lake", within: 9);
+            var said = new List<string>();
+            foreach (long until in new long[] { 100, 200, 300 }) { camp.To(until); said.Add(Text(camp.Plan)); if (until == 100) { camp.Join("late"); camp.Eat(12); } else if (until == 200) camp.Eat(-20); }
+            string save = "";
+            SaveEdits.Edited(camp.Game.ExportCheckpointBytes(), s => { save = s["behavior"]!["groups"]!.ToJsonString() + s["behavior"]!["autonomy"]!["minds"]!.AsArray().Aggregate("", (all, m) => all + m!["goals"]?.ToJsonString()); });
+            string life = string.Join(" ", camp.Log.Where(e => e.Kind == "completed").OrderBy(e => e.Tick).ThenBy(e => e.ActorId, StringComparer.Ordinal).Select(e => $"{e.Tick}{e.ActorId}{e.Step?.ActionId}"));
+            Require((first ??= life + save) == life + save, $"Steps of {step}: {life + save}\ninstead of\n{first}");
+        }
+    }
+
+    // Of ten, four are enough. They ask those who are best at it and like it. If there are only two, both work, also if neither of them likes it.
+    private static void TheBestFirst(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "best.sim"), 10, meals: 30, places: 1, more: "skills");
+        for (int i = 0; i < 10; i++) camp.Game.SetStartingSkill(new($"start{i}", camp.Now, $"m{i}", "craft", i is 7 or 8 or 9 ? 300 : 100, "game"));
+        foreach (var (who, likes) in new[] { ("m9", -100), ("m3", 100), ("m4", 60) }) camp.Game.SetInclination(new(who, "building", likes, 1, camp.Now, "game"));
+        camp.Game.SetGroupPlan(FoodAndRest(new(2, 40))); camp.Offer("build", 1, "rest", "raise", "plot-hill", family: "building", skill: "craft");
+        // M5 has only begun to learn it, but has a gift for it.
+        camp.Game.SetSkillTalent(new("gift", camp.Now, "m5", "craft", 15_000, "born"));
+        camp.To(1);
+        Require(camp.Project("build").Workers is ["m3", "m4", "m5", "m7"], $"Four of ten: {Text(camp.Project("build"))}");
+        camp.To(60);
+        Require(camp.Did("raise").Distinct().Order(StringComparer.Ordinal).SequenceEqual(["m3", "m4", "m5", "m7"]), $"Only they have worked: {string.Join(" ", camp.Did("raise"))}");
+        // No more than one at once.
+        using var one = new Camp(Path.Combine(directory, "one.sim"), 10, meals: 30, places: 1);
+        one.Game.SetGroupPlan(FoodAndRest(new(2, 40))); one.Offer("build", 1, "rest", "raise", "plot-hill", most: 1);
+        Require(one.To(1).Project("build").Workers is ["m0"], $"There's only room for one: {Text(one.Project("build"))}");
+        // The kind of work can be enough to decide.
+        using var fond = new Camp(Path.Combine(directory, "likes.sim"), 10, meals: 30, places: 1);
+        fond.Game.SetInclination(new("m6", "building", 50, 1, fond.Now, "game"));
+        fond.Game.SetGroupPlan(FoodAndRest(new(1, 0))); fond.Offer("build", 1, "rest", "raise", "plot-hill", family: "building");
+        Require(fond.To(1).Project("build").Workers is ["m6"] && fond.To(40).Game.InclinationStatus(new("m6")).Actors.Single().FamilyExperience.Single() is { Family: "building", Wins: >= 2 }, $"M6 likes it, and each share counts: {Text(fond.Project("build"))}");
+        using var two = new Camp(Path.Combine(directory, "two.sim"), 2, meals: 6, places: 1);
+        foreach (string who in new[] { "m0", "m1" }) two.Game.SetInclination(new(who, "building", -100, 1, two.Now, "game"));
+        two.Game.SetGroupPlan(FoodAndRest(new(2, 40))); two.Offer("build", 1, "rest", "raise", "plot-hill", family: "building");
+        two.To(30);
+        Require(two.Did("raise").Distinct().Count() == 2, $"Somebody has to: {string.Join(" ", two.Did("raise"))}");
+    }
+
+    // Whoever dies or leaves is replaced by somebody else, and whoever still works keeps their commitment. If there's nobody else, the others go on alone until somebody new comes.
+    private static void SomebodyElse(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "else.sim"), 3, meals: 9, places: 0) { Watches = true };
+        camp.Game.SetGroupPlan(FoodAndRest(new(2, 0))); camp.Offer("build", 1, "rest", "raise", "plot-hill");
+        camp.To(3);
+        Require(camp.Project("build").Workers is ["m0", "m1"], $"Setup: two of three. {Text(camp.Plan)}");
+        var before = camp.Work("m1", "build")!.Rule;
+        camp.Game.RecordLifecycle(new("seed0", camp.Now, "m0", "seed", "adult")); camp.Game.RecordLifecycle(new("seed1", camp.Now, "m1", "seed", "adult")); camp.Game.RecordLifecycle(new("seed2", camp.Now, "m2", "seed", "adult"));
+        while (camp.Game.ReadAutonomy(new("m0")).Actor!.Step != null) camp.To(camp.Now + 1);
+        camp.Game.RecordLifecycle(new("end", camp.Now, "m0", "death"));
+        camp.To(camp.Now + 1);
+        Require(camp.Project("build").Workers is ["m1", "m2"] && camp.Work("m1", "build")!.Rule == before, $"M2 instead of M0: {Text(camp.Plan)}");
+        Require(camp.Game.BindActor(new("m2", "m2", "person", ExpectedRevision: 1)), "Setup: M2 leaves them.");
+        camp.To(camp.Now + 1);
+        Require(camp.Project("build").Workers is ["m1"] && camp.Work("m2", "build") == null, $"M1 alone: {Text(camp.Plan)}");
+        camp.Reopen();
+        camp.To(camp.Now + 10); camp.Join("new");
+        Require(camp.To(camp.Now + 1).Project("build").Workers is ["m1", "new"], $"Somebody new: {Text(camp.Plan)}");
+    }
+
+    // The game changes the offer, or says that it's over. Nobody goes on with the old work.
+    private static void AnotherOffer(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "offer.sim"), 2, meals: 6, places: 1) { Watches = true };
+        camp.Game.SetGroupPlan(FoodAndRest()); camp.Offer("build", 1, "rest", "raise", "plot-hill", family: "building");
+        camp.To(3);
+        camp.Offer("build", 2, "rest", "pick", "wood-lake", within: 20, family: "building");
+        camp.To(4);
+        Require(camp.Project("build").Workers is ["m0", "m1"] && camp.Work("m0", "build") is { Rule: { ActionId: "pick", TargetId: "wood-lake", Period: 20 } } &&
+            camp.Game.ReadAutonomy(new("m0")).Actor!.Goals!.Count(g => g.Rule.Active) == 1, $"Something else now: {Text(camp.Game.ReadAutonomy(new("m0")).Actor!.Goals)}");
+        int liked = Liking(camp, "m0");
+        Require(camp.Game.ReportProject(new(North, "build", 2, camp.Now, "failed")), "Setup: it failed.");
+        int less = Liking(camp, "m0");
+        Require(less < liked && camp.To(5).Work("m0", "build") == null && camp.Project("build") is { State: "failed", Workers: null }, $"All for nothing: {Text(camp.Plan)}");
+        // The game carries it out itself again.
+        Require(camp.Game.OfferProject(new(North, "build", 3, ["rest"]) { ActionId = "raise", TargetId = "plot-hill", Within = 12 }) && camp.To(6).Project("build").Workers is ["m0", "m1"], $"Setup: they work again. {Text(camp.Plan)}");
+        Require(camp.Game.OfferProject(new(North, "build", 4, ["rest"])), "Setup: without them.");
+        // Right between two steps they still have their commitments. That can be saved.
+        camp.Reopen();
+        Require(camp.To(7).Project("build") is { State: "chosen", Workers: null } && camp.Work("m0", "build") == null, $"The game's turn: {Text(camp.Plan)}");
+        // If the game refuses it, that's nobody's fault.
+        Require(camp.Game.OfferProject(new(North, "build", 5, ["rest"]) { ActionId = "raise", TargetId = "plot-hill", Within = 12, Family = "building" }) && camp.To(8).Project("build").Workers != null, "Setup: once more.");
+        less = Liking(camp, "m0");
+        Require(camp.Game.ReportProject(new(North, "build", 5, camp.Now, "refused")) && Liking(camp, "m0") == less, "Nobody has failed.");
+    }
+
+    private static string Refused(Action call)
+    {
+        try { call(); return "nothing"; }
+        catch (ArgumentException e) { return e.Message; }
+    }
+
+    private static void WrongCalls(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "wrong.sim"), 2, meals: 6, places: 1);
+        foreach (var (plan, why) in new[]
+        {
+            (FoodAndRest() with { Importance = 0 }, "importance from 1 to 100"), (FoodAndRest() with { PressingImportance = 101 }, "importance from 1 to 100"),
+            (FoodAndRest(new(0, 0)), "at least one worker"), (FoodAndRest(new(-1, 50)), "at least one worker"), (FoodAndRest(new(1, 101)), "a percentage up to 100")
+        })
+            Require(Refused(() => camp.Game.SetGroupPlan(plan)).Contains(why, StringComparison.Ordinal), $"{why}: {Refused(() => camp.Game.SetGroupPlan(plan))}");
+        camp.Game.SetGroupPlan(FoodAndRest());
+        var offer = new ProjectOffer(North, "build", 1, ["rest"]) { ActionId = "raise", TargetId = "plot-hill", Within = 12 };
+        foreach (var (wrong, why) in new[]
+        {
+            (offer with { ActionId = null }, "needs an action"), (offer with { ActionId = "fly" }, "Unknown action"), (offer with { TargetId = null }, "Unknown target"), (offer with { TargetId = "moon" }, "Unknown target"),
+            (offer with { TargetId = "wood-lake" }, "not one for this action"), (offer with { Within = null }, "A share is done within"), (offer with { Within = 2 }, "A share is done within"), (offer with { Most = 0 }, "at least one"), (offer with { Family = " " }, "nonblank")
+        })
+            Require(Refused(() => camp.Game.OfferProject(wrong)).Contains(why, StringComparison.Ordinal), $"{why}: {Refused(() => camp.Game.OfferProject(wrong))}");
+        Require(camp.Game.OfferProject(offer), "Setup: an offer.");
+        camp.To(2);
+        // The commitment belongs to the group. The game can't change it, take it back or make one of its own that looks like it.
+        var work = camp.Work("m0", "build")!.Rule;
+        Require(Refused(() => camp.Game.SetCommitment(work with { Revision = 2, Active = false })) == "Only a group gives its members work on a project." &&
+            Refused(() => camp.Game.SetCommitment(work with { Revision = 2, Active = false, ProjectId = null })).Contains("That's work for a group", StringComparison.Ordinal) && camp.Work("m0", "build")!.Rule == work, "It's the group's.");
+    }
+
+    // There's a bit less food than they want, so they gather without any hurry. Then it runs low. From the next tick on it's more important to everybody who gathers, but not before time goes on.
+    private static void MoreImportant(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "important.sim"), 2, meals: 5, places: 2, more: "") { Watches = true };
+        camp.Game.SetGroupPlan(FoodAndRest()); camp.Offer("gather", 1, "food", "pick", "wood-lake");
+        // Somebody has to be at home to see it.
+        for (camp.To(3); camp.Game.ReadAutonomy(new("m0")).Actor is not { Place: "camp", Step: null };) camp.To(camp.Now + 1);
+        Require(camp.Work("m0", "gather") is { Rule: { Importance: 40, Revision: 1 } }, $"Setup: no hurry. {Text(camp.Plan)}");
+        camp.Game.DefineAction(new("watch", 1, "bed", 1, 2, [new("rest", 30)]) { AgreementOnly = true });
+        Require(camp.Game.SubmitOffer(new("night", 1, "m0", "m1", "guild", camp.Now + 1, [new("t", "watch", 1, "bed-camp", camp.Now + 30, camp.Now + 40)])), "Setup: an offer.");
+        var answer = camp.Game.ConsiderOffer(new("night", 1, "m0", "guild"));
+        Require(answer.Token != null && camp.Game.AuthorizeOffer(new("night", 1, "m0", "guild", answer.TermId!, answer.Token, true)), $"Setup: M0 agrees. {answer.Decision} {answer.Reason}");
+        camp.Eat(4);
+        Require(camp.Plan.Lacks[0].Pressing == true && camp.Work("m0", "gather") is { Rule: { Importance: 40, Revision: 1 } }, $"Not before time goes on: {Text(camp.Plan)}");
+        camp.To(camp.Now + 1);
+        // M0 has agreed on something else for later in the meantime. That's no reason to drop out.
+        Require(camp.Work("m0", "gather") is { Rule: { Importance: 80, Revision: 2, Start: 0 } } && camp.Work("m1", "gather") is { Rule.Importance: 80 } && camp.Project("gather").Workers is ["m0", "m1"], $"Now they hurry: {Text(camp.Plan)}");
+        camp.To(camp.Now + 50);
+        Require(camp.Did("watch") is ["m0"], $"M0 keeps both: {string.Join(" ", camp.Log.Where(e => e.ActorId == "m0" && e.Kind == "completed").Select(e => $"{e.Tick}{e.Step?.ActionId}"))}");
+    }
+
+    // M0 belongs to two groups. When one of them is done, the work for the other one goes on, although it has the same name. A child isn't asked, and neither is somebody who gets nothing out of the action at all.
+    private static void WhoCan(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "can.sim"), 1, meals: 0, places: 0) { Watches = true };
+        Require(camp.Game.BindActor(new("m0", "m0", "person", Affiliations: [North, "south"], ExpectedRevision: 1)), "Setup: two groups.");
+        foreach (string group in new[] { North, "south" })
+        {
+            camp.Game.SetGroupPlan(FoodAndRest() with { AffiliationId = group, Lacks = [FoodAndRest().Lacks[1]] });
+            Require(camp.Game.OfferProject(new(group, "build", 1, ["rest"]) { ActionId = "raise", TargetId = "plot-hill", Within = 12 }), "Setup: an offer.");
+        }
+        camp.To(3);
+        GoalState[] Both() => [.. camp.Game.ReadAutonomy(new("m0")).Actor!.Goals!.Where(g => g.Rule.Active)];
+        Require(Both().Select(g => g.Rule.Authority).SequenceEqual([North, "south"]), $"Setup: work for both. {Text(Both())}");
+        Require(camp.Game.ReportProject(new(North, "build", 1, camp.Now, "done")), "Setup: one of them is done.");
+        camp.To(4);
+        Require(Both() is [{ Rule.Authority: "south" }], $"Only for the south: {Text(Both())}");
+        using var young = new Camp(Path.Combine(directory, "young.sim"), 1, meals: 0, places: 0) { Watches = true };
+        young.Game.BindActor(new("kid", "kid", "person", Affiliations: [North])); young.Game.AddNeed(new("kid", "rest", 90)); young.Game.AddNeed(new("kid", "use", 100)); young.Game.EnrollActor(new("kid", "camp"));
+        young.Game.BindActor(new("other", "other", "person", Affiliations: [North])); young.Game.AddNeed(new("other", "rest", 90)); young.Game.EnrollActor(new("other", "camp"));
+        young.Game.RecordLifecycle(new("seed0", 0, "m0", "seed", "adult")); young.Game.RecordLifecycle(new("seed1", 0, "other", "seed", "adult")); young.Game.RecordLifecycle(new("seed2", 0, "kid", "seed", "child", NeedsCare: true, CanWork: false, GuardianId: "m0"));
+        young.Game.SetGroupPlan(FoodAndRest()); young.Offer("build", 1, "rest", "raise", "plot-hill");
+        Require(young.To(3).Project("build").Workers is ["m0"], $"A child and somebody without that need: {Text(young.Plan)}");
+    }
+
+    // Whoever has promised too much already isn't asked again and again. As soon as the group changes, they are.
+    private static void TooBusy(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "busy.sim"), 2, meals: 6, places: 0) { Watches = true };
+        for (int i = 0; i < 32; i++) Require(camp.Game.SetCommitment(new("m1", $"job{i}", "guild", 1, "nap", 1_000 + i * 10, 1_005 + i * 10, 1, "bed-camp")), "Setup: a full agenda.");
+        camp.Game.SetGroupPlan(FoodAndRest()); camp.Offer("build", 1, "rest", "raise", "plot-hill");
+        camp.To(5);
+        Require(camp.Project("build").Workers is ["m0"], $"M1 has too much to do: {Text(camp.Plan)}");
+        for (int i = 0; i < 32; i++) camp.Game.SetCommitment(new("m1", $"job{i}", "guild", 2, "nap", 1_000 + i * 10, 1_005 + i * 10, 1, "bed-camp") { Active = false });
+        Require(camp.To(7).Project("build").Workers is ["m0"], $"Nobody asks again: {Text(camp.Plan)}");
+        camp.Join("new");
+        Require(camp.To(8).Project("build").Workers is ["m0", "m1", "new"], $"Somebody new, and M1 has time: {Text(camp.Plan)}");
+    }
+
+    private static void BrokenSaves(string directory)
+    {
+        string slot = Path.Combine(directory, "broken.sim");
+        using var camp = new Camp(slot, 2, meals: 6, places: 1);
+        camp.Game.SetGroupPlan(FoodAndRest()); camp.Offer("build", 1, "rest", "raise", "plot-hill"); Require(camp.Game.OfferProject(new(North, "talk", 1, ["food"])), "Setup: the game's.");
+        camp.To(3);
+        Require(!Text(camp.Plan).Contains("null", StringComparison.Ordinal), "Nothing empty is written.");
+        camp.Game.Save(); camp.Game.Dispose();
+        void Broken(string why, Action<System.Text.Json.Nodes.JsonNode> edit) => SaveEdits.Refuse(camp.Manifest, slot, why, save => edit(save["behavior"]!["groups"]![0]!["projects"]!));
+        Broken("Invalid saved workers.", p => p[0]!["workers"] = new System.Text.Json.Nodes.JsonArray());
+        Broken("Invalid saved workers.", p => p[0]!["workers"] = new System.Text.Json.Nodes.JsonArray("m1", "m0"));
+        Broken("Invalid saved workers.", p => p[0]!["workers"] = new System.Text.Json.Nodes.JsonArray("m0", "zoe"));
+        Broken("Invalid saved workers.", p => p[0]!["tooFew"] = "x");
+        Broken("Unknown action", p => p[0]!["offer"]!["actionId"] = "fly");
+        Broken("at least one", p => p[0]!["offer"]!["most"] = 0);
+        // Missing workers aren't a broken save. The group finds somebody when time goes on.
+        SaveEdits.Open(camp.Manifest, slot, save => save["behavior"]!["groups"]![0]!["projects"]![0]!.AsObject().Remove("workers"), game =>
+        {
+            game.AdvanceAutonomy(new(4, 512, game.ReadAutonomy(new()).Batch + 1));
+            Require(game.GroupPlanStatus(new(North)).Projects[0].Workers is ["m0", "m1"], Text(game.GroupPlanStatus(new(North))));
+        });
+    }
+
+    private static int Liking(Camp camp, string who) => camp.Game.InclinationStatus(new(who)).Actors.SingleOrDefault()?.FamilyExperience.FirstOrDefault(f => f.Family == "building")?.MultiplierBps ?? 10_000;
+
+    public static void Check(string directory)
+    {
+        TheyDoIt(directory);
+        AnyStep(directory);
+        TheBestFirst(directory);
+        SomebodyElse(directory);
+        AnotherOffer(directory);
+        WrongCalls(directory);
+        TooBusy(directory);
+        MoreImportant(directory);
+        WhoCan(directory);
+        BrokenSaves(directory);
+        Console.WriteLine("PASS: #309 the members of a group do what it has chosen");
+    }
+}
