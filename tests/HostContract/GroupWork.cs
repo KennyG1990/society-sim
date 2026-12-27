@@ -487,6 +487,172 @@ internal static class GroupWorkContract
         }
     }
 
+    /// <summary>Ada has seen four places in a row, or three of them. Then she gives her word for some things and takes on others, now and later, close and far. In half of the worlds she forgets places after a while, and about some she's told. What she has done of it in the end, how many shares for her group, and what she could know the place of when it was time.</summary>
+    private static (HashSet<string> Done, int Shares, HashSet<string> Knew) Errands(string directory, int seed, int importance)
+    {
+        var dice = new Random(seed * 7919);
+        using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"errands-{seed}-{importance}.sim"));
+        string[] places = ["p0", "p1", "p2", "p3"]; string Any() => places[dice.Next(4)];
+        var things = new List<(string Name, string Place, int Takes, bool Word)>(); int unseen = dice.Next(8), forgets = dice.Next(2) == 0 ? 1_000 : dice.Next(30, 200);
+        for (int i = 0; i < 3; i++) things.Add(($"word{i}", Any(), dice.Next(2, 6), true));
+        for (int i = 0; i < 2; i++) things.Add(($"chore{i}", Any(), dice.Next(2, 5), false));
+        things.Add(("raise", Any(), dice.Next(1, 8), false)); foreach (string p in places) things.Add(($"look-{p}", p, 1, false));
+        game.DefineNeed(new("fun", 1_000, 0));
+        foreach (var t in things) { game.DefineResource(new(t.Name, 1_000_000)); game.SupplyTarget(new("at-" + t.Name, t.Name, 90_000, 1)); game.DefineAction(new(t.Name, 1, t.Name, 1, t.Takes, [new("fun", 1)]) { AgreementOnly = t.Word ? true : null }); }
+        game.SetupAutonomy(new([.. places.Select((p, i) => new Site(p, [.. new[] { i - 1, i + 1 }.Where(x => x is >= 0 and < 4).Select(x => "p" + x)], [.. things.Where(t => t.Place == p).Select(t => "at-" + t.Name)]) { Attributes = i == 0 ? new() { ["places"] = 0 } : null })], Retention: forgets));
+        int map = 0;
+        for (int i = 0; i < 3; i++) { int way = dice.Next(1, 6); foreach (var (from, to) in new[] { (i, i + 1), (i + 1, i) }) game.ReviseHabitat(new(++map, "connect", "p" + from, "p" + to, way)); }
+        foreach (string who in new[] { "ada", "bob" }) { game.BindActor(new(who, who, "person", Affiliations: [North])); game.AddNeed(new(who, "fun", 700)); game.EnrollActor(new(who, Any())); }
+        foreach (string p in places.Where(p => p != "p" + unseen)) game.SetCommitment(new("ada", "look-" + p, "guild", 1, "look-" + p, 0, 60, 90, "at-look-" + p));
+        Require(game.SetGroupPlan(new(North, 1, "p0", [new("rest", "places", 60) { Each = 1 }]) { Importance = Math.Max(1, importance), PressingImportance = Math.Max(1, importance) }), "Setup: a plan.");
+        long now = 0, batch = 0; HashSet<string> done = [], knew = []; int shares = 0; var starts = new List<(string Name, string Place, long Start)>();
+        void To(long until)
+        {
+            for (; now < until; now++)
+            {
+                foreach (var e in game.AdvanceAutonomy(new(now + 1, 512, ++batch)).Events.Where(e => e.ActorId == "ada" && e.Kind == "completed" && e.Step?.ActionId != null))
+                    if (e.Step!.ActionId == "raise") shares++; else done.Add(e.Step.ActionId!);
+                foreach (var t in starts.Where(t => t.Start == now + 1)) if (forgets == 1_000 || game.ReadAutonomy(new("ada")).Actor!.Sightings.Any(s => s.SiteId == t.Place)) knew.Add(t.Name);
+            }
+        }
+        // By then she has come home.
+        To(80);
+        foreach (var t in things.Take(5))
+        {
+            long start = dice.Next(86, 170), end = start + t.Takes + dice.Next(3, 30);
+            int told = dice.Next(3); starts.Add((t.Name, t.Place, start));
+            if (t.Word)
+            {
+                game.SubmitOffer(new(t.Name, 1, "ada", "bob", "guild", 84, [new("t", t.Name, 1, "at-" + t.Name, start, end)]));
+                if (game.ConsiderOffer(new(t.Name, 1, "ada", "guild")) is { Token: { } token } answer) game.AuthorizeOffer(new(t.Name, 1, "ada", "guild", answer.TermId!, token, true));
+            }
+            // While she's keeping her word she can't take on anything else.
+            else try { game.SetCommitment(new("ada", t.Name, "guild", 1, t.Name, start, end, 50, "at-" + t.Name)); } catch (ArgumentException) { continue; }
+            // Somebody tells her where it is. By then she may have forgotten.
+            if (told == 0 && game.ReadAutonomy(new("ada")).Actor!.Goals!.FirstOrDefault(g => g.Rule.ActionId == t.Name)?.Rule is { } goal) game.ReportDirection(new("ada", goal.GoalId, goal.Revision, 1, now, 200, t.Place, "at-" + t.Name, "guild", "observed"));
+        }
+        To(82);
+        if (importance > 0) Require(game.OfferProject(new(North, "build", 1, ["rest"]) { ActionId = "raise", TargetId = "at-raise", Within = dice.Next(12, 60) }), "Setup: work.");
+        To(220);
+        return ([.. done.Where(d => !d.StartsWith("look", StringComparison.Ordinal))], shares, knew);
+    }
+
+    // With work for her group she still does all that she'd have done without it. If the work is worth more, that's only so for what she has given her word for.
+    private static void NothingIsLost(string directory)
+    {
+        int words = 0, chores = 0, shares = 0, forgot = 0; var lost = new List<string>();
+        // In the last ones she has much to do in a short time. ERRANDS=1-3000 tries other ones.
+        int[] seeds = [.. Enumerable.Range(1, 30), 711, 1116, 1782, 2438, 2454];
+        if (Environment.GetEnvironmentVariable("ERRANDS")?.Split('-') is [var from, var to]) seeds = [.. Enumerable.Range(int.Parse(from), int.Parse(to) - int.Parse(from) + 1)];
+        Parallel.ForEach(seeds, new ParallelOptions { MaxDegreeOfParallelism = 4 }, seed =>
+        {
+            var (without, _, _) = Errands(directory, seed, 0);
+            foreach (int importance in new[] { 10, 50, 100 })
+            {
+                var (with, did, busy) = Errands(directory, seed, importance);
+                lock (lost)
+                {
+                    words += without.Count(d => d.StartsWith("word", StringComparison.Ordinal)); chores += without.Count(d => d.StartsWith("chore", StringComparison.Ordinal)); shares += did;
+                    // Where she has been in the meantime also decides what she still remembers, and so where she'd look for it. That's not what this is about.
+                    // Sometimes she does one thing and not the other either way. It only counts if she does fewer of them.
+                    int Count(HashSet<string> all, string kind) => all.Count(d => d.StartsWith(kind, StringComparison.Ordinal));
+                    if (with.Count >= without.Count && Count(with, "word") >= Count(without, "word")) continue;
+                    foreach (string d in without.Where(d => !with.Contains(d) && (importance == 10 || d.StartsWith("word", StringComparison.Ordinal)))) if (!busy.Contains(d)) forgot++; else lost.Add($"{seed} {importance} {d}");
+                }
+            }
+        });
+        Require(lost.Count == 0 && words > seeds.Length && chores > seeds.Length && shares > seeds.Length, $"{words} times she kept her word, {chores} other things, {shares} shares, {forgot} forgotten. Lost to the work: {string.Join(", ", lost.Order(StringComparer.Ordinal))}");
+    }
+
+    // Ada lives at home, five ticks from the hill and the lake. A share must not cost her anything else that she's taken on, all of it together, and wherever it is.
+    private static void AllTogether(string directory)
+    {
+        string Did(string name, string plot, int takes, int offered, int from, Action<EngineSession, Action<long>, Func<string, long, long, string, string, string>> also, int memory = 5_000, int within = 25, bool lake = false)
+        {
+            using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"together-{name}.sim"));
+            foreach (string need in new[] { "rest", "use", "fun" }) game.DefineNeed(new(need, 100, 0));
+            (string Action, int Takes, string At, bool Word)[] acts = [("nap", 2, "bed", false), ("raise", takes, "plot", false), ("chop", 3, "tree", false), ("dig", 5, "clay", false), ("watch", 5, "post", true), ("guard", 3, "gate", true)];
+            foreach (var a in acts) { game.DefineResource(new(a.At, 100_000)); game.DefineAction(new(a.Action, 1, a.At, 1, a.Takes, [new(a.Word ? "fun" : a.Action == "nap" ? "rest" : "use", a.Word ? 10 : 1)]) { AgreementOnly = a.Word ? true : null }); }
+            var things = new[] { ("bed-home", "bed", "home"), ("bed-hill", "bed", "hill"), ("bed-lake", "bed", "lake"), ("plot", "plot", plot), ("tree", "tree", "hill"), ("clay", "clay", "home"), ("post", "post", "home"), ("gate", "gate", "hill") };
+            foreach (var (target, resource, _) in things) game.SupplyTarget(new(target, resource, 90_000, 1));
+            string[] At(string site) => [.. things.Where(t => t.Item3 == site).Select(t => t.Item1)];
+            // Without anything to do at the lake there is none. Otherwise she'd sometimes look there first.
+            lake |= plot == "lake";
+            game.SetupAutonomy(new([new("home", lake ? ["hill", "lake"] : ["hill"], At("home")) { Attributes = new() { ["places"] = 0 } }, new("hill", ["home"], At("hill")), .. lake ? new Site[] { new("lake", ["home"], At("lake")) } : []], Retention: memory));
+            int map = 0; foreach (var (a, b) in new[] { ("home", "hill"), ("hill", "home"), ("home", "lake"), ("lake", "home") }.Where(w => lake || w.Item1 != "lake" && w.Item2 != "lake")) game.ReviseHabitat(new(++map, "connect", a, b, 5));
+            foreach (string who in new[] { "ada", "bob" }) { game.BindActor(new(who, who, "person", Affiliations: [North])); foreach (string need in new[] { "rest", "use" }) game.AddNeed(new(who, need, 100)); game.AddNeed(new(who, "fun", 20)); game.EnrollActor(new(who, "home")); }
+            long batch = 0; var log = new List<LifeEvent>();
+            void To(long t) { while (true) { var r = game.AdvanceAutonomy(new(t, 512, ++batch)); log.AddRange(r.Events); if (r.CaughtUp) return; } }
+            string Agree(string id, long start, long end, string action, string target)
+            {
+                Require(game.SubmitOffer(new(id, 1, "ada", "bob", "guild", game.ReadAutonomy(new()).Tick + 2, [new("t", action, 1, target, start, end)])), $"Setup: {name}, an offer.");
+                var answer = game.ConsiderOffer(new(id, 1, "ada", "guild"));
+                Require(answer.Token != null && game.AuthorizeOffer(new(id, 1, "ada", "guild", answer.TermId!, answer.Token, true)), $"Setup: {name}, Ada agrees. {answer.Reason}");
+                return game.ReadAutonomy(new("ada")).Actor!.Goals!.Single(g => g.Rule.ProposalId == id).Rule.GoalId;
+            }
+            also(game, To, Agree);
+            if (offered > 0) To(offered);
+            Require(game.ReadAutonomy(new("ada")).Actor is { Place: "home", Step: null or { ActionId: "nap" } }, $"Setup: {name}, Ada is at home.");
+            Require(game.SetGroupPlan(new(North, 1, "home", [new("rest", "places", 60) { Enough = 9 }]) { Importance = 50 }) && game.OfferProject(new(North, "build", 1, ["rest"]) { ActionId = "raise", TargetId = "plot", Within = within }), $"Setup: {name}, work.");
+            To(from + 45);
+            return string.Join(" ", log.Where(e => e.ActorId == "ada" && e.Kind == "completed" && e.Tick > from).Select(e => $"{e.Step!.ActionId}@{e.Tick}").Take(3));
+        }
+        // Afterwards she's still there, because nobody gives their word for a place that's too far away from them right then.
+        void Seen(EngineSession game, Action<long> to, string place)
+        {
+            foreach (var (from, until) in new[] { (0, 20), (22, 26), (28, 32) }) Require(game.SetCommitment(new("ada", $"look-{place}-{from}", "guild", 1, "nap", from, until, 100, "bed-" + place)), "Setup: she looks.");
+            long t = 20; do to(t++); while (t < 32 && !(game.ReadAutonomy(new("ada")).Actor is { Step: null } ada && ada.Place == place));
+        }
+        // With small things at home she doesn't go and look around.
+        void Stays(EngineSession game, params int[] when) { foreach (int at in when) Require(game.SetCommitment(new("ada", $"here-{at}", "guild", 1, "nap", at, at + 2, 100, "bed-home")), "Setup: small things."); }
+        void Chore(EngineSession game, long start, long end, int importance = 40, string action = "chop", string target = "tree", int every = 0) => Require(game.SetCommitment(new("ada", action, "guild", 1, action, start, end, importance, target, every)), "Setup: something else to do.");
+
+        var did = new List<string>();
+        // Two agreements in a row. There's time for either after a share of five ticks, but not for both.
+        foreach (int takes in new[] { 4, 5 })
+            did.Add($"two words, {takes}: " + Did($"words{takes}", "home", takes, 39, 39, (game, to, agree) => { Seen(game, to, "hill"); agree("guard", 50, 56, "guard", "gate"); to(38); agree("watch", 40, 50, "watch", "post"); }));
+        // She's only been told where to chop, or has no idea. Or she's forgotten where she wanted to keep guard.
+        foreach (bool told in new[] { true, false })
+        {
+            did.Add($"told {told}: " + Did($"told-{told}", "home", 3, -1, 0, (game, to, agree) => { Chore(game, 0, 10); if (told) Require(game.ReportDirection(new("ada", "chop", 1, 1, 0, 100, "hill", "tree", "guild", "observed")), "Setup: she's told."); }));
+            did.Add($"forgotten, told {told}: " + Did($"forgotten-{told}", "home", 3, -1, 58, (game, to, agree) =>
+            {
+                Seen(game, to, "hill"); string goal = agree("guard", 60, 69, "guard", "gate");
+                Stays(game, 38, 42, 46, 50, 54, 56, 58);
+                to(58);
+                Require(game.ReadAutonomy(new("ada")).Actor!.Sightings.All(s => s.SiteId != "hill"), "Setup: she's forgotten.");
+                if (told) Require(game.ReportDirection(new("ada", goal, 1, 1, 58, 100, "hill", "gate", "guild", "observed")), "Setup: she's told again.");
+            }, memory: 20));
+        }
+        // She doesn't know where it is. If she went to the lake for a share at 51, she'd only be back at 64 to look for it.
+        foreach (int every in new[] { 0, 60 }) foreach (int opens in new[] { 60, 64 })
+            did.Add($"unknown from {opens}, every {every}: " + Did($"unknown-{opens}-{every}", "lake", 3, 50, 51, (game, to, agree) => { Seen(game, to, "lake"); Stays(game, 36, 39, 42, 45, 47, 49); Chore(game, opens - every, opens - every + 9, 60, every: every); }));
+        // There are two places she hasn't seen, and she looks at the wrong one first. After a share she'd be too late.
+        did.Add("two places: " + Did("places", "home", 3, -1, 0, (game, to, agree) => Chore(game, 0, 19), within: 30, lake: true));
+        // Nine small things to do first must not hide two agreements.
+        did.Add("many: " + Did("many", "home", 6, 39, 39, (game, to, agree) =>
+        {
+            Seen(game, to, "hill"); agree("guard", 52, 57, "guard", "gate"); to(38); agree("watch", 44, 52, "watch", "post");
+            for (int i = 0; i < 9; i++) Require(game.SetCommitment(new("ada", $"small-{i}", "guild", 1, "nap", 40, 43, 1, "bed-home")), "Setup: small things.");
+        }, within: 7));
+        // Two other things are worth less than a share. After the first there's still time for one, but not after both. So the share comes first.
+        did.Add("two others: " + Did("others", "home", 8, 39, 39, (game, to, agree) => { Chore(game, 40, 46, 30, "dig", "clay"); Require(game.SetCommitment(new("ada", "late", "guild", 1, "dig", 45, 51, 30, "clay")), "Setup: a second one."); }, within: 15));
+        // At home she waits until something opens. So she wouldn't be done on the hill before 80, too late for this share, which is worth more. She sets off at once.
+        did.Add("waiting: " + Did("waiting", "lake", 3, 39, 60, (game, to, agree) => { Seen(game, to, "hill"); Chore(game, 62, 77, 40, "dig", "clay"); Chore(game, 72, 80); }));
+        // With so little time for each share, she'd have to leave at 41 for the one that opens at 46. She'd be back too late to do both others, which are worth more.
+        did.Add("short: " + Did("short", "lake", 3, 39, 39, (game, to, agree) => { Seen(game, to, "hill"); Chore(game, 43, 59, 60, "dig", "clay"); Chore(game, 53, 63, 60); }, within: 7));
+        // The next share opens at 69. If she left for the lake at 64, she'd be back too late to do both others.
+        did.Add("leaving: " + Did("leaving", "lake", 3, 39, 60, (game, to, agree) => { Seen(game, to, "hill"); Chore(game, 66, 82, 40, "dig", "clay"); Chore(game, 76, 86); }, within: 30));
+        // The next share opens while she'd be on the hill. If there's no time for it after that and it's worth more to her (after the first one, 50 count as 67), she waits for it first. But never if she's given her word.
+        foreach (var (name, within, opens, importance) in new[] { ("no time after", 10, 44, 40), ("worth more", 10, 44, 70), ("her word", 10, 44, 0), ("time after", 14, 48, 40) })
+            did.Add($"later, {name}: " + Did($"later-{name}", "home", 3, 39, 39, (game, to, agree) => { Seen(game, to, "hill"); if (importance == 0) agree("guard", opens, opens + 16, "guard", "gate"); else Chore(game, opens, opens + 16, importance); }, within: within));
+        Require(did is ["two words, 4: raise@43 watch@48 guard@56", "two words, 5: watch@45 guard@53 raise@63",
+            "told True: chop@8 raise@16 raise@28", "forgotten, told True: nap@60 guard@68 raise@76", "told False: chop@8 raise@16 raise@28", "forgotten, told False: nap@60 guard@68 raise@76",
+            "unknown from 60, every 0: chop@63 raise@83", "unknown from 64, every 0: raise@59 chop@72 raise@85", "unknown from 60, every 60: chop@63 raise@83", "unknown from 64, every 60: raise@59 chop@72 raise@85",
+            "two places: chop@18 raise@26 raise@33", "many: nap@42 watch@49 guard@57", "two others: raise@47 raise@62 raise@77", "waiting: dig@67 raise@75 raise@97", "short: dig@48 chop@61 raise@74", "leaving: dig@71 chop@84 raise@97",
+            "later, no time after: raise@42 raise@52 chop@60", "later, worth more: raise@42 chop@52 raise@62", "later, her word: raise@42 guard@52 raise@62", "later, time after: raise@42 chop@56 raise@64"], string.Join("\n", did));
+    }
+
     // Nobody has been where the work is. M0 looks for it after what else they've promised if there's time for the share then, and before if there isn't.
     private static void WorkSomewhere(string directory)
     {
@@ -560,6 +726,20 @@ internal static class GroupWorkContract
         for (long from = 38; from < 110; from += 8)
             Require(did.Any(d => d.Action == "pick" && d.Tick > from && d.Tick <= from + 8) || did.Any(d => d.Action == "raise" && d.Tick > from - 8 && d.Tick <= from + 8), $"Wood in each eight ticks from {from}: {string.Join(" ", did)}");
         Require(did.Count(d => d.Action == "raise") is 2 or 3, $"And the building: {string.Join(" ", did)}");
+        // Now building is at home and takes eight ticks. The next wood only opens in a moment, but if she built first, she'd miss it. She does what's worth more to her.
+        foreach (int wood in new[] { 20, 90 })
+        {
+            using var both = new Camp(Path.Combine(directory, $"two-{wood}.sim"), 0, meals: 6, places: 1) { Watches = true };
+            Require(both.Game.BindActor(new("ann", "ann", "person", Affiliations: [North, "south"])), "Setup: Ann.");
+            foreach (string need in new[] { "rest", "use" }) both.Game.AddNeed(new("ann", need, 100)); both.Game.EnrollActor(new("ann", "camp"));
+            both.Game.DefineAction(new("stack", 1, "plot", 1, 8, [new("use", 1)])); both.Game.SupplyTarget(new("plot-camp", "plot", 900, 1)); both.Attach("camp", "plot-camp");
+            foreach (var (group, importance) in new[] { (North, 50), ("south", wood) }) Require(both.Game.SetGroupPlan(FoodAndRest(importance: importance, pressing: importance) with { AffiliationId = group, Lacks = [new("rest", "places", 60) { Enough = 9 }] }), "Setup: a plan.");
+            Require(both.Game.OfferProject(new("south", "wood", 1, ["rest"]) { ActionId = "pick", TargetId = "wood-lake", Within = 8 }), "Setup: wood.");
+            both.To(26).Offer("build", 1, "rest", "stack", "plot-camp", within: 20);
+            both.To(60);
+            int Did(string action) => both.Log.Count(e => e.Kind == "completed" && e.Tick > 26 && e.Step!.ActionId == action);
+            Require(wood == 90 ? Did("stack") == 0 && Did("pick") == 5 : Did("stack") == 2, $"Wood {wood}: {Did("stack")} times built, {Did("pick")} times wood");
+        }
     }
 
     // One share in so many ticks, also if it gets more important or has to wait for a moment while somebody is at it.
@@ -636,6 +816,8 @@ internal static class GroupWorkContract
         OnTheRoad(directory);
         TheirWordFirst(directory);
         WordFarAway(directory);
+        NothingIsLost(directory);
+        AllTogether(directory);
         WorkSomewhere(directory);
         NobodyKeepsIt(directory);
         WhatComesFirst(directory);

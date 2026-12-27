@@ -668,10 +668,13 @@ internal sealed partial class Behavior
             ? Score(actor, p.First.Rule, tick + p.First.Route.Distance, p.First.Route.Distance, p.First.FamilyOverride) : p.Value;
         bool StepBack(string place, string? target) => (Routes(place, known, id).FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue) > (routes.FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue);
         if (plan is { First.Route: { Distance: > 0 } first } && mind.Place != mind.Profile.Home && bigger.Worth > Leaves(plan) && StepBack(first.Place, bigger.Place)) forGoal = plan = null;
+        // With an order in hand or a goal to think about they don't look for places.
+        var promised = PromisesOf(mind, actor, identity, known, routes, Later, hazardActive, hereHazardScore,
+            !carrying.ContainsKey(id) && !(hereSeverity == 0 && Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null));
         if (mind.Goals!=null)
         {
             var options=Options(mind,identity,known,routes,true);
-            plan=Arbitrate(ref mind,actor,options,plan,known,hazardActive,hereHazardScore,identity,Later,routes);
+            plan=Arbitrate(ref mind,actor,options,plan,known,hazardActive,hereHazardScore,identity,Later,routes,promised);
         }
         Route? carryingRoute=null;
         long depart=MaxTick;
@@ -863,7 +866,7 @@ internal sealed partial class Behavior
             }
             if (mind.Directions!=null &&
                 Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,
-                    told => works ? 0 : Unmet(lacks || waiting==0 && b.Deposit!=null, kept, told),plan) is {} lead)
+                    told => works ? 0 : Unmet(lacks || waiting==0 && b.Deposit!=null, kept, told),plan,promised) is {} lead)
             {
                 carryingRoute=lead;
                 plan=null;
@@ -920,13 +923,13 @@ internal sealed partial class Behavior
             bestSus = null;
         long rival = Math.Max(Math.Max(plan?.Value??0, assetValue), bestSus?.Score ?? 0);
         var search = assigned || thinking ? null
-            : FindPlaceSearch(mind,actor,identity,known,routes,rival,Later,hazardActive,hereHazardScore,plan);
+            : FindPlaceSearch(mind,actor,identity,known,routes,rival,Later,hazardActive,hereHazardScore,promised);
         bool commitmentProtected = Protected();
         if (search != null && Unmet(true, commitmentProtected) >= search.Value)
             search = null;
         string? searchGoalId = null;
         Route? trip = assigned || carryingRoute!=null || mind.Directions==null ? null
-            : Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,told => Unmet(true, commitmentProtected, told),plan);
+            : Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,told => Unmet(true, commitmentProtected, told),plan,promised);
         // The search already leaves time for everything later that is worth more. Only a lead worth more that they can follow now comes first.
         if (search!=null && trip==null)
         {
@@ -1049,7 +1052,7 @@ internal sealed partial class Behavior
             }
         }
         // The later commitment it's time to leave for. One that starts sooner must not make them miss one worth more.
-        Appointment? ToLeaveFor() => Later().OrderByDescending(a => a.Value).FirstOrDefault(a => LeavesAt(a) <= tick && InTimeForOrder(a) &&
+        Appointment? ToLeaveFor() => Later().OrderByDescending(a => a.Value).FirstOrDefault(a => LeavesAt(a) <= tick && InTimeForOrder(a) && MayBegin(a, promised, known) &&
             !Later().Any(b => b.Rule.GoalId != a.Rule.GoalId && ComesFirst(b, a, known) && !LeavesTimeFor(b, a.Route, known, a.Value, actions[a.Rule.ActionId].Duration)));
         Route? LeaveForLater()
         {

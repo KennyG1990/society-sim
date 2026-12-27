@@ -99,7 +99,13 @@ Without an `actionId`, that's up to the game. It lets the members work as it lik
 
 With one, they set off by themselves. The action is one share of the work, for example putting up one wall. Each worker gets a [commitment](commitments.md) for it, one share in every `within` ticks, for as long as the group works on the project. In between they eat and sleep. If they're hungry or in danger, that counts as for any other commitment.
 
-Work for a group can wait. Before somebody begins a share that would make them late for an [agreement](agreements.md), they keep their word first, even if there's no time left for the share after that. For any other commitment they do so if there's still time for the share. If there isn't, they do what's worth more to them, as with any two commitments. A share that only opens later doesn't keep them from setting off either. If they'd be in time for everything, they begin with what's worth more to them.
+Work for a group can wait. Before somebody begins a share, they think through what else they've taken on: their next eight [agreements](agreements.md) and their next eight other commitments, now and later, all of them together.
+
+* If the share would cost them an agreement, they don't begin it, even if there's no time left for it after that.
+* If it would cost them any other commitment, they don't begin it as long as there's still time for the share afterwards. If there isn't, they do what's worth more to them, as with any two commitments.
+* If they'd be in time for everything, they begin with what's worth more to them.
+
+What they've only been told the place of, or still have to look for, counts as well. If something opens later and they don't know where, they want to be at home by then. A share that only opens later never keeps them from an agreement. It keeps them from anything else only if it's worth more to them and there'd be no time for it after that.
 
 These lines go on with the example above. The camp has a plot now, and the game offers the sleeping places in a new version:
 

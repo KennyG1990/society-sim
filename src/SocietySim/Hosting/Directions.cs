@@ -167,15 +167,14 @@ internal sealed partial class Behavior
 
     private Route? Investigate(ref Mind m,ActorIdentity identity,Participant actor,
         Dictionary<string,Sighting> known,List<Route> routes,long best,ref long depart,Route? detour=null,
-        bool hazardActive=false,long hereHazardScore=0,Func<List<Appointment>>? ahead=null,Func<ActionRule,long>? unmet=null,Plan? before=null)
+        bool hazardActive=false,long hereHazardScore=0,Func<List<Appointment>>? ahead=null,Func<ActionRule,long>? unmet=null,Plan? before=null,Promises? promised=null)
     {
         Route? chosen=null;
-        var instead=Instead(m,before);
         foreach (var row in m.Directions!)
         {
             var d=row.Report;
             // Don't leave for this one if another one comes first and they'd miss it.
-            bool Keeps(Appointment a) => MayWait(instead,a,known) && ahead?.Invoke().Any(b=>b.Rule.GoalId!=d.GoalId && ComesFirst(b,a,known) &&
+            bool Keeps(Appointment a) => MayBegin(a,promised,known) && ahead?.Invoke().Any(b=>b.Rule.GoalId!=d.GoalId && ComesFirst(b,a,known) &&
                 !LeavesTimeFor(b,a.Route,known,a.Value,actions[a.Rule.ActionId].Duration))!=true;
             if (ReadLead(m,row,identity,actor,known,routes,out string? problem,out long end,fits:hazardActive ? a=>
                 HazardAllows(a.Route,a.Value,hereHazardScore) && Keeps(a) : null) is not {} lead)
