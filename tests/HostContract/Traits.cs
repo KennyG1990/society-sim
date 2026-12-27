@@ -795,7 +795,7 @@ internal static class TraitsContract
                 $"Expected artisan trait to claim/operate o-work with trait attribution without dryRun crash, got step={aMind.Step}, choice={aMind.Choice}.");
         }
 
-        // 1b. Released/deposited shortage batch (Unclaimed = true in batches) evaluated via OnceTheirs + traits (Finding 1).
+        // 1b. Released/deposited shortage batch (Unclaimed = true in batches) evaluated via Claimed + traits (Finding 1).
         {
             string slot = Path.Combine(root, "reg-shortage-rel.sim");
             var mf = Manifest("reg-shortage-rel", ["behavior"], ["habitat", "actions"]);
@@ -840,7 +840,7 @@ internal static class TraitsContract
                 (s.OrderStatus(new("o-rel")).Holder == "b2" || b2Mind.Choice?.GoalId == "o-rel") &&
                 b2Mind.Choice?.TraitIds?.SequenceEqual(["artisan"]) == true &&
                 b2Mind.Step?.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "artisan") == true,
-                $"Expected artisan b2 to evaluate OnceTheirs over o-alt on released Unclaimed shortage with artisan attribution: altHolder={s.OrderStatus(new("o-alt")).Holder}, rel={s.OrderStatus(new("o-rel"))}, b2={b2Mind.Choice}/{b2Mind.Step}.");
+                $"Expected artisan b2 to evaluate Claimed over o-alt on released Unclaimed shortage with artisan attribution: altHolder={s.OrderStatus(new("o-alt")).Holder}, rel={s.OrderStatus(new("o-rel"))}, b2={b2Mind.Choice}/{b2Mind.Step}.");
         }
 
         // 2. socialVisit dwell completion + traits must NOT multiply Social.SpendTime or SocialExchangeDelta during dryRun (Finding 2).
@@ -1421,11 +1421,13 @@ internal static class TraitsContract
         }
 
         // R3-3. Hazard-detour NextHop in walk AutonomyChoiceKey distinguishes shorter hazardous hop vs safe detour to same destination.
+        // With food Weight=2, even baseline Wins=0..2 yields 10_200..15_300 > detour danger (9_000) and <= shortHaz danger (16_000),
+        // so dryRun takes detourA while bold (4x, >= 40_800) takes shortHaz; only NextHop differs in AutonomyChoiceKey.
         {
             string slot = Path.Combine(root, "reg-r3-walk-nexthop.sim");
             var mf = Manifest("reg-r3-walk-nexthop", ["behavior"], ["habitat", "actions"]);
             using var s = EngineSession.Connect(mf, slot);
-            s.DefineNeed(new("food", 100, 0, 1));
+            s.DefineNeed(new("food", 100, 0, 2));
             s.DefineNeed(new("rest", 100, 0, 1));
             s.DefineResource(new("bread", 50));
             s.DefineResource(new("slot", 20));
@@ -1490,8 +1492,8 @@ internal static class TraitsContract
             long curTick = s.ReadAutonomy(new()).Tick;
             int curFood = s.ReadBehavior(new(ActorId: "alice")).Levels!.Single(l => l.NeedId == "food").Level;
             s.ReportNeedDelta(new("reg-r3-walk-nexthop", "drop-food", "alice", "food", -curFood, curTick, "host", "starving"));
-            Require(s.ReportHazard(new("haz-sh", "site", 55, "storm", curTick, 100, 1, "watch", ["shortHaz"])), "ReportHazard shortHaz failed.");
-            Require(s.ReportHazard(new("haz-detour", "site", 30, "storm", curTick, 100, 1, "watch", ["detourA", "detourB"])), "ReportHazard detour failed.");
+            Require(s.ReportHazard(new("haz-sh", "site", 80, "storm", curTick, 100, 1, "watch", ["shortHaz"])), "ReportHazard shortHaz failed.");
+            Require(s.ReportHazard(new("haz-detour", "site", 45, "storm", curTick, 100, 1, "watch", ["detourA", "detourB"])), "ReportHazard detour failed.");
 
             AdvanceExact(s, curTick, ref batch);
             var alice = s.ReadAutonomy(new("alice")).Actor!;
@@ -1500,6 +1502,187 @@ internal static class TraitsContract
                 alice.Choice.TraitIds?.SequenceEqual(["bold"]) == true &&
                 alice.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "bold") == true,
                 $"Expected NextHop in walk AutonomyChoiceKey to attribute bold on hazard shortcut, got step={alice.Step}, choice={alice.Choice}.");
+        }
+
+        // R4-1. walkRef in walk AutonomyChoiceKey uses mind.Choice reason/goalId before carried order key (sustainedSeek vs order at same site).
+        {
+            string slot = Path.Combine(root, "reg-r4-walkref-order.sim");
+            var mf = Manifest("reg-r4-walkref-order", ["behavior"], ["habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 1));
+            s.DefineNeed(new("rest", 100, 0, 1));
+            s.DefineResource(new("bread", 50));
+            s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 60)]));
+            s.SupplyTarget(new("bakery", "bread", 50, 1));
+            s.SetupAutonomy(new([
+                new("hub", ["mill"], []),
+                new("mill", ["hub"], ["bakery"])
+            ], Execution: "host")
+            {
+                AttributeCauses = true
+            });
+            s.BindActor(new("w", "w", "worker", Capabilities: ["witness"]));
+            s.AddNeed(new("w", "food", 30));
+            s.AddNeed(new("w", "rest", 95));
+            s.EnrollActor(new("w", "hub", Threshold: 60, Importance: 10));
+
+            long batch = 0;
+            bool ate = false;
+            for (int t = 1; t <= 10; t++)
+            {
+                AdvanceExact(s, t, ref batch);
+                var cur = s.ReadAutonomy(new("w")).Actor!;
+                if (cur.Step is { } step)
+                {
+                    Require(s.RespondAutonomy(new("w", step.Token, true)).Kind != "failed", $"Discovery step {t} failed.");
+                    if (step.ActionId == "eat") ate = true;
+                    cur = s.ReadAutonomy(new("w")).Actor!;
+                }
+                if (ate && cur.Place == "hub" && cur.Step == null) break;
+            }
+            var ready = s.ReadAutonomy(new("w")).Actor!;
+            Require(ready.Place == "hub" && ready.Step == null && ready.Sightings.Any(sg => sg.SiteId == "mill"),
+                $"Setup discovery failed: place={ready.Place}, step={ready.Step}");
+
+            long curTick = s.ReadAutonomy(new()).Tick;
+            s.DefineProcedure(new("craft", 1, [new("sew", "raw", "done", 1)]));
+            s.ReportFacility(new("w", "mill", "ops", 1, curTick, true, true, []));
+            Require(s.OpenOrder(new("ord-1", "w", "sub-1", 1, "raw", "craft", 1, "done", "mill", "ops", curTick + 100, Importance: 40)), "OpenOrder failed.");
+            s.DefineSustainedActivity(new("camp_nap", 1, "mill", 1, 1, 10, [new("rest", 10)], Importance: 50) { Family = "camp" });
+            s.DefineTrait(new("camper", FamilyModifiers: [new("camp", 25_000)]));
+            s.SetTraits(new("w", ["camper"]));
+
+            int curRest = s.ReadBehavior(new(ActorId: "w")).Levels!.Single(l => l.NeedId == "rest").Level;
+            s.ReportNeedDelta(new("reg-r4-walkref-order", "drop-rest", "w", "rest", 45 - curRest, curTick, "host", "tired"));
+
+            AdvanceExact(s, curTick, ref batch);
+            var w = s.ReadAutonomy(new("w")).Actor!;
+            Require(w.Step?.Purpose == "seek" && w.Step.Destination == "mill" &&
+                w.Choice?.Reason == "sustainedSeek" && w.Choice.GoalId == "camp_nap" &&
+                w.Choice.TraitIds?.SequenceEqual(["camper"]) == true &&
+                w.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "camper") == true,
+                $"Expected sustainedSeek to distinguish walkRef from carried order key and attribute camper, got step={w.Step}, choice={w.Choice}.");
+        }
+
+        // R4-2. Cooperation WouldTryOrganize matches TryOrganize preconditions (< 3 peers falls through to explore with trait attribution).
+        {
+            string slot = Path.Combine(root, "reg-r4-coop-fallback.sim");
+            var mf = Manifest("reg-r4-coop-fallback",
+                ["behavior", "economy", "social", "institutions", "cooperation"],
+                ["witnesses", "habitat", "actions", "accountIds", "openingBalances"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 2));
+            s.DefineNeed(new("rest", 100, 0, 1));
+            s.DefineResource(new("bread", 50));
+            s.DefineResource(new("slot", 20));
+            s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 20)]));
+            s.DefineAction(new("nap", 1, "slot", 1, 1, [new("rest", 20)]));
+            s.SetupAutonomy(new([
+                new("hub", ["west"], []),
+                new("west", ["hub"], [])
+            ], Execution: "sim")
+            {
+                AttributeCauses = true
+            });
+            Require(s.SetPassage(new("hub", "west", false, 1)), "Close hub->west at tick 0 failed.");
+            s.BindActor(new("hk-alice", "alice", "resident", Capabilities: ["witness"]));
+            s.BindActor(new("hk-bob", "bob", "resident", Capabilities: ["witness"]));
+            s.AddNeed(new("alice", "food", 30));
+            s.AddNeed(new("alice", "rest", 30));
+            s.AddNeed(new("bob", "food", 95));
+            s.AddNeed(new("bob", "rest", 95));
+            s.OpenAccount(new("alice", "coin", 100));
+            s.OpenAccount(new("bob", "coin", 100));
+            s.DefineTrait(new("rest_boost", NeedModifiers: [new("rest", WeightBps: 25_000)]));
+            s.SetTraits(new("alice", ["rest_boost"]));
+            s.EnrollActor(new("alice", "hub", Threshold: 50, Importance: 10));
+            s.EnrollActor(new("bob", "hub", Threshold: 20, Importance: 10));
+            s.RecordSocial(new("t-a", 0, "alice", "talk", Value: "on"));
+            s.RecordSocial(new("t-b", 0, "bob", "talk", Value: "on"));
+            s.RecordSocial(new("help-ba", 0, "bob", "help", Other: "alice"));
+            s.SetCooperation(new("alice", "food", 1, 100, 0, 20, 0, 20, 1));
+            s.SetCooperation(new("bob", "food", 1, 100, 0, 20, 0, 20, 1));
+
+            long batch = 0;
+            AdvanceExact(s, 0, ref batch);
+            Require(s.SetPassage(new("hub", "west", true, 2)), "Open hub->west at tick 1 failed.");
+            AdvanceExact(s, 1, ref batch);
+            var coopLast = s.ReadCooperation(new("alice")).Last;
+            var alice = s.ReadAutonomy(new("alice")).Actor!;
+            Require(coopLast?.Reason == "contact" &&
+                alice.Step?.Purpose == "explore" && alice.Step.Destination == "west" &&
+                alice.Choice?.GoalId == "rest" &&
+                alice.Choice.TraitIds?.SequenceEqual(["rest_boost"]) == true &&
+                alice.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "rest_boost") == true,
+                $"Expected <3-peer TryOrganize failure fallback to attribute rest_boost on explore, got coop={coopLast}, step={alice.Step}, choice={alice.Choice}.");
+        }
+
+        // R4-3. shelter AutonomyChoiceKey includes TargetSiteId so choosing refugeB over refugeA behind shared first hop attributes trait.
+        {
+            string slot = Path.Combine(root, "reg-r4-shelter-target.sim");
+            var mf = Manifest("reg-r4-shelter-target", ["behavior"], ["habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 1));
+            s.DefineResource(new("bread", 50));
+            s.DefineResource(new("marker", 10));
+            s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 10)]));
+            s.DefineAction(new("look", 1, "marker", 1, 1, [new("food", 1)]));
+            s.SupplyTarget(new("bakery", "bread", 50, 1));
+            s.SetupAutonomy(new([
+                new("hub", ["bridge"], []),
+                new("bridge", ["hub", "refugeA", "refugeB"], []),
+                new("refugeA", ["bridge"], []) { Sheltered = true },
+                new("refugeB", ["bridge", "workshop"], []) { Sheltered = true },
+                new("workshop", ["refugeB"], ["bakery"])
+            ], Execution: "host")
+            {
+                AttributeCauses = true
+            });
+            s.BindActor(new("alice", "alice", "person"));
+            s.AddNeed(new("alice", "food", 90));
+            s.DefineTrait(new("duty_boost", NeedModifiers: [new("food", WeightBps: 40_000)]));
+            s.SetTraits(new("alice", ["duty_boost"]));
+            s.EnrollActor(new("alice", "hub", Threshold: 50, Importance: 10));
+
+            long batch = 0;
+            long t = 0;
+            foreach (string site in new[] { "refugeA", "workshop" })
+            {
+                long startT = t;
+                Require(s.SetCommitment(new("alice", $"see-{site}", "guild", 1, "look", startT, startT + 40, 100, $"see-{site}")), $"Commit see-{site} failed.");
+                Require(s.ReportDirection(new("alice", $"see-{site}", 1, 1, startT, startT + 40, site, $"see-{site}", "guild", "observed")), $"Lead see-{site} failed.");
+                for (int guard = 0; guard < 10 && !s.ReadAutonomy(new("alice")).Actor!.Sightings.Any(sg => sg.SiteId == site); guard++)
+                {
+                    AdvanceExact(s, ++t, ref batch);
+                    if (s.ReadAutonomy(new("alice")).Actor!.Step is { } st)
+                        Require(s.RespondAutonomy(new("alice", st.Token, true)).Kind != "failed", $"Discover {site} step failed.");
+                }
+                Require(s.SetCommitment(new("alice", $"see-{site}", "guild", 2, "look", startT, startT + 40, 100, $"see-{site}", Active: false)), $"Clear see-{site} failed.");
+            }
+            for (int guard = 0; guard < 10 && s.ReadAutonomy(new("alice")).Actor is not { Place: "hub", Step: null }; guard++)
+            {
+                AdvanceExact(s, ++t, ref batch);
+                if (s.ReadAutonomy(new("alice")).Actor!.Step is { } st)
+                    Require(s.RespondAutonomy(new("alice", st.Token, true)).Kind != "failed", "Return hub failed.");
+            }
+            var ready = s.ReadAutonomy(new("alice")).Actor!;
+            Require(ready.Place == "hub" && ready.Step == null && ready.Sightings.Length == 5,
+                $"Expected all 5 sites discovered and idle at hub, got place={ready.Place}, step={ready.Step}, sights={ready.Sightings.Length}.");
+
+            long curTick = s.ReadAutonomy(new()).Tick;
+            int curFood = s.ReadBehavior(new(ActorId: "alice")).Levels!.Single(l => l.NeedId == "food").Level;
+            if (curFood != 90)
+                s.ReportNeedDelta(new("reg-r4-shelter-target", "set-food", "alice", "food", 90 - curFood, curTick, "host", "reset"));
+            Require(s.ReportHazard(new("haz-hub", "global", 2, "storm", curTick, 100, 1, "watch")), "ReportHazard global storm failed.");
+            Require(s.SetCommitment(new("alice", "duty", "guild", 1, "eat", curTick + 4, curTick + 5, 2, "bakery")), "Commit duty failed.");
+
+            AdvanceExact(s, curTick, ref batch);
+            var alice = s.ReadAutonomy(new("alice")).Actor!;
+            Require(alice.Step?.Purpose == "shelter" && alice.Step.Destination == "bridge" &&
+                alice.Shelter?.TargetSiteId == "refugeB" &&
+                alice.Choice?.TraitIds?.SequenceEqual(["duty_boost"]) == true &&
+                alice.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "duty_boost") == true,
+                $"Expected shelter AutonomyChoiceKey to include TargetSiteId (refugeB vs refugeA behind bridge) and attribute duty_boost, got step={alice.Step}, shelter={alice.Shelter}, choice={alice.Choice}.");
         }
     }
 
