@@ -23,8 +23,9 @@ def setup(g, local=False, shift=0, rest="rest", execution="host", energy=90, nar
         dict(siteId="A",neighbors=["B"],targets=["task","energy"] if local else ["task"]),
         dict(siteId="B",neighbors=["A"],targets=[] if local else ["energy"])])
     g.call("bindActor",actorId="a",hostKey="a",kind="unit")
+    # Work only begins at 40 then. With nothing left of a need they wouldn't wait for that (#579).
     for n in ("task","energy"):
-        g.call("addNeed",actorId="a",needId=n,level=energy if n=="energy" else 0)
+        g.call("addNeed",actorId="a",needId=n,level=energy if n=="energy" else 10 if narrow else 0)
     g.call("enrollActor",actorId="a",home="A")
     for i,(action,target) in enumerate([("work","task"),(rest,"energy")]):
         start=40 if narrow and not i else shift+i*6
@@ -127,7 +128,8 @@ def deadline(root,client,path):
 def revisit(root,client,path):
     for mode in ("early","revoked","reassign"):
         with client(path,root/(mode+".sim")) as g:
-            rule=setup(g,execution="sim",narrow=True)
+            # Rested people don't use what they no longer owe anybody for themselves (#579).
+            rule=setup(g,execution="sim",narrow=True,energy=100 if mode=="reassign" else 90)
             g.call("reportDirection",**lead)
             step(g,2)
             assert actor(g)["place"]=="A" and actor(g)["directions"][0]["checkedAt"]==1

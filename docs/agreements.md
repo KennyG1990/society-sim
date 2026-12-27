@@ -22,7 +22,7 @@ A save holds 65,536 permission records: one per proposal ID and external party, 
 
 - An offer permission ends when its proposal expires. If you permitted several versions, the latest expiry counts.
 - A reach record ends when its actor retires. While the actor lives, each new listener takes a place for good.
-- If nothing has ended, the call is refused with `External observation limit reached.` and nothing changes.
+- If nothing has ended, the call is refused with `The limit 'externalObservations' is reached: 65536.` and nothing changes.
 
 After a drop, the first permission for that proposal ID and party may have any revision from 1, so your own count can simply go on. After that, each revision must follow the last. Engines from before this rule can't open a save that holds offer permissions, because it also stores when they end. In a save from such an engine, permissions count as ended in the tick it is first opened, or when the offer they belong to expires, if that is later.
 
@@ -75,7 +75,7 @@ When the list is full, a new offer drops the agreement that ended longest ago, w
 - An offer ends when it expires. An authorized one lasts at least until its chosen term ends. For a linked bundle that is `validUntil`, or the tick it was withdrawn or terminated.
 - Duties of a dropped agreement leave the actor's agenda, along with any directions for them.
 - An agreement stays while the actor's current step may depend on it, or while open help from `setHelpPolicy` or `setHelpConcern` names its duty. An actor's last agenda entry goes only when no other agreement can, and never while the actor has a step under way or has already worked in the current tick.
-- If nothing can go, the offer is refused with `Agreement limit reached.` and nothing changes.
+- If nothing can go, the offer is refused with `The limit 'agreements' is reached: 4096.` and nothing changes.
 
 A dropped proposal is unknown to `offerStatus`, and its ID can be used again from revision 1. Permission revisions from `permitOffer` carry on where they were, unless [that record was dropped too](#offers-from-an-external-controller). Resubmitting the dropped offer itself is refused, because it has expired. Withdrawals carry no tick, so don't reuse the ID, actor and authority of a withdrawn offer while your host might still repeat the withdrawal: the repeat would reach the new offer, even in a later tick.
 
@@ -88,7 +88,7 @@ With `behavior` `linkedAgreementVersion` 1, each option (`OfferTerm`) can instea
 - Register host-owned conditional access with `reportEntitlement` (`world`, `entitlementId`, `authority`, `revision`, `tick`, `until`, `available`, `exclusive`, optional `siteId`, `targetId`, `eligibleActors`, `requiredTag`, `reason`). Inspect registered entitlements and active exclusive claims with `entitlementStatus`.
   - A save holds 4,096 entitlements. When the list is full, a new one drops the one whose `until` passed longest ago, with ties going by ID. Those that no agreement names go first.
   - One that agreements name goes only together with all of them, and only if each may be dropped by the rules above. If that would take an actor's last duties, it goes after all others.
-  - If nothing can go, the report is refused with `Entitlement limit reached.` and nothing changes.
+  - If nothing can go, the report is refused with `The limit 'entitlements' is reached: 4096.` and nothing changes.
   - The ID of a dropped entitlement can be used again, with any revision from 1. After that, each revision must follow the last. Repeating the dropped report is refused as stale.
 - Each `LinkedDuty` (`dutyId`, `actionId`, `version`, `targetId`, `start`, `end`, optional `period`, `importance`, `urgency`, `estimatedCost`, `interruptible`, `family`) defines a one-shot or recurring obligation bounded by `validUntil`. Duties within the same option cannot overlap.
 - Each `LinkedRight` (`rightId`, `entitlementId`, `start`, `end`, `exclusive`, `actionId`, `version`, `targetId`, optional `siteId`, `maxUses`, `family`) grants conditional access to an `agreementOnly` action for the actor once authorized, without granting unoffered duties. Exclusive rights cannot overlap across concurrently authorized agreements.

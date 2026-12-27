@@ -59,7 +59,7 @@ def test_capabilities_and_zero_overhead_parity(root: Path, dotnet: str, GameConn
     by_mod = {m["id"]: m for m in modules["modules"]}
     assert by_mod["social"].get("socialExchangeVersion") == 1, by_mod["social"]
     expected_ops = {
-        "configure", "sessionStats",
+        "configure", "sessionStats", "limitStatus",
         "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
         "forkSession", "forkCall", "forkStatus", "closeFork",
         "inspectActor", "applyHostFrame", "save", "beginSave", "saveStatus", "exportCheckpoint",

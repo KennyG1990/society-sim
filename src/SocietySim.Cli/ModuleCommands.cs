@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using System.Text;
 using SocietySim.Hosting;
 
@@ -7,6 +8,8 @@ namespace SocietySim.Cli;
 internal static class ModuleCommands
 {
     private static readonly JsonSerializerOptions Json = EngineSession.Json;
+    // The plan says itself which list of the manifest has an empty row.
+    private static readonly JsonSerializerOptions ManifestJson = new(Json) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
 
     public static int Run(string[] args)
     {
@@ -14,7 +17,7 @@ internal static class ModuleCommands
         {
             string[] checkpointOperations = ["save", "beginSave", "saveStatus", "exportCheckpoint"];
             string[] sessionOperations = [
-                "configure", "sessionStats",
+                "configure", "sessionStats", "limitStatus",
                 "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
                 "forkSession", "forkCall", "forkStatus", "closeFork",
                 "inspectActor", "applyHostFrame",
@@ -28,7 +31,7 @@ internal static class ModuleCommands
         }
         if (args is not (["check-config", _] or ["connect", _] or ["connect", _, _] or ["connect", _, _, _]))
             throw new ArgumentException("Usage: modules | check-config MANIFEST | connect MANIFEST [CHECKPOINT [EXPECTED_PAYLOAD_SHA256]]");
-        var manifest = JsonSerializer.Deserialize<HostManifest>(File.ReadAllText(args[1]), Json)
+        var manifest = Read(() => JsonSerializer.Deserialize<HostManifest>(File.ReadAllText(args[1]), ManifestJson), "The manifest")
             ?? throw new ArgumentException("Missing host manifest.");
         var plan = ModuleCatalog.Check(manifest);
         if (args[0] == "check-config" || !plan.Ready)
@@ -100,8 +103,11 @@ internal static class ModuleCommands
                 "explainChronicle" => session.ExplainChronicle(Data<ChronicleExplainQuery>(value)),
                 "chronicleStatus" => session.ChronicleStatus(OptData<ChronicleQuery>(value)),
                 "observe" => new { applied = session.Observe(Data<Observation>(value)) },
+                "setMemoryPolicy" => new { applied = session.SetMemoryPolicy(Data<MemoryPolicy>(value)) },
                 "recordSocial" => new { applied = session.RecordSocial(Data<SocialEvent>(value)) },
                 "socialStatus" => session.ReadSocial(Data<SocialQuery>(value)),
+                "setRelationRules" => new { applied = session.SetRelationRules(Data<RelationRules>(value)) },
+                "recordTogether" => new { counted = session.RecordTogether(Data<TogetherReport>(value)) },
                 "socialVeracity" => session.ReadVeracity(Data<VeracityQuery>(value)),
                 "socialTellable" => session.ReadTellable(Data<SocialTellableQuery>(value)),
                 "announceSocial" => session.AnnounceSocial(Data<SocialAnnouncementRequest>(value)),
@@ -225,6 +231,7 @@ internal static class ModuleCommands
                 "seizeCovert" => new { applied = session.SeizeCovert(Data<CovertSeizureRequest>(value)) },
                 "marketStatus" => session.MarketStatus(OptData<MarketQuery>(value)),
                 "recall" => Recall(session, Data<Query>(value)),
+                "recallSummaries" => RecallSummaries(session, Data<SummaryQuery>(value)),
                 "learn" => new { applied = session.Learn(Data<KnowledgeCard>(value)) },
                 "teach" => new { applied = session.Teach(Data<Teaching>(value)) },
                 "readAccount" => session.ReadAccount(Data<ReadAccountRequest>(value)),
@@ -315,6 +322,17 @@ internal static class ModuleCommands
                 "setPassage" => new { applied = session.SetPassage(Data<Passage>(value)) },
                 "reviseHabitat" => new { applied = session.ReviseHabitat(Data<HabitatChange>(value)) },
                 "knownSite" => session.KnownSite(Data<SiteQuery>(value)),
+                "defineLadder" => new { applied = session.DefineLadder(Data<Ladder>(value)) },
+                "planCapabilities" => session.PlanCapabilities(Data<CapabilityPlanQuery>(value)),
+                "setGroupPlan" => new { applied = session.SetGroupPlan(Data<GroupPlan>(value)) },
+                "offerProject" => new { applied = session.OfferProject(Data<ProjectOffer>(value)) },
+                "reportProject" => new { applied = session.ReportProject(Data<ProjectReport>(value)) },
+                "groupPlanStatus" => session.GroupPlanStatus(Data<GroupPlanQuery>(value)),
+                "defineRubric" => new { applied = session.DefineRubric(Data<Rubric>(value)) },
+                "setCharacter" => new { applied = session.SetCharacter(Data<Character>(value)) },
+                "reportHome" => new { applied = session.ReportHome(Data<HomeReport>(value)) },
+                "characterStatus" => session.CharacterStatus(Data<CharacterQuery>(value)),
+                "choosePlace" => session.ChoosePlace(Data<PlaceQuery>(value)),
                 "advanceAutonomy" => session.AdvanceAutonomy(Data<AdvanceRequest>(value)),
                 "respondAutonomy" => session.RespondAutonomy(Data<HostResult>(value)),
                 "reportActionOutcome" => new { applied = session.ReportActionOutcome(Data<DelayedOutcomeReport>(value)) },
@@ -365,6 +383,7 @@ internal static class ModuleCommands
                 "resolve" => new { applied = session.Resolve(Data<Resolution>(value)) },
                 "configure" => session.Configure(Data<HostManifest>(value)),
                 "sessionStats" => session.ReadStats(),
+                "limitStatus" => session.ReadLimits(),
                 "beginDeltaFeed" => session.BeginDeltaFeed(OptData<DeltaFeedOptions>(value)),
                 "pollDeltas" => session.PollDeltas(OptData<DeltaQuery>(value)),
                 "endDeltaFeed" => new { ended = session.EndDeltaFeed() },
@@ -389,18 +408,61 @@ internal static class ModuleCommands
         return new { found = identity != null, identity };
     }
 
-    private static T Data<T>(JsonElement value) where T : class =>
-        value.ValueKind == JsonValueKind.Object ? value.Deserialize<T>(Json) ?? throw new JsonException("Missing data.")
-                                               : throw new JsonException("Expected an object in data.");
+    private static T Data<T>(JsonElement value) where T : class
+    {
+        if (value.ValueKind != JsonValueKind.Object) throw new JsonException("Expected an object in data.");
+        return Read(() => value.Deserialize<T>(Json), "'data'") ?? throw new JsonException("Missing data.");
+    }
+
+    // If a value is of the wrong kind, or null where that isn't allowed, the message says which field it is and what it needs.
+    private static T Read<T>(Func<T> read, string whole)
+    {
+        try { return read(); }
+        catch (JsonException e) when (e.Path != null && (e.Message.StartsWith("The JSON value could not be converted", StringComparison.Ordinal) ||
+            // The message about an unknown field begins like this. It has the name of the field in it, and that can be anything.
+            e.Message.Contains("doesn't allow", StringComparison.Ordinal) && !e.Message.StartsWith("The JSON property", StringComparison.Ordinal)))
+        {
+            throw new JsonException(WrongValue(typeof(T), e.Path, whole), e);
+        }
+    }
+
+    // Always in the same words. A name that the game has chosen, like the one of a leaning, isn't a field, so it isn't in there (#652). It isn't even read, because it can be anything and as long as it likes.
+    private static string WrongValue(Type type, string path, string whole)
+    {
+        string field = "";
+        for (int at = 1; at < path.Length;)
+        {
+            type = Nullable.GetUnderlyingType(type) ?? type;
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Dictionary<,>)) return $"Each value in '{field}' has to be {Needs(type.GetGenericArguments()[1])}.";
+            // Either .name or [3]
+            int end = path.IndexOfAny(['.', '['], at + 1);
+            string part = path[at..(end < 0 ? path.Length : end)];
+            type = part[0] == '[' ? type.GetElementType() ?? typeof(object)
+                : type.GetProperties().FirstOrDefault(p => string.Equals(p.Name, part[1..], StringComparison.OrdinalIgnoreCase))?.PropertyType ?? typeof(object);
+            field += field == "" ? part[1..] : part;
+            at += part.Length;
+        }
+        return $"{(field == "" ? whole : $"'{field}'")} has to be {Needs(type)}.";
+    }
+
+    private static string Needs(Type type)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        return type == typeof(int) ? $"a whole number from {int.MinValue} to {int.MaxValue}" : type == typeof(long) ? $"a whole number from {long.MinValue} to {long.MaxValue}" : type == typeof(bool) ? "true or false"
+            : type == typeof(string) ? "text" : type.IsArray ? "a list" : "an object";
+    }
+
     private static T? OptData<T>(JsonElement value) where T : class =>
         value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null : Data<T>(value);
     private sealed record Actor(string ActorId);
-    private sealed record Query(string ActorId, int Limit = 16, string? Subject = null, string? Kind = null);
+    private sealed record Query(string ActorId, int Limit = 16, string? Subject = null, string? Kind = null, string? OrderBy = null, long? AsOfTick = null);
+    private sealed record SummaryQuery(string ActorId, int Limit = 32, string? Subject = null, string? Kind = null, long? AsOfTick = null);
     private sealed record Account(string AccountId);
     private sealed record ReportQuery(string ReportId);
     private sealed record CheckpointQuery(string Ticket);
     private sealed record ExportPathRequest(string Path);
-    private static Recollection[] Recall(EngineSession session, Query query) => session.Recall(query.ActorId, query.Limit, query.Subject, query.Kind);
+    private static Recollection[] Recall(EngineSession session, Query query) => session.Recall(query.ActorId, query.Limit, query.Subject, query.Kind, query.OrderBy, query.AsOfTick);
+    private static RoutineMemorySummary[] RecallSummaries(EngineSession session, SummaryQuery query) => session.RecallSummaries(query.ActorId, query.Limit, query.Subject, query.Kind, query.AsOfTick);
     private static object Save(EngineSession session) { session.Save(); return new { saved = true }; }
     private static void Write(object value) => Console.WriteLine(JsonSerializer.Serialize(value, Json));
 }

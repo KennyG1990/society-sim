@@ -80,7 +80,8 @@ def run(name,kind):
             assert g.call("continueActivity",**resume)["applied"]
             assert not g.call("continueActivity",**resume)["applied"]
             step(g,6,mixed=True)
-            if branch in ("abandon","permission","revoked"):
+            # Once the duty is called off, they go on with it for themselves, because they still lack the output (#579).
+            if branch in ("abandon","permission"):
                 assert "step" not in actor(g)
                 check(g,(6,0,36,25))
                 continue

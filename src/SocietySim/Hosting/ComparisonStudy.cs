@@ -22,6 +22,7 @@ internal sealed class ComparisonStudy
     private readonly List<int> training=[];
     private readonly List<Model> rivals=[];
     private string? author,peer;
+    internal int Count=>count;
     private int count,failures,origin,direction,passed,firstUnused;
 
     private void Fit()
@@ -68,7 +69,6 @@ internal sealed class ComparisonStudy
 
     internal void Add(Reading r)
     {
-        if (count>=4096) throw new InvalidOperationException("Study full.");
         if (count==0) { Begin(r); count++; return; }
         int offset=(r.Input-origin)*direction;
         if (offset!=NextOffset() || passed==0 && r.ActorId!=author || passed==1 && r.ActorId==author)

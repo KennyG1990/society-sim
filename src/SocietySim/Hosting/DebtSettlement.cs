@@ -132,6 +132,31 @@ internal sealed partial class Commerce
 internal sealed partial class AccountLedger
 {
     internal int TradePaymentCount => ordered.Count(p=>p.Port=="trade");
+    // What a trade paid, and what it paid a carrier.
+    internal (LedgerPayment? Paid,LedgerPayment? Wage) TradePayment(string id)
+    {
+        string key=TransferKey(id);
+        return (transfers.GetValueOrDefault((false,key,"trade")),transfers.GetValueOrDefault((false,key+"/pay","trade")));
+    }
+
+    // Drops the payments of trades that are gone. What they moved stays in the balances, which a save then holds as they are.
+    internal void Forget(IEnumerable<string> trades)
+    {
+        var keys=new HashSet<string>(StringComparer.Ordinal);
+        foreach (string id in trades)
+        {
+            keys.Add(TransferKey(id));
+            escrow.Remove((false,id));
+        }
+        int before=ordered.Count;
+        ordered.RemoveAll(p=>p.Port is "trade" or "settlement" &&
+            keys.Contains(p.EventId.EndsWith("/pay",StringComparison.Ordinal) ? p.EventId[..^4] : p.EventId) &&
+            transfers.Remove((false,p.EventId,p.Port)));
+        if (ordered.Count==before) return;
+        foldedTransfers=More(foldedTransfers,before-ordered.Count);
+        balancesOnly=true;
+    }
+
     internal static string TransferKey(string id) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id)));
 
     internal DebtPlan Settlement(string id) =>

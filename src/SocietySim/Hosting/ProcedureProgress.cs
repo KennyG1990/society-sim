@@ -190,6 +190,8 @@ public sealed partial class EngineSession
     {
         ArgumentNullException.ThrowIfNull(request);
         CheckForkMutation(request.Tick);
+        if ((request.ConsumedInputs ?? []).Concat(request.RemainingInputs ?? []).Contains(null!) || (request.AppliedEffects ?? []).Concat(request.RemainingEffects ?? []).Contains(null!))
+            throw new ArgumentException("A row is empty.");
         if (!Decisions.IsOperationCheckpointReplay(request))
         {
             if (NetworkInTransit(request.ActorId))
@@ -310,7 +312,7 @@ internal sealed partial class Behavior
         Require(!usedOperationCheckpoints.Contains(r.CheckpointId) &&
             (b.CheckpointHistory == null || !b.CheckpointHistory.Contains(r.CheckpointId, StringComparer.Ordinal)),
             "Conflicting or duplicate operation checkpoint.");
-        Require((b.CheckpointHistory?.Length ?? 0) < 64, "Operation checkpoint history limit reached.");
+        CheckpointLimit.Require(b.CheckpointHistory?.Length ?? 0, r.OrderId);
 
         Require(b.Unclaimed != true && HostExecutes(m) && b.Holder == r.ActorId &&
             carrying.GetValueOrDefault(r.ActorId) == r.OrderId &&

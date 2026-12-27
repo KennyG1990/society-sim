@@ -11,7 +11,7 @@ using SocietySim.Hosting;
 internal static class CommitmentRolloverContract
 {
     private const int Max = 32;
-    private const string Full = "Commitment limit reached.", Over = "The window of this commitment is already over.",
+    private const string Full = "The limit 'commitments' of actor 'ada' is reached: 32.", Over = "The window of this commitment is already over.",
         Unknown = "Unknown commitment. A new one starts at revision 1.";
     private static readonly string?[] Formats = [null, "br1", "br2"];
 
@@ -110,7 +110,7 @@ internal static class CommitmentRolloverContract
 
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
-        ("long run", LongRun), ("all live", AllLive), ("this tick", ThisTick), ("order", Order), ("free choice", FreeChoice),
+        ("long run", LongRun), ("all live", AllLive), ("this tick", ThisTick), ("order", Order), ("different things", DifferentThings),
         ("step past the window", StepPastTheWindow), ("on the way", OnTheWay), ("open help", OpenHelp),
         ("help over", HelpOver), ("help again", HelpAgain), ("walk home", WalkHome), ("directions", Directions),
         ("late repeats", LateRepeats), ("agreements", Agreements), ("revoked again", RevokedAgain), ("older saves", OlderSaves), ("random play", RandomPlay)
@@ -204,7 +204,7 @@ internal static class CommitmentRolloverContract
         Accept(game, Once("a", 0, 12));
         Accept(game, Always("d"));
         Accept(game, Always("e"));
-        // The only one for its action, and the one that ended first of all.
+        // The one that ended first of all. It makes no difference that it's the only one for its action.
         Accept(game, Once("only", 0, 7, "read", "shut"));
         To(game, 10);
         Accept(game, Revoked(Always("d")));
@@ -218,24 +218,14 @@ internal static class CommitmentRolloverContract
             Accept(game, Always($"new{i}"));
             gone += string.Concat(before.Split(' ').Except(Names(game).Split(' '))) + " ";
         }
-        Require(gone == "c d a b e only ", $"Order: {gone}");
+        Require(gone == "only c d a b e ", $"Order: {gone}");
         Require(Set(game, Always("new6")) == Full, "Nothing else ended.");
     }
 
-    /// <summary>A commitment keeps its action out of free choice, also after it ended.</summary>
-    private static void FreeChoice(string root)
+    /// <summary>It makes no difference what a commitment is about: the one that ended first goes first. What it keeps for itself ends with it (see PromisedOnce.cs).</summary>
+    private static void DifferentThings(string root)
     {
-        using var game = Start(Path.Combine(root, "choice.sim"), fun: 5);
-        Accept(game, Once("guarded", 0, 3, "feast", null) with { Importance = 1, EstimatedCost = 1_000_000 });
-        for (int i = 0; i < 100; i++)
-        {
-            long now = Now(game);
-            Accept(game, Once($"wish{i}", now, now + 2, "craft", "bench"));
-            To(game, now + 3);
-        }
-        Require(Has(game, "guarded") && game.ReadBehavior(new BehaviorQuery(TargetId: "table")).Stock!.Units == 500, "The feast must stay out of free choice.");
-
-        // With a different target for each, even the last one for a target has to go.
+        // A different target for each.
         using var other = Start(Path.Combine(root, "targets.sim"), targets: 40);
         for (int i = 0; i < 40; i++)
         {
@@ -244,19 +234,8 @@ internal static class CommitmentRolloverContract
             To(other, now + 2);
         }
         Require(Names(other) == string.Join(" ", Enumerable.Range(8, Max).Select(i => $"stall{i:D2}")), $"Different targets: {Names(other)}");
-        // A new one for any target covers them all, so the oldest goes first again.
         Accept(other, Once("any", 90, 99, "feast", null));
-        Require(!Has(other, "stall08") && Has(other, "stall09"), "A new commitment without a target covers every target.");
-
-        using var third = Start(Path.Combine(root, "covered.sim"));
-        for (int i = 0; i < Max - 3; i++) Accept(third, Always($"live{i:D2}", "craft"));
-        Accept(third, Always("any", "chat", null));
-        Accept(third, Once("only", 0, 1, "read"));
-        To(third, 2);
-        Accept(third, Once("covered", 2, 3, "chat"));
-        To(third, 5);
-        Accept(third, Always("next", "craft"));
-        Require(Has(third, "only") && !Has(third, "covered"), $"One without a target covers every target: {Names(third)}");
+        Require(!Has(other, "stall08") && Has(other, "stall09"), "The same with one that has no target.");
     }
 
     /// <summary>With host execution a step stays open until the host reports back.</summary>
@@ -615,7 +594,7 @@ internal static class CommitmentRolloverContract
     }
 
     internal static int Seed = 1;
-    internal static (int Dropped, int Refused, int Accepted, int Last) Seen;
+    internal static (int Dropped, int Refused, int Accepted) Seen;
 
     /// <summary>The rule once more, written separately: what an actor's list must hold after each call.</summary>
     private sealed class Model
@@ -628,7 +607,7 @@ internal static class CommitmentRolloverContract
 
         private readonly SortedDictionary<string, Row> rows = new(StringComparer.Ordinal);
         public long Tick;
-        public int Dropped, Last;
+        public int Dropped;
 
         public string List => string.Join(" ", rows.Select(r => $"{r.Key}:{r.Value.Now.Revision}:{r.Value.Revoked}"));
 
@@ -645,30 +624,26 @@ internal static class CommitmentRolloverContract
             }
             if (c.Revision > 1) return Unknown;
             if (c.Period == 0 && Tick >= c.End) return Over;
-            if (rows.Count == Max && !Drop(c)) return Full;
+            if (rows.Count == Max && !Drop()) return Full;
             rows[c.GoalId] = new() { Now = c };
             return "true";
         }
 
-        private bool Drop(Commitment next)
+        private bool Drop()
         {
             string? best = null;
-            (bool Alone, long Ended) rank = default;
+            long first = 0;
             foreach (var (id, row) in rows)
             {
                 long ended = row.Revoked ?? (row.Now.Period > 0 ? long.MaxValue : row.Now.End);
                 if (ended >= Tick) continue;
-                bool alone = true;
-                foreach (var by in rows.Where(r => r.Key != id).Select(r => r.Value.Now).Append(next))
-                    if (by.ActionId == row.Now.ActionId && (by.TargetId is null || by.TargetId == row.Now.TargetId)) alone = false;
-                if (best != null && (alone, ended).CompareTo(rank) >= 0) continue;
+                if (best != null && ended >= first) continue;
                 best = id;
-                rank = (alone, ended);
+                first = ended;
             }
             if (best == null) return false;
             rows.Remove(best);
             Dropped++;
-            if (rank.Alone) Last++;
             return true;
         }
     }
@@ -700,7 +675,11 @@ internal static class CommitmentRolloverContract
             }
             // A different window under a known ID is refused before anything this test is about.
             if (said.LastOrDefault(x => x.GoalId == c.GoalId) is { } known && (known.Start, known.End, known.Period, known.TargetId) != (c.Start, c.End, c.Period, c.TargetId) && model.List.Split(' ').Any(x => x.StartsWith(c.GoalId + ":", StringComparison.Ordinal))) continue;
+            bool fresh = !model.List.Split(' ').Any(x => x.StartsWith(c.GoalId + ":", StringComparison.Ordinal));
+            LimitUse[] rows = [LimitProbe.Row(steady, "commitments"), LimitProbe.Row(moved, "commitments")];
             string expected = model.Set(c), one = Set(steady, c), two = Set(moved, c);
+            if (fresh && expected is "true" or Full)
+                Require(rows.All(r => r.OwnerId == "ada" && r.Used < Max == (expected == "true")), $"Seed {Seed}, call {call}, tick {model.Tick}, {c.GoalId}: {expected}, but the overview was {rows[0]} and {rows[1]}.");
             Require(one == expected && two == expected, $"Seed {Seed}, call {call}, tick {model.Tick}, {c.GoalId}: expected {expected}, got {one} and {two}.");
             if (expected == "true") { accepted++; said.Add(c); } else if (expected != "false") refused++;
             foreach (var game in new[] { steady, moved })
@@ -719,6 +698,6 @@ internal static class CommitmentRolloverContract
         Require(JsonSerializer.Serialize(Ada(steady)) == JsonSerializer.Serialize(Ada(moved)), $"Seed {Seed}: reopening must make no difference.");
         moved.Dispose();
         Require(model.Dropped > 20, $"Seed {Seed}: only {model.Dropped} dropped.");
-        Seen = (model.Dropped, refused, accepted, model.Last);
+        Seen = (model.Dropped, refused, accepted);
     }
 }

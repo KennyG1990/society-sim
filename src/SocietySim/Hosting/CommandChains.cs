@@ -260,6 +260,23 @@ internal sealed class CommandBook
     internal const int MaxTriggersPerDirective = 16;
     internal const int MaxOrders = 16_384;
     internal const int MaxSuccessions = 4_096;
+    private static readonly Limit GroupLimit = new("commandGroups", MaxGroups);
+    private static readonly Limit MemberLimit = new("commandGroupMembers", MaxMembersPerGroup, "group");
+    private static readonly Limit DelegationLimit = new("commandDelegations", MaxDelegations);
+    private static readonly Limit DirectiveLimit = new("standingDirectives", MaxDirectives);
+    private static readonly Limit CommandOrderLimit = new("commandOrders", MaxOrders);
+    internal LimitUse[] Limits()
+    {
+        var parents = ParentDelegations();
+        return
+        [
+            GroupLimit.Use(groups.Values.Count(g => !(g.Status == "dissolved" && g.UpdatedTick < Tick))),
+            MemberLimit.Fullest(groups.Select(g => (g.Key, g.Value.Members.Length))),
+            DelegationLimit.Use(delegations.Values.Count(d => !(d.IssuedTick < Tick && DelegationCanGo(d, parents, Tick)))),
+            DirectiveLimit.Use(directives.Values.Count(d => d.Active || d.UpdatedTick >= Tick)),
+            CommandOrderLimit.Use(orders.Values.Count(o => !(o.ResolvedTick < Tick)))
+        ];
+    }
     internal const int MaxEvents = 65_536;
 
     private static readonly HashSet<string> AllowedScopes = new(StringComparer.Ordinal)
@@ -369,6 +386,7 @@ internal sealed class CommandBook
     }
 
     private static CommandMemberSpec[] NormalizeMembers(
+        string groupId,
         string leaderId,
         CommandMemberSpec[]? input,
         ActorIdentities ids,
@@ -388,7 +406,7 @@ internal sealed class CommandBook
         }
         if (!map.ContainsKey(leaderId))
             map[leaderId] = new(leaderId);
-        Require(map.Count <= MaxMembersPerGroup, "Command group member limit exceeded.");
+        MemberLimit.Require(map.Count - 1, groupId);
         return map.Values.OrderBy(m => m.ActorId, StringComparer.Ordinal).ToArray();
     }
 
@@ -730,7 +748,7 @@ internal sealed class CommandBook
         Require(!groups.ContainsKey(request.GroupId), "Command group already exists.");
         var droppedGroup = groups.Count < MaxGroups ? null
             : Oldest(groups.Values, g => (g.UpdatedTick, g.GroupId), g => g.Status == "dissolved", request.Tick);
-        Require(groups.Count < MaxGroups || droppedGroup != null, "Command group limit reached.");
+        if (droppedGroup == null) GroupLimit.Require(groups.Count);
         RequireLivingActor(request.LeaderId, "leaderId", ids, isDeparted);
         string issuer = request.IssuerId ?? request.LeaderId;
         RequireLivingActor(issuer, "issuerId", ids, isDeparted);
@@ -754,7 +772,7 @@ internal sealed class CommandBook
             Require(ok, "Issuer lacks 'structure' authority on parent command group.");
         }
 
-        var members = NormalizeMembers(request.LeaderId, request.Members, ids, isDeparted);
+        var members = NormalizeMembers(request.GroupId, request.LeaderId, request.Members, ids, isDeparted);
         var successors = NormalizeSuccessors(request.LeaderId, request.SuccessorIds, ids, isDeparted);
 
         if (droppedGroup != null) DropGroup(droppedGroup.GroupId);
@@ -818,20 +836,23 @@ internal sealed class CommandBook
 
     private CommandDelegationView? OldestEndedDelegation(long tick)
     {
-        var parents = delegations.Values.Select(d => d.ParentDelegationId).ToHashSet(StringComparer.Ordinal);
+        var parents = ParentDelegations();
         // The save has no tick for a revocation, so age counts from the grant.
-        return Oldest(delegations.Values, d => (d.IssuedTick, d.DelegationId), d => !parents.Contains(d.DelegationId) && Ended(d), tick);
+        return Oldest(delegations.Values, d => (d.IssuedTick, d.DelegationId), d => DelegationCanGo(d, parents, tick), tick);
+    }
 
-        // Revoked, expired, or granted under one that is.
-        bool Ended(CommandDelegationView d)
+    private HashSet<string?> ParentDelegations() => delegations.Values.Select(d => d.ParentDelegationId).ToHashSet(StringComparer.Ordinal);
+
+    // Revoked, expired, or granted under one that is. One that others were granted under has to wait for them.
+    private bool DelegationCanGo(CommandDelegationView d, HashSet<string?> parents, long tick)
+    {
+        if (parents.Contains(d.DelegationId)) return false;
+        while (d.Active && !(d.Until < tick))
         {
-            while (d.Active && !(d.Until < tick))
-            {
-                if (d.ParentDelegationId == null) return false;
-                d = delegations[d.ParentDelegationId];
-            }
-            return true;
+            if (d.ParentDelegationId == null) return false;
+            d = delegations[d.ParentDelegationId];
         }
+        return true;
     }
 
     internal CommandSuccessionView? ManageGroup(
@@ -890,7 +911,7 @@ internal sealed class CommandBook
                     .Append(new CommandMemberSpec(request.TargetActorId!, request.RoleTag))
                     .OrderBy(m => m.ActorId, StringComparer.Ordinal)
                     .ToArray();
-                Require(list.Length <= MaxMembersPerGroup, "Command group member limit exceeded.");
+                MemberLimit.Require(list.Length - 1, g.GroupId);
                 groups[g.GroupId] = g with { Members = list, UpdatedTick = request.Tick };
                 break;
             }
@@ -927,7 +948,7 @@ internal sealed class CommandBook
                     ? g.Members
                     : g.Members.Append(new CommandMemberSpec(request.TargetActorId!, request.RoleTag))
                         .OrderBy(m => m.ActorId, StringComparer.Ordinal).ToArray();
-                Require(nextMembers.Length <= MaxMembersPerGroup, "Command group member limit exceeded.");
+                MemberLimit.Require(nextMembers.Length - 1, g.GroupId);
                 var nextSucc = g.SuccessorIds.Where(s => s != request.TargetActorId).ToArray();
                 long nextRev = g.LeaderRevision + 1;
                 string? prevLeader = g.LeaderId;
@@ -1100,7 +1121,7 @@ internal sealed class CommandBook
         {
             Require(request.Revision == 1, "New command delegation must start at revision 1.");
             if (delegations.Count >= MaxDelegations) droppedDelegation = OldestEndedDelegation(request.Tick);
-            Require(delegations.Count < MaxDelegations || droppedDelegation != null, "Command delegation capacity reached.");
+            if (droppedDelegation == null) DelegationLimit.Require(delegations.Count);
         }
 
         RequireLivingActor(request.GrantorId, "grantorId", ids, isDeparted);
@@ -1223,7 +1244,7 @@ internal sealed class CommandBook
             Require(request.Revision == 1, "New standing directive must start at revision 1.");
             if (directives.Count >= MaxDirectives)
                 droppedDirective = Oldest(directives.Values, d => (d.UpdatedTick, d.DirectiveId), d => !d.Active, request.Tick);
-            Require(directives.Count < MaxDirectives || droppedDirective != null, "Standing directive capacity reached.");
+            if (droppedDirective == null) DirectiveLimit.Require(directives.Count);
         }
 
         if (droppedDirective != null) directives.Remove(droppedDirective.DirectiveId);
@@ -1278,7 +1299,7 @@ internal sealed class CommandBook
         Require(!orders.ContainsKey(request.OrderId), "Command order ID already exists.");
         bool full = orders.Count >= MaxOrders;
         // Only orders settled before this tick count, so a newer order that reuses an ID never shares its issue tick.
-        Require(!full || settledOrders.AnyBefore(request.Tick), "Command order capacity reached.");
+        if (full && !settledOrders.AnyBefore(request.Tick)) CommandOrderLimit.Require(orders.Count);
         Require(request.Priority is >= 1 and <= 1000, "Order priority must be in 1..1000.");
         if (request.LatencyTicks is int lt)
             Require(lt is >= 0 and <= MaxCost, "Order latencyTicks out of range.");
@@ -1556,7 +1577,7 @@ internal sealed class CommandBook
             var nextMembers = (cause == "vacate" ? g.Members : g.Members.Where(m => m.ActorId != prevLeader)).ToList();
             if (!nextMembers.Any(m => m.ActorId == nextLeader))
             {
-                Require(nextMembers.Count < MaxMembersPerGroup, "Command group member limit exceeded when promoting external successor.");
+                MemberLimit.Require(nextMembers.Count, g.GroupId);
                 nextMembers.Add(new(nextLeader));
             }
             var orderedMembers = nextMembers.OrderBy(m => m.ActorId, StringComparer.Ordinal).ToArray();

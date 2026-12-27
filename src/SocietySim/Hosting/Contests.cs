@@ -28,13 +28,28 @@ internal sealed class ContestBook
     internal long LastTick { get; private set; }
     internal bool HasContest(string id) => byId.ContainsKey(id);
 
+    // When it took place, if it's the latest contest between these two up to that tick. Afterwards others can only have been added at that tick or later, so
+    // in a save one at that very tick doesn't count.
+    internal long? LatestBetween(string id, string one, string other, long upTo, bool reopened = false)
+    {
+        bool Both(ContestOutcome c) => c.Participants.Contains(one, StringComparer.Ordinal) && c.Participants.Contains(other, StringComparer.Ordinal);
+        if (!byId.TryGetValue(id, out var contest) || contest.Tick > upTo || !Both(contest)) return null;
+        bool after = false;
+        foreach (var c in ordered)
+        {
+            if (ReferenceEquals(c, contest)) after = true;
+            else if ((c.Tick > contest.Tick || after && c.Tick == contest.Tick) && (reopened ? c.Tick < upTo : c.Tick <= upTo) && Both(c)) return null;
+        }
+        return contest.Tick;
+    }
+
     private static void Check(bool ok, string msg = "Invalid contest outcome or stakes.")
     {
         if (!ok) throw new ArgumentException(msg);
     }
 
     public bool Record(ContestOutcome outcome, ActorIdentities ids, Func<string, bool>? isUnavailable = null,
-        Action<ContestOutcome>? preflightAndCommitStakes = null)
+        Action<ContestOutcome>? preflightAndCommitStakes = null, bool restoring = false)
     {
         ArgumentNullException.ThrowIfNull(outcome);
         ModuleCatalog.CheckId(outcome.ContestId, "contestId");
@@ -75,7 +90,9 @@ internal sealed class ContestBook
             {
                 ModuleCatalog.CheckId(wit, "witness");
                 Check(witSet.Add(wit), "Duplicate witness.");
-                ids.Require(wit, "witness");
+                // They could then. It doesn't matter for a save if they no longer can.
+                if (!restoring) ids.Require(wit, "witness");
+                else Check(ids.Resolve(new(ActorId: wit)) != null, $"Unknown witness '{wit}'.");
                 if (isUnavailable?.Invoke(wit) == true)
                     throw new InvalidOperationException($"Witness '{wit}' is inactive or departed.");
             }
@@ -140,7 +157,7 @@ internal sealed class ContestBook
         try
         {
             foreach (var o in image.Outcomes)
-                if (!book.Record(o, ids))
+                if (!book.Record(o, ids, restoring: true))
                     throw new InvalidDataException("Duplicate contest outcome in checkpoint.");
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException)

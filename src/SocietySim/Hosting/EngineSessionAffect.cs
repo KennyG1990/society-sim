@@ -160,7 +160,8 @@ public sealed partial class EngineSession
         LifecycleEvent input,
         string[]? guardianAndWards,
         HashSet<string>? householdCoMembers,
-        string? site)
+        string? site,
+        List<string> mourners)
     {
         if (affect?.HasLossSpread != true) return;
         var kin = CollectKinAndHousehold(input.ActorId, guardianAndWards, householdCoMembers);
@@ -174,7 +175,11 @@ public sealed partial class EngineSession
             behavior,
             identities!,
             social,
-            EmitDailyMoodDelta);
+            delta =>
+            {
+                if (delta.Kind == "moodLossSpread") mourners.Add(delta.ActorId);
+                EmitDailyMoodDelta(delta);
+            });
     }
 
     private void EmitDailyMoodDelta(AffectDailyBook.DailyDelta delta) =>

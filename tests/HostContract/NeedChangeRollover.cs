@@ -10,7 +10,8 @@ using SocietySim.Hosting;
 internal static class NeedChangeRolloverContract
 {
     private const int MaxHeld = 65_536, MaxFolded = 1_000_000;
-    private const string WrongTick = "Need delta tick must match the behavior clock.", Conflict = "Conflicting need delta", Full = "Need delta log limit reached.";
+    private const string WrongTick = "Need delta tick must match the behavior clock.", Conflict = "Conflicting need delta", FullTick = "The limit 'needDeltas' is reached: 1065536.",
+        Full = "The limit 'needDeltas' is reached: 65536. Set compaction.retainNeedDeltas below 65536 to go on.";
 
     private static void Require(bool ok, string message)
     {
@@ -174,16 +175,19 @@ internal static class NeedChangeRolloverContract
             int before = Energy(game);
             bool refused = false;
             try { game.ApplyHostFrame(new(1, NeedDeltas: [Change("last", 1), Change("last", 1), Change("over", 1)])); }
-            catch (InvalidOperationException ex) when (ex.Message == Full) { refused = true; }
+            catch (InvalidOperationException ex) when (ex.Message == FullTick) { refused = true; }
             Require(refused && Energy(game) == before, "A batch that doesn't fit must be refused as a whole.");
             Require(game.ApplyHostFrame(new(1, NeedDeltas: [Change("last", 1), Change("last", 1)])).NeedDeltasApplied == 1, "The last free place must be usable in a batch.");
-            Expect(game, Change("over", 1), Full, "A full tick must refuse the next change.");
+            LimitProbe.Room(game, "needDeltas", 0);
+            Expect(game, Change("over", 1), FullTick, "A full tick must refuse the next change.");
             Expect(game, Change("s0", 1), "repeated", "A full tick must still know its folded changes.");
             Expect(game, Change("b0", 1), "repeated", "A full tick must still know its held changes.");
             game = Reopen(game, manifest, full);
-            Expect(game, Change("over", 1), Full, "Reopening must not make room.");
+            LimitProbe.Room(game, "needDeltas", 0);
+            Expect(game, Change("over", 1), FullTick, "Reopening must not make room.");
 
             To(game, 2);
+            LimitProbe.Room(game, "needDeltas", MaxHeld + MaxFolded);
             Expect(game, Change("over", 2), "applied", "The next tick must have room.");
             for (int i = 0; i < 1_000; i++) Expect(game, Change($"c{i}", 2, i % 2 == 0 ? 1 : -1), "applied", "The next tick must have room.");
             game = Reopen(game, manifest, full);
@@ -360,6 +364,7 @@ internal static class NeedChangeRolloverContract
                     Require(game.ReportNeedDelta(Change($"n{i}", i / 10_000 + 1, i % 2 == 0 ? 1 : -1)), $"{name}: change {i} was refused.");
                 }
                 To(game, 50);
+                LimitProbe.Room(game, "needDeltas", 0);
                 Expect(game, Change("over", 50), Full, $"{name}: a full list must refuse the next change.");
                 Expect(game, Change("n0", 1), "repeated", $"{name}: the first change must still be known.");
                 game = Reopen(game, manifest, slot);

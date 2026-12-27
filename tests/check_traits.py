@@ -22,6 +22,7 @@ def rejected(fn, contains: str):
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("starter", type=Path)
+    parser.add_argument("--dotnet", default="dotnet")
     args = parser.parse_args()
 
     with TemporaryDirectory(prefix="traits-py-") as tmp:
@@ -29,9 +30,8 @@ def main() -> None:
         with ZipFile(args.starter) as zf:
             zf.extractall(root)
         sys.path.insert(0, str(root))
-        from client import GameConnection, find_dotnet  # type: ignore
+        from client import GameConnection  # type: ignore
 
-        dotnet = find_dotnet()
         cfg = root / "traits.json"
         slot = root / "traits.sim"
         cfg.write_text(json.dumps({
@@ -41,7 +41,7 @@ def main() -> None:
             "enable": ["identity", "behavior"],
         }), encoding="utf-8")
 
-        with GameConnection(cfg, slot, dotnet) as g:
+        with GameConnection(cfg, slot, args.dotnet) as g:
             ident_spec = next(m for m in g.call("moduleCatalog") if m["name"] == "identity") if False else None
             _ = ident_spec
             g.call("bindActor", actorId="alice", hostKey="alice", kind="person")
@@ -104,7 +104,10 @@ def main() -> None:
             st_obs = g.call("traitStatus", observerId="bob")
             assert len(st_world["definitions"]) == 3
             assert [d["traitId"] for d in st_obs["definitions"]] == ["tall"]
-            assert st_obs["actors"] == [{"actorId": "alice", "traitIds": ["tall"]}]
+            expected_actors = [{"actorId": "alice", "traitIds": ["tall"]}]
+            if "tall" in d_res["traitIds"]:
+                expected_actors.append({"actorId": "carol", "traitIds": ["tall"]})
+            assert st_obs["actors"] == expected_actors
 
             g.call("setTraits", actorId="carol", traitIds=[], tick=10)
             assert g.call("removeTrait", traitId="ascetic")["applied"] is True
@@ -119,7 +122,7 @@ def main() -> None:
             "provides": ["actorIds"],
             "enable": ["identity"],
         }), encoding="utf-8")
-        with GameConnection(leg_cfg, leg_slot, dotnet) as g:
+        with GameConnection(leg_cfg, leg_slot, args.dotnet) as g:
             g.call("bindActor", actorId="x", hostKey="x", kind="person")
             g.call("save")
         _, rest = leg_slot.read_bytes().split(b"\n", 1)

@@ -61,7 +61,7 @@ To try the lanterns example after building, run `python examples/modules/client.
 1. **Choose the systems.** A manifest declares what your adapter can supply and which modules to enable. It can start empty. Run `check-config` to find missing inputs before opening a save.
 2. **Translate the game’s data.** Map persistent game IDs, confirmed events and witnesses to engine operations. A .NET host can call `EngineSession` directly. Other hosts can exchange UTF-8 JSON lines with a local process.
 3. **Advance and read the world.** Send the target time when a workday should advance, then read the resulting cargo, stock or wages. Use `configure` to change the selection while the game is running. Disabled modules retain their saved records. Settle funded orders first and keep treasury providers enabled while institutional records exist.
-4. **Pair the saves.** Store the matching simulation checkpoint with each game save so loading an earlier slot restores the same people, possessions and memories that the enabled modules tracked. [Adapter and save guide](docs/connect-your-game.md)
+4. **Pair the saves.** Store the matching simulation checkpoint with each game save so loading an earlier slot restores the same people, possessions and memories that the enabled modules tracked. [Adapter and save guide](docs/connect-your-game.md). If your world may run for months, [start with these settings](docs/connect-your-game.md#worlds-that-run-for-a-long-time).
 
 ## How far does it go?
 

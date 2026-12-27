@@ -7,7 +7,7 @@ internal sealed partial class Behavior
 
     // What each place leads to and holds. A change must not copy the lists of a busy place, and nobody may read through all it ever
     // had. So this keeps the whole lists as sets, and what is in use as short lists. The lists in the sites are out of date until Finish.
-    private sealed class MapLists(Dictionary<string, Site> sites, HashSet<string> retired, HashSet<string> detached)
+    private sealed class MapLists(Dictionary<string, Site> sites, HashSet<string> retired, HashSet<(string, string)> disconnected, HashSet<string> detached)
     {
         private sealed class Place
         {
@@ -26,13 +26,20 @@ internal sealed partial class Behavior
             place = new()
             {
                 Exits = new(site.Neighbors, StringComparer.Ordinal), Targets = new(site.Targets, StringComparer.Ordinal),
-                OpenExits = [.. site.Neighbors.Where(n => !retired.Contains(n))], OpenTargets = [.. site.Targets.Where(t => !detached.Contains(t))]
+                OpenExits = [.. site.Neighbors.Where(n => !retired.Contains(n) && !disconnected.Contains((id, n)))],
+                OpenTargets = [.. site.Targets.Where(t => !detached.Contains(t))]
             };
             places.Add(id, place);
             return place;
         }
 
         internal bool HasExit(string id, string exit) => places.TryGetValue(id, out var place) ? place.Exits.Contains(exit) : Lists(sites[id].Neighbors, exit);
+        // Which of these places it leads to or ever led to. Reads through the shorter of both lists.
+        internal IEnumerable<string> ExitsAmong(string id, IReadOnlyCollection<string> some)
+        {
+            IReadOnlyCollection<string> all = places.TryGetValue(id, out var place) ? place.Exits : sites[id].Neighbors;
+            return all.Count <= some.Count ? all : some.Where(to => HasExit(id, to));
+        }
         internal bool HasTarget(string id, string target) => places.TryGetValue(id, out var place) ? place.Targets.Contains(target) : Lists(sites[id].Targets, target);
         internal IEnumerable<string> AllTargets(string id) => places.TryGetValue(id, out var place) ? place.Targets : sites[id].Targets;
 
@@ -42,22 +49,21 @@ internal sealed partial class Behavior
         internal IReadOnlyList<string> Targets(string id) =>
             !places.ContainsKey(id) && sites[id].Targets is { Length: <= MaxTargetsPerSite } all ? all : At(id).OpenTargets;
 
-        internal bool RoomForExit(string id)
-        {
-            var open = At(id).OpenExits;
-            if (open.Count >= MaxNeighborsPerSite) open.RemoveAll(retired.Contains);
-            return open.Count < MaxNeighborsPerSite;
-        }
-
-        internal bool RoomForTarget(string id) => At(id).OpenTargets.Count < MaxTargetsPerSite;
+        // How many places are taken. Counting reads the lists as they are and doesn't open any.
+        internal int ExitsInUse(string id) => places.TryGetValue(id, out var place) ? place.OpenExits.Count(n => !retired.Contains(n))
+            : sites[id].Neighbors.Count(n => !retired.Contains(n) && !disconnected.Contains((id, n)));
+        internal int TargetsInUse(string id) => places.TryGetValue(id, out var place) ? place.OpenTargets.Count
+            : sites[id].Targets.Count(t => !detached.Contains(t));
 
         internal void AddExit(string id, string exit)
         {
             var place = At(id);
-            place.Exits.Add(exit);
+            if (place.Exits.Add(exit)) place.Grown = true;
+            if (place.OpenExits.Count >= MaxNeighborsPerSite) place.OpenExits.RemoveAll(retired.Contains);
             Insert(place.OpenExits, exit);
-            place.Grown = true;
         }
+
+        internal void RemoveExit(string id, string exit) => At(id).OpenExits.Remove(exit);
 
         internal void AddTarget(string id, string target)
         {
@@ -104,7 +110,7 @@ internal sealed partial class Behavior
             this.brokenAt = new(brokenAt);
             this.detached = new(detached, StringComparer.Ordinal);
             this.detachedAt = new(detachedAt, StringComparer.Ordinal);
-            Lists = new(Sites, Retired, this.detached);
+            Lists = new(Sites, Retired, Disconnected, this.detached);
         }
 
         internal int Through { get; private set; }

@@ -463,14 +463,14 @@ internal static class MarketHistoryContract
             catch (InvalidDataException ex) { return ex.Message + " " + ex.InnerException?.Message; }
         }
         // The save states the number of dropped signals twice. Both must be edited to reach the check of the prices.
-        void Try(string what, bool opens, Action<JsonObject> edit)
+        void Try(string what, bool opens, Action<JsonObject> edit, string refusal = "saved market price")
         {
             string answer = Open(save =>
             {
                 edit(save["markets"]!.AsObject());
                 save["epoch"]!["foldedMarketSignals"] = Dropped(save["markets"]!.AsObject()) is var n && n == 0 ? null : n;
             });
-            Require(opens ? answer == "opened" : answer.Contains("saved market price", StringComparison.Ordinal), $"{what}: {answer}");
+            Require(opens ? answer == "opened" : answer.Contains(refusal, StringComparison.Ordinal), $"{what}: {answer}");
         }
         static JsonArray Quotes(JsonObject m) => m["folded"]!["quotes"]!.AsArray();
         static JsonNode Ore(JsonObject m) => Quotes(m)[0]!;
@@ -510,7 +510,7 @@ internal static class MarketHistoryContract
             Require(answer.Contains("Invalid br2 epoch metadata", StringComparison.Ordinal), $"Signal counts {string.Join(", ", counts)}: {answer}");
         }
         Try("Too many signals, made up for by a negative number", false, m => { Ore(m)["signals"] = (1L << 53) + 5; Quotes(m)[1]!["signals"] = -5L; });
-        Try("An empty quote", false, m => Quotes(m)[0] = null);
+        Try("An empty quote", false, m => Quotes(m)[0] = null, "A row is empty.");
         Try("No quotes", false, m => m["folded"]!["quotes"] = new JsonArray());
         Try("No quotes and only the setup before them", false, m => { m["folded"]!["quotes"] = new JsonArray(); m["folded"]!["kept"] = 3; });
         foreach (var edit in new Action<JsonObject>[] { save => Ore(save["markets"]!.AsObject())["signals"] = 1L, save => save["markets"]!["folded"] = null, save => save["epoch"]!["foldedMarketSignals"] = 0 })

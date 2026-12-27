@@ -77,6 +77,7 @@ internal sealed partial class Behavior
         int cost;
         if (trip.TravelTicks is int tt) cost = tt;
         else if (tripRev == 0) cost = 1;
+        else if (m.Step?.Token == trip.Token) cost = TripTicks(m);
         else if (tripRev < foldedThrough) cost = (int)Math.Clamp(trip.DueTick, 1, 10000);
         else cost = past.Ticks(r.Origin, r.Destination, tripRev);
         long start=trip.DueTick-cost;

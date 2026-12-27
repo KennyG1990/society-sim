@@ -3,18 +3,22 @@ using System.Security.Cryptography;
 namespace SocietySim.Hosting;
 
 // Serialize once into the temporary file, enforcing the envelope limit before each write.
-internal sealed class CheckpointPayloadStream(Stream destination, IncrementalHash? hash, int limit) : Stream
+internal sealed class CheckpointPayloadStream(Stream destination, IncrementalHash? hash, Limit limit) : Stream
 {
-    private long written;
+    internal long Written { get; private set; }
+    internal bool Refused { get; private set; }
 
     public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
     public override void Write(ReadOnlySpan<byte> buffer)
     {
-        if (buffer.Length > limit - written) throw new InvalidDataException(hash==null
-            ? "Decoded checkpoint exceeds 256 MiB." : "Checkpoint exceeds 128 MiB.");
+        if (Refused || buffer.Length > limit.Allowed - Written)
+        {
+            Refused = true;
+            throw new InvalidDataException(limit.Reached());
+        }
         destination.Write(buffer);
         hash?.AppendData(buffer);
-        written += buffer.Length;
+        Written += buffer.Length;
     }
 
     public override void Flush() => destination.Flush();

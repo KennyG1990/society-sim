@@ -29,8 +29,47 @@ def parked(client,path,root):
     print("PASS parked cooperation refuses loss, active policy removed, restart")
 
 
+def unanswered(client,path,root,kind):
+    # Nobody can answer the step of a lost actor. One call ends both, on the way and at work, and the peer goes on.
+    mixed=kind.startswith("mixed")
+    works=kind.endswith("Work")
+    slot=root/(kind+".sim")
+    with client(path,slot) as g:
+        start(g,mixed,kind,1)
+        step(g,1,mixed=mixed)
+        def session(): return dict(sessionId=g.call("executionStatus")["sessionId"]) if mixed else {}
+        if works:
+            g.call("respondExecution" if mixed else "respondAutonomy",actorId="a",token=actor(g)["step"]["token"],success=True,
+                   **(session()|dict(revision=1) if mixed else {}))
+            step(g,2,mixed=mixed)
+        tick=g.call("autonomyStatus")["tick"]
+        lost=actor(g)["step"]
+        assert (lost.get("actionId")=="use")==works
+        r=dict(eventId="loss",actorId="a",identityRevision=1,world=base["world"],revision=int(mixed),tick=tick,reason="lost",openStep="unknown")
+        stock=g.call("behaviorStatus",targetId="t")["stock"]
+        held=stock["reserved"]
+        peer=actor(g,"b")
+        denied(g,"retireActor",**({k:v for k,v in r.items() if k!="openStep"}|session()))
+        denied(g,"retireActor",**(r|session()|dict(openStep="arrived")))
+        if mixed: denied(g,"retireActor",**r)
+        assert actor(g)["step"]==lost and g.call("behaviorStatus",targetId="t")["stock"]==stock
+        assert g.call("retireActor",**(r|session()))["applied"]
+        after=g.call("behaviorStatus",targetId="t")["stock"]
+        assert after["units"]==stock["units"] and after["reserved"]==held-int(works),(stock,after)
+        assert actor(g,"b")==peer
+        g.call("save")
+    with client(path,slot) as g:
+        snap=actor(g)
+        assert snap["retiredAt"]==tick and "step" not in snap and snap["terminal"]["loss"]["openStep"]=="unknown"
+        assert snap["lastResult"]["kind"]=="unknown" and snap["lastResult"]["step"]==lost
+        assert not g.call("retireActor",**(r|session()))["applied"]
+        assert all(e["actorId"]=="b" for e in step(g,tick+1,mixed=mixed)) and actor(g)==snap
+    print("PASS",kind,"an unanswered step ends with its lost actor, nothing is used up")
+
+
 def run(client,path,root,kind):
     if kind=="parked": return parked(client,path,root)
+    if "Trip" in kind or "Work" in kind: return unanswered(client,path,root,kind)
     slot=root/(kind+".sim")
     mixed=kind=="machine"
     with client(path,slot) as g:
@@ -93,4 +132,4 @@ def run(client,path,root,kind):
 
 
 if __name__=="__main__":
-    exercise(run,["organism","machine","parked"],base|dict(enable=base["enable"]+["commerce"]))
+    exercise(run,["organism","machine","hostTrip","hostWork","mixedTrip","mixedWork","parked"],base|dict(enable=base["enable"]+["commerce"]))

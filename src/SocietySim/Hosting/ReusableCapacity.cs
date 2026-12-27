@@ -216,9 +216,9 @@ internal sealed partial class Behavior
         var key = (input.SiteId, input.CapacityId);
         var last = capacityReports.GetValueOrDefault(key);
         if (last != null && Hash(last) == Hash(input)) return false;
-        Require(input.Tick == tick && input.Revision - 1 == (last?.Revision ?? 0) &&
-            (last != null || capacityReports.Count < 4096),
+        Require(input.Tick == tick && input.Revision - 1 == (last?.Revision ?? 0),
             "Expected current observation and next capacity revision.");
+        if (last == null) CapacityReportLimit.Require(capacityReports.Count);
         var activeIds = capacityClaims.Values
             .Where(c => c.SiteId == input.SiteId && c.CapacityId == input.CapacityId)
             .Select(c => c.ClaimId)
@@ -301,21 +301,23 @@ internal sealed partial class Behavior
         return true;
     }
 
+    // Its order must stay for the rest of this tick, and only this record keeps it. A saved deposit must still find the release of
+    // its claim. Each order has at most one, so later ticks always find another to drop.
+    private bool ReleaseCanGo(ReleasedCapacityRecord r) => r.ReleasedAt < tick &&
+        !(r.Receipt.DepositRevision is long deposit && batches[r.Receipt.OrderId].Deposit?.Revision == deposit);
+
     // Repeating a dropped release is refused: its claim is gone, and no later claim gets the same ID.
     private void DropOldestRelease()
     {
         ReleasedCapacityRecord? oldest = null;
         foreach (var r in releasedCapacityClaims.Values)
         {
-            // Its order must stay for the rest of this tick, and only this record keeps it.
-            if (r.ReleasedAt >= tick) continue;
-            // A saved deposit must still find the release of its claim. Each order has at most one, so later ticks always find another to drop.
-            if (r.Receipt.DepositRevision is long deposit && batches[r.Receipt.OrderId].Deposit?.Revision == deposit) continue;
+            if (!ReleaseCanGo(r)) continue;
             if (oldest == null || r.ReleasedAt < oldest.ReleasedAt ||
                 (r.ReleasedAt == oldest.ReleasedAt && string.CompareOrdinal(r.ClaimId, oldest.ClaimId) < 0))
                 oldest = r;
         }
-        Require(oldest != null, "Released capacity history limit reached.");
+        Require(oldest != null, ReleasedCapacityLimit.Reached());
         releasedCapacityClaims.Remove(oldest!.ClaimId);
     }
 

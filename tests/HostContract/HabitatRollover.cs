@@ -171,7 +171,7 @@ internal static class HabitatRolloverContract
     {
         Directory.CreateDirectory(root);
         foreach (var (_, run) in Sections) run(root);
-        Console.WriteLine("PASS: HabitatRollover (#332, #378) a running world folds and forgets old map changes, and only trips and work under way hold it back.");
+        Console.WriteLine("PASS: HabitatRollover (#332, #378) a running world folds and forgets old map changes, and nobody holds it back.");
     }
 
     private static void LongSession(string root)
@@ -356,20 +356,18 @@ internal static class HabitatRolloverContract
         Require(walk.MapRevision == 10, "Setup: the trip must know its map.");
         world.ChangeUpTo(1_000);
         world.Reopen();
-        Require(world.Folded == 9 && world.Ada.Step == walk, "A trip under way must keep the map it started with.");
+        Require(world.Folded == 992 && world.Ada.Step == walk, "A trip under way must not hold the fold back.");
         foreach (int revision in new[] { 9, 10, 992 })
-            Refused(() => world.Game.ReviseHabitat(World.Door(revision)), TooOld, $"Change {revision} is held for the trip only.");
+            Refused(() => world.Game.ReviseHabitat(World.Door(revision)), TooOld, $"Change {revision} is forgotten, also while someone is under way.");
         Require(!world.Game.ReviseHabitat(World.Door(993)), "The newest changes must still be known.");
         world.ChangeUpTo(Limit + 9);
-        Refused(world.Change, Full, "Changes the trip still needs were dropped.");
         world.Reopen();
-        Refused(world.Change, Full, "Reopening dropped changes the trip still needs.");
+        world.Change();
         world.Advance();
         world.Game.RespondAutonomy(new("ada", walk.Token, true));
-        world.Change();
         world.ChangeUpTo(world.Changes + 1_000);
         world.Reopen();
-        Require(world.Ada.Place == "far" && world.Folded > Limit, "The fold must go on after the trip.");
+        Require(world.Ada.Place == "far" && world.Folded > Limit, "The trip must end as usual.");
     }
 
     // The next change would fold. Whatever is wrong with it, a refused one must not.

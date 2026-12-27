@@ -17,7 +17,18 @@ internal sealed record EpochAccountBalance(string Account, long Amount);
 internal sealed record EpochLedger(EpochAccountBalance[] AnchoredBalances, int FoldedTransfers,
     Dictionary<string, string>? FoldedHostHashes = null,
     Dictionary<string, long>? FoldedWorkdayTrips = null,
-    Dictionary<string, string>? FoldedWorkdayGoodsHashes = null);
+    Dictionary<string, string>? FoldedWorkdayGoodsHashes = null)
+{
+    /// <summary>Set once payments of dropped trades are gone. The payments that are left aren't made again then, and there are no anchored balances.</summary>
+    public CurrentFunds? Current { get; init; }
+}
+/// <summary>What everybody has now, and what is set aside for open orders. Without either, a save would open with the wrong balances.</summary>
+internal sealed record CurrentFunds(EpochAccountBalance[] Balances, HeldFunds[] Held);
+internal sealed record HeldFunds(string Order, string Buyer, long Funds)
+{
+    /// <summary>True for an order that is named like a caravan. Without it, the coins belong to the caravan of that name if there is one.</summary>
+    public bool? Trade { get; init; }
+}
 internal sealed record LedgerImage(OpeningBalance[] Accounts, LedgerPayment[] Transfers)
 {
     public EpochLedger? Compacted { get; init; }
@@ -31,6 +42,10 @@ internal sealed partial class AccountLedger
     private readonly HashSet<string> protectedAccounts = new(StringComparer.Ordinal);
     private readonly HashSet<string> closed = new(StringComparer.Ordinal);
     private int foldedTransfers;
+    // The payments that are left no longer add up to the balances.
+    private bool balancesOnly;
+    // Only a count for statistics. It stops at the end instead of turning negative.
+    private static int More(int count, int more) => (int)Math.Min(int.MaxValue, (long)count + more);
     private readonly Dictionary<string, string> foldedHostHashes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> foldedWorkdayTrips = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> foldedWorkdayGoodsHashes = new(StringComparer.Ordinal);
@@ -45,7 +60,9 @@ internal sealed partial class AccountLedger
         protectedAccounts.Add(id);
     }
     private readonly Dictionary<(bool, string, string?), LedgerPayment> transfers = [];
-    private readonly Dictionary<string, (string Buyer, long Funds)> escrow = new(StringComparer.Ordinal);
+    // An order can have the name of a caravan, so the name alone doesn't say whose coins they are (#456).
+    private const string CaravanName = "caravan/";
+    private readonly Dictionary<(bool Caravan, string Order), (string Buyer, long Funds)> escrow = [];
     private readonly List<LedgerPayment> ordered = [];
     internal int Count => accounts.Count;
     internal int FoldedTransferCount => foldedTransfers;
@@ -55,11 +72,14 @@ internal sealed partial class AccountLedger
     internal int MarketPaymentCount => ordered.Count(p => p.Port is "market" or "marketTax");
     internal int ApprenticeshipPaymentCount => ordered.Count(p => p.Port == "apprenticeship");
     internal int CaravanPaymentCount => ordered.Count(p => p.Port == "caravan");
-    internal long HeldOrZero(string order) => escrow.TryGetValue(order, out var pool) ? pool.Funds : 0;
+    // Every order has its coins here until its trade is gone, also when none are left.
+    internal (string Buyer, long Funds)? HeldForOrder(string order) => escrow.TryGetValue((false, order), out var pool) ? pool : null;
+    internal int OrdersHeld => escrow.Keys.Count(held => !held.Caravan);
+    internal long HeldForCaravan(string caravan) => escrow.TryGetValue((true, CaravanName + caravan), out var pool) ? pool.Funds : 0;
     internal IEnumerable<(string Order, string Buyer, long Funds)> CaravanEscrows =>
-        escrow.Where(kv => kv.Key.StartsWith("caravan/", StringComparison.Ordinal) && kv.Value.Funds > 0)
-            .OrderBy(kv => kv.Key, StringComparer.Ordinal)
-            .Select(kv => (kv.Key, kv.Value.Buyer, kv.Value.Funds));
+        escrow.Where(kv => kv.Key.Caravan && kv.Value.Funds > 0)
+            .OrderBy(kv => kv.Key.Order, StringComparer.Ordinal)
+            .Select(kv => (kv.Key.Order, kv.Value.Buyer, kv.Value.Funds));
     internal bool HasCompletedWorkdayTrip(string actorId, long trip) =>
         trip >= 1 && (trip <= foldedWorkdayTrips.GetValueOrDefault(actorId) ||
             transfers.ContainsKey((true, actorId + "/" + trip.ToString(CultureInfo.InvariantCulture), null)));
@@ -184,19 +204,20 @@ internal sealed partial class AccountLedger
         {
             if (transfer.Port is not ("trade" or "caravan") || transfer.Workday != null || transfer.Amount <= 0 ||
                 from.Currency != to.Currency || transfer.Hold == null) throw new InvalidDataException("Invalid escrow leg.");
+            var name = (transfer.Port == "caravan", transfer.Order);
             if (transfer.Hold.Value)
             {
-                if (from.Amount < transfer.Amount || from.Account != to.Account || escrow.ContainsKey(transfer.Order))
+                if (from.Amount < transfer.Amount || from.Account != to.Account || escrow.ContainsKey(name))
                     throw new InvalidOperationException("Cannot fund order.");
-                escrow.Add(transfer.Order, (from.Account, transfer.Amount));
+                escrow.Add(name, (from.Account, transfer.Amount));
                 balances[from.Account] -= transfer.Amount;
             }
             else
             {
-                var pool = escrow[transfer.Order];
+                var pool = escrow[name];
                 if (pool.Buyer != from.Account || pool.Funds < transfer.Amount) throw new InvalidOperationException("Escrow exhausted.");
                 balances[to.Account] = checked(to.Amount + transfer.Amount);
-                escrow[transfer.Order] = (pool.Buyer, pool.Funds - transfer.Amount);
+                escrow[name] = (pool.Buyer, pool.Funds - transfer.Amount);
             }
             transfers.Add(key, transfer);
             ordered.Add(transfer);
@@ -213,7 +234,7 @@ internal sealed partial class AccountLedger
         return true;
     }
 
-    internal long Held(string order) => escrow[order].Funds;
+    internal long Held(string order) => escrow[(false, order)].Funds;
 
     // Preflight both credits (including the same recipient twice) before any balance changes.
     internal void Settle(string port, string id, string from, string to, long amount,
@@ -248,12 +269,23 @@ internal sealed partial class AccountLedger
     {
         if (foldedTransfers == 0) return null;
         return new(
-            anchoredOpening.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => new EpochAccountBalance(kv.Key, kv.Value)).ToArray(),
+            balancesOnly ? [] : SavedBalances(anchoredOpening),
             foldedTransfers,
             foldedHostHashes.Count == 0 ? null : new(foldedHostHashes, StringComparer.Ordinal),
             foldedWorkdayTrips.Count == 0 ? null : new(foldedWorkdayTrips, StringComparer.Ordinal),
-            foldedWorkdayGoodsHashes.Count == 0 ? null : new(foldedWorkdayGoodsHashes, StringComparer.Ordinal));
+            foldedWorkdayGoodsHashes.Count == 0 ? null : new(foldedWorkdayGoodsHashes, StringComparer.Ordinal))
+        {
+            Current = SavedCurrent()
+        };
     }
+
+    private static EpochAccountBalance[] SavedBalances(Dictionary<string, long> of) =>
+        of.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => new EpochAccountBalance(kv.Key, kv.Value)).ToArray();
+    private CurrentFunds? SavedCurrent() => !balancesOnly ? null : new(SavedBalances(balances),
+        escrow.OrderBy(kv => kv.Key.Order, StringComparer.Ordinal).ThenBy(kv => kv.Key.Caravan).Select(kv => new HeldFunds(kv.Key.Order, kv.Value.Buyer, kv.Value.Funds)
+            { Trade = !kv.Key.Caravan && NamedLikeCaravan(kv.Key.Order) ? true : null }).ToArray());
+
+    private static bool NamedLikeCaravan(string order) => order.StartsWith(CaravanName, StringComparison.Ordinal);
 
     public LedgerImage Capture() =>
         new(accounts.Values.OrderBy(x => x.Account, StringComparer.Ordinal).ToArray(), ordered.ToArray())
@@ -293,10 +325,13 @@ internal sealed partial class AccountLedger
                     retained.Add(p);
                     continue;
                 }
-                if (nextAnchor[p.From] < p.Amount || nextAnchor[p.To] > long.MaxValue - p.Amount) return null;
-                nextAnchor[p.From] -= p.Amount;
-                nextAnchor[p.To] += p.Amount;
-                nextFoldedCount++;
+                if (!balancesOnly)
+                {
+                    if (nextAnchor[p.From] < p.Amount || nextAnchor[p.To] > long.MaxValue - p.Amount) return null;
+                    nextAnchor[p.From] -= p.Amount;
+                    nextAnchor[p.To] += p.Amount;
+                }
+                nextFoldedCount = More(nextFoldedCount, 1);
                 if (p.Workday != true) nextHost[p.EventId] = TransferFingerprint(p);
                 else if (TryParseWorkdayWage(p.EventId, out string wActor, out long wTrip))
                     nextTrips[wActor] = Math.Max(nextTrips.GetValueOrDefault(wActor), wTrip);
@@ -304,16 +339,18 @@ internal sealed partial class AccountLedger
             }
 
             var epoch = new EpochLedger(
-                nextAnchor.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => new EpochAccountBalance(kv.Key, kv.Value)).ToArray(),
+                balancesOnly ? [] : SavedBalances(nextAnchor),
                 nextFoldedCount,
                 nextHost.Count == 0 ? null : nextHost,
                 nextTrips.Count == 0 ? null : nextTrips,
-                nextGoods.Count == 0 ? null : nextGoods);
+                nextGoods.Count == 0 ? null : nextGoods) { Current = SavedCurrent() };
             var candidate = new LedgerImage(openings, retained.ToArray()) { Compacted = epoch };
+            // Nothing is made again, so nothing can go wrong on the way.
+            if (balancesOnly) return candidate;
 
             try
             {
-                var probe = Restore(candidate);
+                var probe = Restore(candidate, null);
                 if (probe.balances.Count == balances.Count &&
                     balances.All(kv => probe.balances.TryGetValue(kv.Key, out long v) && v == kv.Value) &&
                     probe.escrow.Count == escrow.Count &&
@@ -337,14 +374,15 @@ internal sealed partial class AccountLedger
         return Capture();
     }
 
-    public static AccountLedger Restore(LedgerImage image)
+    public static AccountLedger Restore(LedgerImage image, NetworkImage? network)
     {
         var ledger = new AccountLedger();
         foreach (var opening in image.Accounts) if (!ledger.Open(opening)) throw new InvalidDataException("Duplicate account in checkpoint.");
 
         if (image.Compacted is { } epoch)
         {
-            if (epoch.FoldedTransfers < 1 || epoch.AnchoredBalances == null || epoch.AnchoredBalances.Length != image.Accounts.Length)
+            var rows = epoch.Current?.Balances ?? epoch.AnchoredBalances;
+            if (epoch.FoldedTransfers < 1 || rows == null || rows.Length != image.Accounts.Length || epoch.Current != null && epoch.AnchoredBalances.Length != 0)
                 throw new InvalidDataException("Invalid ledger epoch compaction metadata.");
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var expectedSums = new Dictionary<string, BigInteger>(StringComparer.Ordinal);
@@ -352,13 +390,25 @@ internal sealed partial class AccountLedger
             foreach (var acc in image.Accounts)
                 expectedSums[acc.Currency] = expectedSums.GetValueOrDefault(acc.Currency, BigInteger.Zero) + acc.Amount;
 
-            foreach (var row in epoch.AnchoredBalances)
+            foreach (var row in rows)
             {
                 if (row == null || !ledger.accounts.TryGetValue(row.Account, out var def) || row.Amount < 0 || !seen.Add(row.Account))
                     throw new InvalidDataException("Invalid epoch anchored balance.");
                 ledger.balances[row.Account] = row.Amount;
                 ledger.anchoredOpening[row.Account] = row.Amount;
                 anchoredSums[def.Currency] = anchoredSums.GetValueOrDefault(def.Currency, BigInteger.Zero) + row.Amount;
+            }
+            ledger.balancesOnly = epoch.Current != null;
+            HashSet<string>? caravans = null;
+            // The first saves with this list didn't mark orders. Only a caravan that was sent with coins can hold some.
+            bool ForCaravan(HeldFunds held) => held.Trade == null && NamedLikeCaravan(held.Order) &&
+                (caravans ??= (network?.Events ?? []).Where(e => e?.DispatchCaravan?.CoinEscrow > 0).Select(e => CaravanName + e.DispatchCaravan!.CaravanId).ToHashSet(StringComparer.Ordinal)).Contains(held.Order);
+            foreach (var held in epoch.Current?.Held ?? [])
+            {
+                if (held == null || held.Funds < 0 || !ledger.accounts.TryGetValue(held.Buyer, out var def) || held.Trade != null && (held.Trade == false || !NamedLikeCaravan(held.Order)) ||
+                    !ledger.escrow.TryAdd((ForCaravan(held), held.Order), (held.Buyer, held.Funds)))
+                    throw new InvalidDataException("Invalid held funds.");
+                anchoredSums[def.Currency] = anchoredSums.GetValueOrDefault(def.Currency, BigInteger.Zero) + held.Funds;
             }
             if (expectedSums.Count != anchoredSums.Count ||
                 expectedSums.Any(kv => anchoredSums.GetValueOrDefault(kv.Key, BigInteger.Zero) != kv.Value))
@@ -413,8 +463,21 @@ internal sealed partial class AccountLedger
                     throw new InvalidDataException("Duplicate transfer in checkpoint.");
                 }
             }
-            if (!ledger.Apply(payment)) throw new InvalidDataException("Duplicate transfer in checkpoint.");
+            if (ledger.balancesOnly) ledger.Note(payment);
+            else if (!ledger.Apply(payment)) throw new InvalidDataException("Duplicate transfer in checkpoint.");
         }
         return ledger;
+    }
+
+    // Lists a payment that was made before the balances were saved.
+    private void Note(LedgerPayment p)
+    {
+        bool settlement = p.Port == "settlement", order = p.Order != null;
+        if (!accounts.TryGetValue(p.From, out var from) || !accounts.TryGetValue(p.To, out var to) || from.Currency != to.Currency ||
+            settlement != (p.Settlement != null) || order != (p.Hold != null) || order && p.Port is not ("trade" or "caravan") ||
+            (settlement ? p != Receipt(p.Settlement!) : p.Amount <= 0 || p.From == p.To && !order))
+            throw new InvalidDataException("Invalid payment in checkpoint.");
+        if (!transfers.TryAdd((p.Workday == true, p.EventId, p.Port), p)) throw new InvalidDataException("Duplicate transfer in checkpoint.");
+        ordered.Add(p);
     }
 }

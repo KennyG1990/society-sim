@@ -306,6 +306,14 @@ internal sealed class SensorsBook
     internal const int MaxSweepCoverage = 4_096;
     internal const int MaxSweepTicksPerLocation = 256;
     internal const int MaxPolicySpans = 128;
+    private static readonly Limit PolicyLimit = new("sensorPolicies", MaxPolicies);
+    private static readonly Limit TrackLimit = new("sensorTracks", MaxTracks);
+    private static readonly Limit PolicySpanLimit = new("sensorPolicyChanges", MaxPolicySpans, "track");
+    internal LimitUse[] Limits() =>
+    [
+        PolicyLimit.Use(affiliationPolicies.Count), TrackLimit.Use(activeTracks.Count(t => !IsLostAt(t, Tick))),
+        PolicySpanLimit.Fullest(activeTracks.Select(t => (t.TrackId, t.PriorSpans?.Count ?? 0)))
+    ];
     internal const int MaxTransitionHistory = 1_024;
     internal const int MaxEvents = 65_536;
     internal const long MaxFoldedSensors = long.MaxValue / 2;
@@ -466,6 +474,9 @@ internal sealed class SensorsBook
         UnindexSecondary(t);
     }
 
+    private bool IsLostAt(TrackRuntime t, long atTick) =>
+        ComputeTransitions(t.LastObservedTick, t.AnchorTick, t.AnchorConfidence, PolicyFor(t.AffiliationId)).Item2 <= atTick;
+
     private bool HasEvictableTrackAt(long atTick, string? protectedTrackId = null)
     {
         int protectedTerminal = protectedTrackId != null &&
@@ -477,14 +488,12 @@ internal sealed class SensorsBook
         foreach (var t in activeTracks)
         {
             if (t.TrackId == protectedTrackId) continue;
-            var (_, tLost, _, _) = ComputeTransitions(
-                t.LastObservedTick, t.AnchorTick, t.AnchorConfidence, PolicyFor(t.AffiliationId));
-            if (tLost <= atTick) return true;
+            if (IsLostAt(t, atTick)) return true;
         }
         return false;
     }
 
-    private void EvictOldestTerminalTrack(string? protectedTrackId = null)
+    private TrackRuntime EvictOldestTerminalTrack(string? protectedTrackId = null)
     {
         TrackRuntime? victim = null;
         (long KeyTick, long ChangeTick, long RecvTick, string TrackId) best = default;
@@ -506,7 +515,18 @@ internal sealed class SensorsBook
             throw new ArgumentException("Maximum sensor track count reached.");
         RemoveTrack(victim);
         foldedTracks++;
+        return victim;
     }
+
+    // Once something that ruled out a place is dropped, its side can count on that place again. Whoever of them knows it has to hear about it.
+    private static (string Aff, HashSet<string> Sites)? CountsAgain(string aff, string? siteId, string? regionId, Func<string, IEnumerable<string>>? sitesInRegion)
+    {
+        HashSet<string> sites = siteId != null ? [siteId] : regionId == null || sitesInRegion == null ? [] : [.. sitesInRegion(regionId)];
+        return sites.Count == 0 ? null : (aff, sites);
+    }
+
+    private static (string Aff, HashSet<string> Sites)? CountsAgain(TrackRuntime dropped, Func<string, IEnumerable<string>>? sitesInRegion) =>
+        dropped.DisprovenAtTick == null || dropped.SubjectId == null ? null : CountsAgain(dropped.AffiliationId, dropped.SiteId, dropped.RegionId, sitesInRegion);
 
     private void RecordActorActivity(string? actorId, long atTick)
     {
@@ -938,7 +958,7 @@ internal sealed class SensorsBook
                 req.SweepDisprovesUntrackedSightings ?? basePolicy.SweepDisprovesUntrackedSightings);
             ValidatePolicy(candidate);
             if (req.AffiliationId != null && !affiliationPolicies.ContainsKey(req.AffiliationId))
-                Require(affiliationPolicies.Count < MaxPolicies, "Maximum affiliation sensor policy limit exceeded.");
+                PolicyLimit.Require(affiliationPolicies.Count);
         }
 
         foreach (var t in activeTracks)
@@ -950,8 +970,7 @@ internal sealed class SensorsBook
             var curPol = PolicyFor(t.AffiliationId);
             var (_, curLost, _, _) = ComputeTransitions(t.LastObservedTick, t.AnchorTick, t.AnchorConfidence, curPol);
             if (curLost <= req.Tick) continue;
-            Require((t.PriorSpans?.Count ?? 0) < MaxPolicySpans,
-                $"Maximum sensor policy history spans ({MaxPolicySpans}) reached on track '{t.TrackId}'.");
+            PolicySpanLimit.Require(t.PriorSpans?.Count ?? 0, t.TrackId);
         }
 
         var prevDefaultPolicy = defaultPolicy;
@@ -986,10 +1005,11 @@ internal sealed class SensorsBook
 
         if (globalGatingChanged)
         {
-            foreach (string aff in tracksByAffiliation.Keys)
-                affectedAffiliations.Add(aff);
-            foreach (string aff in affiliationPolicies.Keys)
-                affectedAffiliations.Add(aff);
+            // If all they have is sweeps, only whether those count makes a difference. Whoever has a policy of their own keeps it.
+            var changed = tracksByAffiliation.Keys.AsEnumerable();
+            if (candidate.SweepDisprovesUntrackedSightings != prevDefaultPolicy.SweepDisprovesUntrackedSightings)
+                changed = changed.Concat(sweepCoverage.Keys.Select(k => k.AffiliationId));
+            affectedAffiliations.UnionWith(changed.Where(aff => !affiliationPolicies.ContainsKey(aff)));
         }
 
         foreach (var t in activeTracks.OrderBy(x => x.TrackId, StringComparer.Ordinal).ToArray())
@@ -1073,9 +1093,11 @@ internal sealed class SensorsBook
         out List<SensorTransitionView> transitions,
         out HashSet<string> affectedAffiliations,
         out HashSet<string> wakeSites,
-        out bool wakeAllSites)
+        out bool wakeAllSites,
+        out (string Aff, HashSet<string> Sites)? countsAgain)
     {
         ArgumentNullException.ThrowIfNull(req);
+        countsAgain = null;
         ModuleCatalog.CheckId(req.EventId, "eventId");
         CheckTrackId(req.TrackId, "trackId");
         ModuleCatalog.CheckId(req.AffiliationId, "affiliationId");
@@ -1122,8 +1144,7 @@ internal sealed class SensorsBook
         }
         else if (tracks.Count >= MaxTracks)
         {
-            Require(foldedTracks < MaxFoldedSensors && HasEvictableTrackAt(req.Tick),
-                "Maximum sensor track count reached.");
+            if (foldedTracks >= MaxFoldedSensors || !HasEvictableTrackAt(req.Tick)) TrackLimit.Require(tracks.Count);
         }
 
         transitions = AdvanceTo(req.Tick, affectedAffiliations, wakeSites, ref wakeAllSites, sitesInRegion);
@@ -1137,7 +1158,7 @@ internal sealed class SensorsBook
         if (existing == null)
         {
             if (tracks.Count >= MaxTracks)
-                EvictOldestTerminalTrack();
+                countsAgain = CountsAgain(EvictOldestTerminalTrack(), sitesInRegion);
             var created = new TrackRuntime
             {
                 TrackId = req.TrackId,
@@ -1262,9 +1283,11 @@ internal sealed class SensorsBook
         out List<SensorTransitionView> transitions,
         out HashSet<string> affectedAffiliations,
         out HashSet<string> wakeSites,
-        out bool wakeAllSites)
+        out bool wakeAllSites,
+        out (string Aff, HashSet<string> Sites)? countsAgain)
     {
         ArgumentNullException.ThrowIfNull(req);
+        countsAgain = null;
         ModuleCatalog.CheckId(req.EventId, "eventId");
         ModuleCatalog.CheckId(req.AffiliationId, "affiliationId");
         if (req.SiteId != null) ModuleCatalog.CheckId(req.SiteId, "siteId");
@@ -1392,7 +1415,11 @@ internal sealed class SensorsBook
             if (!sweepCoverage.TryGetValue(covKey, out var covTicks))
             {
                 if (evictSweepKey is { } victimKey && sweepCoverage.Remove(victimKey, out var evicted))
+                {
                     foldedSweepTicks += evicted.Count;
+                    if (PolicyFor(victimKey.Aff).SweepDisprovesUntrackedSightings)
+                        countsAgain = CountsAgain(victimKey.Aff, victimKey.Scope == "site" ? victimKey.Loc : null, victimKey.Scope == "site" ? null : victimKey.Loc, sitesInRegion);
+                }
                 covTicks = [];
                 sweepCoverage[covKey] = covTicks;
             }
@@ -1426,9 +1453,11 @@ internal sealed class SensorsBook
         out List<SensorTransitionView> transitions,
         out HashSet<string> affectedAffiliations,
         out HashSet<string> wakeSites,
-        out bool wakeAllSites)
+        out bool wakeAllSites,
+        out (string Aff, HashSet<string> Sites)? countsAgain)
     {
         ArgumentNullException.ThrowIfNull(req);
+        countsAgain = null;
         ModuleCatalog.CheckId(req.EventId, "eventId");
         CheckTrackId(req.SourceTrackId, "sourceTrackId");
         CheckTrackId(req.TargetTrackId, "targetTrackId");
@@ -1452,8 +1481,7 @@ internal sealed class SensorsBook
         Require(tracks.TryGetValue(req.SourceTrackId, out var src) && src.AffiliationId == req.FromAffiliationId,
             "Unknown source track for fromAffiliationId.");
         if (tracks.Count >= MaxTracks)
-            Require(foldedTracks < MaxFoldedSensors && HasEvictableTrackAt(req.Tick, req.SourceTrackId),
-                "Maximum sensor track count reached.");
+            if (foldedTracks >= MaxFoldedSensors || !HasEvictableTrackAt(req.Tick, req.SourceTrackId)) TrackLimit.Require(tracks.Count);
         Require(src.Hops < MaxHops, "Maximum sensor sharing hop limit exceeded.");
 
         ValidateActorWithAffiliation(req.SenderActorId, req.FromAffiliationId, "senderActorId", ids, isDeparted);
@@ -1470,7 +1498,7 @@ internal sealed class SensorsBook
 
         transitions = AdvanceTo(req.Tick, affectedAffiliations, wakeSites, ref wakeAllSites, sitesInRegion);
         if (tracks.Count >= MaxTracks)
-            EvictOldestTerminalTrack(req.SourceTrackId);
+            countsAgain = CountsAgain(EvictOldestTerminalTrack(req.SourceTrackId), sitesInRegion);
 
         var (tStaleTo, _, _, _) = ComputeTransitions(src.LastObservedTick, req.Tick, sharedConf, toPolicy);
         string targetState = (evalSrcState == "stale" || tStaleTo <= req.Tick) ? "stale" : "confirmed";

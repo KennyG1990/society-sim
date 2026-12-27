@@ -25,6 +25,13 @@ if (args is ["profile-ram", var workload, var slot])
     return;
 }
 
+// Only the random stories (docs/random-stories.md).
+if (args is ["stories"])
+{
+    RandomStoriesContract.Check(Path.GetTempPath());
+    return;
+}
+
 var directory = Directory.CreateTempSubdirectory();
 try
 {

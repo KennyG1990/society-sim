@@ -284,7 +284,7 @@ internal static class OwnOutcomesContract
                 foreach (string id in new[] { "fire", "feast", "nobody", Own(slot)[0] })
                     SaveEdits.Refuse(how, slot, "Invalid list of action outcomes", x => x["memory"]!["ownOutcomes"]!.AsArray().Add(id));
                 SaveEdits.Refuse(how, slot, "Invalid list of action outcomes", x => x["memory"]!["ownOutcomes"] = new JsonArray());
-                SaveEdits.Refuse(how, slot, "Invalid list of action outcomes", x => x["memory"]!["ownOutcomes"]!.AsArray().Add((JsonNode?)null));
+                SaveEdits.Refuse(how, slot, "A row is empty.", x => x["memory"]!["ownOutcomes"]!.AsArray().Add((JsonNode?)null));
                 Damaged(how, slot);
             }
             Live(game, 2, 5, 40);
@@ -334,9 +334,12 @@ internal static class OwnOutcomesContract
 
     private static void Damaged(HostManifest how, string slot)
     {
+        foreach (Action<JsonObject> empty in new Action<JsonObject>[]
+        {
+            m => m["actors"]!.AsArray().Add((JsonNode?)null), m => m["events"]!.AsArray().Add((JsonNode?)null), m => m["cards"] = new JsonArray((JsonNode?)null)
+        }) SaveEdits.Refuse(how, slot, "A row is empty.", x => empty(x["memory"]!.AsObject()));
         foreach (Action<JsonObject> damage in new Action<JsonObject>[]
         {
-            m => m["actors"]!.AsArray().Add((JsonNode?)null), m => m["events"]!.AsArray().Add((JsonNode?)null), m => m["cards"] = new JsonArray((JsonNode?)null),
             m => m["actors"]!.AsArray().Add(" "), m => m["events"]![0]!["witnesses"] = new JsonArray("stranger"),
             m => { var twin = m["events"]![0]!.DeepClone(); twin["text"] = "Something else happened."; m["events"]!.AsArray().Add(twin); },
             m => m["events"]![0]!["tick"] = -1, m => m["cards"] = new JsonArray(Card(-1)), m => m["cards"] = new JsonArray(Card(1, "stranger"))

@@ -404,10 +404,10 @@ internal static class AffectDailyLifeContract
         // Enforce 256 cause definition cap & 64 active cause bucket cap cleanly (c_stk already holds 1 active slot).
         for (int i = 3; i < 256; i++)
             rs.DefineMoodCause(new($"cap_{i:D3}", +1, 100));
-        Reject<InvalidOperationException>(() => rs.DefineMoodCause(new("cap_overflow", +1, 100)), "definition limit");
+        Reject<InvalidOperationException>(() => rs.DefineMoodCause(new("cap_overflow", +1, 100)), "The limit 'moodCauses' is reached: 256.");
         for (int i = 3; i < 66; i++)
             rs.RecordMoodCause(new($"rec-cap-{i}", 21, "p1", $"cap_{i:D3}"));
-        Reject<InvalidOperationException>(() => rs.RecordMoodCause(new("rec-cap-over", 21, "p1", "cap_066")), "active daily mood cause cap");
+        Reject<InvalidOperationException>(() => rs.RecordMoodCause(new("rec-cap-over", 21, "p1", "cap_066")), "The limit 'activeMoodCauses' of actor 'p1' is reached: 64.");
     }
 
     private static void CheckStagesWarningsTraitsAndExitHysteresis(string root)
@@ -1080,7 +1080,7 @@ internal static class AffectDailyLifeContract
                 s.RecordMoodCause(new($"mc{i}", 0, "z", $"c{i}"));
             }
             Reject<InvalidOperationException>(() => s.RecordMoodCause(new("sp-fail", 1, "victim", "bereaved", SpreadByRelation: true)),
-                "active daily mood cause cap");
+                "The limit 'activeMoodCauses' of actor 'z' is reached: 64.");
             Require(s.AffectStatus(new("a", 1)).Actors.Single().Reasons!.Length == 0,
                 "Partial mutation leaked onto first target 'a' before second target 'z' failed cap check.");
         }
@@ -1189,7 +1189,7 @@ internal static class AffectDailyLifeContract
                 }
                 s.AdvanceMood(new(5, ActorIds: ["b"])); // daily.Tick == 5 while a.LastMoodTick == 0
                 s.DefineMoodCause(new("extra", +1, 100));
-                Reject<InvalidOperationException>(() => s.RecordMoodCause(new("over", 5, "a", "extra")), "active daily mood cause cap");
+                Reject<InvalidOperationException>(() => s.RecordMoodCause(new("over", 5, "a", "extra")), "The limit 'activeMoodCauses' of actor 'a' is reached: 64.");
                 Require(s.AffectStatus(new("a", 5)).Actors.Single().Reasons!.Length == 64, "Failed cause mutated active count.");
                 s.Save();
             }
@@ -1254,7 +1254,7 @@ internal static class AffectDailyLifeContract
                 s.DefineMoodCause(new($"c{i}", +1, 100));
                 s.RecordMoodCause(new($"mc{i}", 0, "bestie", $"c{i}"));
             }
-            Reject<InvalidOperationException>(() => s.RecordLifecycle(new("die-v", 1, "victim", "death")), "active daily mood cause cap");
+            Reject<InvalidOperationException>(() => s.RecordLifecycle(new("die-v", 1, "victim", "death")), "The limit 'activeMoodCauses' of actor 'bestie' is reached: 64.");
             Require(s.LifecycleStatus(new("victim")).Actors.Single().Status == "active",
                 "Failed loss spread half-committed victim death.");
 

@@ -96,7 +96,7 @@ internal sealed partial class Behavior
                     .ThenBy(f=>f.Other,StringComparer.Ordinal))
                     endedFloors.Enqueue(row);
         }
-        Require(false,"External observation limit reached.");
+        throw new ArgumentException(ExternalObservationLimit.Reached());
     }
 
     private ExternalFence[]? CaptureFences()=>floors.Count==0 ? null : floors.Values

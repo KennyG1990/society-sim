@@ -185,11 +185,11 @@ public sealed partial class EngineSession
             string? endorsed = coalitions?.EndorsedCandidate(v.ActorId, name, now, ActiveDepSeq);
             var preferred = endorsed == null ? null : local.FirstOrDefault(c => c.ActorId == endorsed &&
                 c.Initiative > 0 && c.ActorId != v.ActorId && people[v.ActorId].WithheldFrom != c.ActorId &&
-                network.Preference(v.ActorId, c.ActorId) >= v.TrustFloor);
+                network.Preference(v.ActorId, c.ActorId,now) >= v.TrustFloor);
             var pick = preferred ?? local.Where(c => c.Initiative > 0 &&
                     c.ActorId != v.ActorId && people[v.ActorId].WithheldFrom != c.ActorId &&
-                    network.Preference(v.ActorId, c.ActorId) >= v.TrustFloor)
-                .OrderByDescending(c => c.Initiative + network.Preference(v.ActorId, c.ActorId))
+                    network.Preference(v.ActorId, c.ActorId,now) >= v.TrustFloor)
+                .OrderByDescending(c => c.Initiative + network.Preference(v.ActorId, c.ActorId,now))
                 .ThenBy(c => c.ActorId, StringComparer.Ordinal).FirstOrDefault();
             return new Ballot(v.ActorId, pick?.ActorId);
         }).ToArray();
@@ -202,7 +202,7 @@ public sealed partial class EngineSession
         {
             string id;
             do id=FormattableString.Invariant($"mutual-event/{network.Count}/{council.Count}/{sequence++}");
-            while (network.HasEventOrAnnouncement(id) || council.HasEvent(id));
+            while (network.HasEventOrAnnouncement(id, now) || council.HasEvent(id));
             return id;
         }
         void SocialAct(string actor,string kind,string? other=null) =>
@@ -231,12 +231,12 @@ public sealed partial class EngineSession
             Act(leader,"charter");
         }
         var volunteers=local.Where(v=>v.ActorId!=who && v.MaxShare>0 && !council.Worked(v.ActorId,now)
-            && sim.Surplus(v.ActorId,need)>0 && network.Preference(who,v.ActorId)>=policy.TrustFloor &&
-            network.Preference(v.ActorId,who)>=v.TrustFloor && ledger.Balance(v.ActorId).Amount<=long.MaxValue-v.Fee &&
+            && sim.Surplus(v.ActorId,need)>0 && network.Preference(who,v.ActorId,now)>=policy.TrustFloor &&
+            network.Preference(v.ActorId,who,now)>=v.TrustFloor && ledger.Balance(v.ActorId).Amount<=long.MaxValue-v.Fee &&
             coalitions?.BlocksLabor(v.ActorId,who,site,null,v.Fee,now,ActiveDepSeq)!=true &&
             coalitions?.BlocksUnrestricted(v.ActorId,who,site,now,ActiveDepSeq)!=true &&
             coalitions?.BlocksUnrestricted(who,v.ActorId,site,now,ActiveDepSeq)!=true)
-            .OrderBy(v=>v.Fee).ThenByDescending(v=>network.Preference(who,v.ActorId))
+            .OrderBy(v=>v.Fee).ThenByDescending(v=>network.Preference(who,v.ActorId,now))
             .ThenBy(v=>v.ActorId,StringComparer.Ordinal).ToArray();
         if (volunteers.Length==0) return Refuse("noWorker",ballots,name,leader);
         foreach (var worker in volunteers)
@@ -244,10 +244,10 @@ public sealed partial class EngineSession
             // Validate the entire budget before the first debit. Never spend a nonparticipant's funds.
             int unpaid=worker.Fee;
             var contributions=new List<Pledge>();
-            foreach (var p in local.OrderByDescending(p=>network.Preference(p.ActorId,who)))
+            foreach (var p in local.OrderByDescending(p=>network.Preference(p.ActorId,who,now)))
             {
-                if (p.ActorId==worker.ActorId || network.Preference(p.ActorId,worker.ActorId)<p.TrustFloor ||
-                    network.Preference(p.ActorId,leader)<p.TrustFloor ||
+                if (p.ActorId==worker.ActorId || network.Preference(p.ActorId,worker.ActorId,now)<p.TrustFloor ||
+                    network.Preference(p.ActorId,leader,now)<p.TrustFloor ||
                     coalitions?.BlocksUnrestricted(p.ActorId,who,site,now,ActiveDepSeq)==true ||
                     coalitions?.BlocksUnrestricted(p.ActorId,worker.ActorId,site,now,ActiveDepSeq)==true) continue;
                 long spare=ledger.Balance(p.ActorId).Amount-p.Reserve;

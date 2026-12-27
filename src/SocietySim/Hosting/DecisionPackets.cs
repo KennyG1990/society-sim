@@ -10,6 +10,8 @@ public sealed record DecisionRequest(string ActorId, long Tick, int MaxCandidate
     public string? EpisodeId { get; init; }
     public string? Question { get; init; }
     public string[]? Domains { get; init; }
+    public string[]? ExcludeDomains { get; init; }
+    public bool ReportFields { get; init; }
     public string[]? AdditionalListeners { get; init; }
     public int MaxBytes { get; init; } = 4096;
     public int MaxContacts { get; init; } = 16;
@@ -216,6 +218,7 @@ internal sealed class DecisionPacketBook
 
         var listeners = request.AdditionalListeners?.ToArray();
         var selected = request.Domains?.ToArray();
+        var excluded = request.ExcludeDomains?.ToArray();
         string id = Guid.NewGuid().ToString("N");
         (long GoalRevision, DecisionCandidate[] Legal, string? AutoFocus, ContextQuery Query,
             Disposition? Personality, AffectSnapshot? AffectSnap, SensorContactView[]? VisibleContacts,
@@ -229,7 +232,7 @@ internal sealed class DecisionPacketBook
             var query = project(new(request.ActorId, question, request.Tick, request.ListenerId,
                 Limit: Math.Max(1, request.MaxEvidence), MaxBytes: request.MaxBytes)
             {
-                Automatic = request.Question == null, AutoFocus = autoFocus, Domains = selected, AdditionalListeners = listeners,
+                Automatic = request.Question == null, AutoFocus = autoFocus, Domains = selected, ExcludeDomains = excluded, ReportFields = request.ReportFields, AdditionalListeners = listeners,
                 EpisodeId = request.EpisodeId, Practice = request.Practice
             });
             var personality = social?.PersonalityOf(request.ActorId);

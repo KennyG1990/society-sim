@@ -11,9 +11,9 @@ internal static class TraitsParityContract
 {
     private static readonly (string? Encoding, long Bytes, string Hash)[] FixedV6Baselines =
     [
-        (null, 345442L, "DD54BEC466E58E0C"),
-        ("br1", 80392L, "6B5B01A5ABB63FFE"),
-        ("br2", 81717L, "4795800DB3BB5198")
+        (null, 653767L, "0FFB9F0304EB78E1"),
+        ("br1", 158177L, "4FEF10EBA72DAC64"),
+        ("br2", 156369L, "4EF7B5067C7A6383")
     ];
 
     public static void Check(string directory)
@@ -51,6 +51,7 @@ internal static class TraitsParityContract
                     }
                     long now = 1;
                     var turns = new Dictionary<string, long>(StringComparer.Ordinal) { ["ada"] = 0, ["bob"] = 0 };
+                    var inclRevs = new Dictionary<(string, string), int>();
                     for (int step = 0; step < 30; step++)
                     {
                         now += 1 + dice.Next(4);
@@ -58,9 +59,14 @@ internal static class TraitsParityContract
                         switch (dice.Next(5))
                         {
                             case 0:
-                                game.SetInclination(new(who, dice.Next(2) == 0 ? "kitchen" : "resting", dice.Next(-20, 21), step + 1, now, "habit"));
+                                string fam = dice.Next(2) == 0 ? "kitchen" : "resting";
+                                int rev = inclRevs.GetValueOrDefault((who, fam)) + 1;
+                                inclRevs[(who, fam)] = rev;
+                                game.ChooseAction(new(who, ++turns[who], now, []));
+                                game.SetInclination(new(who, fam, dice.Next(-20, 21), rev, now, "habit"));
                                 break;
                             case 1:
+                                game.ChooseAction(new(who, ++turns[who], now, []));
                                 game.ReportNeedDelta(new($"tv6-{seed}", $"nd-{step}", who, "food", -dice.Next(1, 5), now, "host", "drift"));
                                 break;
                             case 2:
@@ -74,7 +80,7 @@ internal static class TraitsParityContract
                         }
                         object[] obs =
                         [
-                            game.BehaviorStatus(new(who)),
+                            game.ReadBehavior(new(who)),
                             game.InclinationStatus(new(who, ListenerId: who, AsOfTick: now)),
                             game.InspectActor(new(who, "world", AsOfTick: now)),
                             game.InspectActor(new(who, "actor", ObserverId: who == "ada" ? "bob" : "ada", AsOfTick: now))
@@ -93,8 +99,8 @@ internal static class TraitsParityContract
             string actualHash = Convert.ToHexString(all.GetHashAndReset())[..16];
             if (bytes != expectedBytes || actualHash != expectedHash)
                 throw new Exception(
-                    $"Fixed v6 de41d930 parity drift for {encoding ?? "plain"}: expected {expectedBytes}/{expectedHash}, got {bytes}/{actualHash}.");
+                    $"Fixed v6 b35abd4 parity drift for {encoding ?? "plain"}: expected {expectedBytes}/{expectedHash}, got {bytes}/{actualHash}.");
         }
-        Console.WriteLine("PASS TraitsParity (#436 Part 1a): zero-diff fixed v6 (de41d930) parity across plain/br1/br2.");
+        Console.WriteLine("PASS TraitsParity (#436 Part 1a): zero-diff fixed v6 (b35abd4) parity across plain/br1/br2.");
     }
 }

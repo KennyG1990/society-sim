@@ -11,7 +11,7 @@ using SocietySim.Hosting;
 internal static class AgreementRolloverContract
 {
     private const int Max = 4_096;
-    private const string Full = "Agreement limit reached.", Ended = "Conflicting, expired or authorized proposal.";
+    private const string Full = "The limit 'agreements' is reached: 4096.", Ended = "Conflicting, expired or authorized proposal.";
 
     private static void Require(bool ok, string message)
     {
@@ -183,6 +183,7 @@ internal static class AgreementRolloverContract
             {
                 game.Save();
                 before = Behavior(slot).ToJsonString();
+                LimitProbe.Room(game, "agreements", 0);
                 Require(Refusal(() => game.SubmitOffer(Shift("extra", Now(game), 90, 60))) == Full, when + " A new offer must be refused.");
                 Require(!game.SubmitOffer(Shift("p00003", 0, 90, 50)), when + " A repeated offer must still be recognised.");
                 game.Save();
@@ -193,11 +194,13 @@ internal static class AgreementRolloverContract
             Refused("Ended in this tick.");
             Require(game.SubmitOffer(Shift("p00005", 0, 90, 50) with { Revision = 2 }), "A full list must still take a new revision.");
             To(game, 11);
+            LimitProbe.Room(game, "agreements", 3);
             Require(Refusal(() => game.SubmitOffer(Shift("late", 11, 90, 11))) == Ended && Status(game, "p00000") == "expired", "An offer that can't be taken must drop nothing.");
             Require(game.SubmitOffer(Shift("new", 11, 90, 60)) && Status(game, "p00000") == "unknown" && Status(game, "p00001") == "withdrawn", "The oldest must go, ties by ID.");
             Require(Refusal(() => game.SubmitOffer(Shift("p00000", 0, 90, 10))) == Ended, "A dropped offer can't be submitted again.");
             // The ID is free, also after reopening. Taking it drops the next one.
             game = Reopen(game, slot);
+            LimitProbe.Room(game, "agreements", 2);
             Require(game.SubmitOffer(Shift("p00000", 11, 90, 60)) && Status(game, "p00000") == "open" && Status(game, "p00001") == "unknown", "The ID of a dropped offer must be free.");
             Require(game.SubmitOffer(Shift("new2", 11, 90, 60)) && Status(game, "p00002") == "unknown", "The last ended one must go.");
             Refused("All open again.");
@@ -399,10 +402,13 @@ internal static class AgreementRolloverContract
         To(game, 14);
         for (int i = 0; i < Max - 3; i++) Require(game.SubmitOffer(Shift($"live{i:D5}", 14, 90, 80, "bob")), "Setup.");
         Require(States() == "resolved,watching,withdrawn", $"Setup: wrong states {States()}.");
+        LimitProbe.Room(game, "agreements", 1);
         Require(game.SubmitOffer(Shift("new", 14, 90, 80, "bob")) && Status(game, "one") == "authorized" && Status(game, "two") == "unknown", "Help that was stopped must not hold its duty.");
+        LimitProbe.Room(game, "agreements", 0);
         Require(Refusal(() => game.SubmitOffer(Shift("new2", 14, 90, 80, "bob"))) == Full, "Help that can start again must hold its duty.");
         To(game, 20);
         Require(States() == "resolved,watching,withdrawn", $"Setup: wrong states {States()}.");
+        LimitProbe.Room(game, "agreements", 1);
         Require(game.SubmitOffer(Shift("new2", 20, 90, 80, "bob")) && Status(game, "one") == "unknown", "Help that has run out must not hold its duty.");
         Require(Status(game, "later") == "authorized", "A duty still to come must stay.");
     }
@@ -423,6 +429,7 @@ internal static class AgreementRolloverContract
             To(game, 5);
             for (int i = 0; i < 10; i++)
             {
+                LimitProbe.Room(game, "agreements", 11 - i);
                 Require(game.SubmitOffer(Shift($"more{i}", 5, 90, 80)) && Status(game, $"a{i:D5}", "bob") == "unknown", "Another ended offer must go first.");
                 Require(Status(game, "only") == "authorized" && game.ReadAutonomy(new("ada")).Actor!.Goals!.Length == 1, "ada must keep the last duty.");
             }
@@ -432,10 +439,13 @@ internal static class AgreementRolloverContract
                 save["behavior"]!["autonomy"]!["minds"]!.AsArray().Single(m => (string?)m!["profile"]!["actorId"] == "ada")!["busyAt"] = 5);
             using (var worked = EngineSession.Connect(Manifest(), busy))
             {
+                LimitProbe.Room(worked, "agreements", 0);
                 Require(Refusal(() => worked.SubmitOffer(Shift("new", 5, 90, 80))) == Full && Status(worked, "only") == "authorized", "An actor that worked in this tick must keep the last duty.");
                 To(worked, 6);
+                LimitProbe.Room(worked, "agreements", 1);
                 Require(worked.SubmitOffer(Shift("new", 6, 90, 80)), "The last duty must be free to go in the next tick.");
             }
+            LimitProbe.Room(game, "agreements", 1);
             Require(game.SubmitOffer(Shift("new", 5, 90, 80)) && Status(game, "only") == "unknown", "The last duty must go when nothing else can.");
             Require(game.ReadAutonomy(new("ada")).Actor!.Goals == null, "The duty must leave the agenda with its agreement.");
             game = Reopen(game, slot);
@@ -453,7 +463,7 @@ internal static class AgreementRolloverContract
         try
         {
             string Job(string id) => Refusal(() => game.Trade(new(id, "produce", "bob", Now(game), "wool", "ada", Good: "cloth", Units: 1)));
-            void Kept(string why) => Require(Refusal(() => game.SubmitOffer(Shift("new", Now(game), 90, 80))) == Full && Status(game, "only") == "authorized", why);
+            void Kept(string why) => Require(LimitProbe.Row(game, "agreements").Used == Max && Refusal(() => game.SubmitOffer(Shift("new", Now(game), 90, 80))) == Full && Status(game, "only") == "authorized", why);
             Require(game.Trade(new("wool", "stock", "bob", 0, Site: "home", Good: "wool", Units: 9)), "Setup: stock.");
             Agree(game, Shift("only", 0, 2, 1));
             for (int i = 0; i < Max - 1; i++) Require(game.SubmitOffer(Shift($"live{i:D5}", 0, 90, 80)), "Setup.");
@@ -514,13 +524,17 @@ internal static class AgreementRolloverContract
                 Require(game.SubmitOffer(Shift($"new{number}", Now(game), 90, 80, "bob")), $"Offer {number} must be taken.");
                 Require(Left().SequenceEqual(left) && Agenda() == agenda, $"After offer {number}: left {string.Join(", ", Left())}, agenda {Agenda()}.");
             }
+            LimitProbe.Room(game, "agreements", 2);
             Next(1, ["m00000", "a-quit", "b-kept"], 2);
             Next(2, ["a-quit", "b-kept"], 2);
+            LimitProbe.Room(game, "agreements", 0);
             Require(Refusal(() => game.SubmitOffer(Shift("new3", 3, 90, 80, "bob"))) == Full, "A bundle in its notice period must stay.");
             FailUntil(game, 4);
             game = Reopen(game, slot);
+            LimitProbe.Room(game, "agreements", 1);
             Next(3, ["b-kept"], 1);
             FailUntil(game, 5);
+            LimitProbe.Room(game, "agreements", 0);
             Require(Refusal(() => game.SubmitOffer(Shift("new4", 5, 90, 80, "bob"))) == Full, "A bundle in force must stay.");
         }
         finally { game.Dispose(); }
@@ -560,6 +574,7 @@ internal static class AgreementRolloverContract
             To(game, 4);
             void Drops(EngineSession world, string who)
             {
+                LimitProbe.Room(world, "agreements", 2);
                 foreach (string id in new[] { "p00007", "p00003" })
                     Require(Status(world, id) == "expired" && world.SubmitOffer(Shift("new-" + id, 4, 90, 80)) && Status(world, id) == "unknown", $"{who} must drop {id}.");
                 Require(Refusal(() => world.SubmitOffer(Shift("late", 4, 90, 80))) == Full, $"{who} must have nothing left to drop.");

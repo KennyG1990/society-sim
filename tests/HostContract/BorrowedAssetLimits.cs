@@ -234,14 +234,17 @@ internal static class BorrowedAssetLimitsContract
             Lend(game, "a-lost", "lost-out", 1, "tech");
             Report(game, "a-lost", "lost-lost", 1, "missing", 1);
             for (int i = 2; i < MaxItems; i++) Round(game, $"t{i:D5}", $"t{i}", 1);
-            Refused(game, () => Lend(game, "extra", "extra-out", 1), "Tracked asset limit reached.", "An item returned in this tick must stay.");
+            LimitProbe.Room(game, "trackedAssets", 0);
+            Refused(game, () => Lend(game, "extra", "extra-out", 1), "The limit 'trackedAssets' is reached: 4096.", "An item returned in this tick must stay.");
             To(game, 2);
+            LimitProbe.Room(game, "trackedAssets", MaxItems - 2);
             Refused(game, () => Lend(game, "extra", "extra-out", 2, lender: "nobody"), "custody state", "A refused loan must not cost an item.");
             Refused(game, () => Lend(game, "extra", "t2-out", 2), "duplicate asset transfer event", "A refused loan must not cost an item.");
             Round(game, "t00005", "again", 2, revision: 2);
             Round(game, "extra", "extra", 2);
             Require(!Known("t00002") && Known("t00003"), "Of items returned together, the first by ID goes.");
             game = Reopen(game, slot);
+            LimitProbe.Room(game, "trackedAssets", MaxItems - 4);
             Forged(slot, "Fewer items than a full list were accepted after a drop.", a => a["assets"]!.AsArray().RemoveAt(100));
             Forged(slot, "A negative count was accepted.", a => a["droppedAssets"] = -1);
 
@@ -270,11 +273,14 @@ internal static class BorrowedAssetLimitsContract
             To(game, 1);
             for (int i = 0; i < MaxItems; i++) Lend(game, $"t{i:D5}", $"t{i}", 1, $"w{i / 16:D3}");
             To(game, 2);
-            Refused(game, () => Lend(game, "extra", "extra", 2), "Tracked asset limit reached.", "An item on loan must never go.");
+            LimitProbe.Room(game, "trackedAssets", 0);
+            Refused(game, () => Lend(game, "extra", "extra", 2), "The limit 'trackedAssets' is reached: 4096.", "An item on loan must never go.");
             Report(game, "t00007", "lost", 2, "missing", 1);
             Report(game, "t00007", "back", 2, "recovered", 1);
-            Refused(game, () => Lend(game, "extra", "extra", 2), "Tracked asset limit reached.", "An item returned in this tick must stay.");
+            LimitProbe.Room(game, "trackedAssets", 0);
+            Refused(game, () => Lend(game, "extra", "extra", 2), "The limit 'trackedAssets' is reached: 4096.", "An item returned in this tick must stay.");
             To(game, 3);
+            LimitProbe.Room(game, "trackedAssets", 1);
             Lend(game, "extra", "extra", 3);
             Require(game.AssetStatus(new(AssetId: "t00007")).Assets.Length == 0, "The only returned item must make room.");
             game = Reopen(game, slot);

@@ -326,6 +326,22 @@ internal sealed class QueuesBook
     internal const int MaxRateModifiers = 256;
     internal const int MaxRecipes = 1_024;
     internal const int MaxItems = 8_192;
+    private static readonly Limit CapabilityLimit = new("capabilities", MaxCapabilities);
+    private static readonly Limit GrantLimit = new("capabilityGrants", MaxGrants);
+    private static readonly Limit FacilityLimit = new("facilities", MaxFacilities);
+    private static readonly Limit RateLimit = new("facilityRates", MaxRateModifiers);
+    private static readonly Limit RecipeLimit = new("queueRecipes", MaxRecipes);
+    private static readonly Limit ItemLimit = new("queueItems", MaxItems);
+    internal LimitUse[] Limits() =>
+    [
+        CapabilityLimit.Use(capabilities.Count),
+        // Work in the queue that will unlock something has its place already.
+        GrantLimit.Use(Math.Max(GrantsNeeded(Tick), grants.Values.Count(g => !IsEvictableGrantBefore(g, Tick)))),
+        FacilityLimit.Use(facilities.Count - EvictableFacilitiesBefore(Tick).Count()),
+        RateLimit.Use(modifiers.Values.Count(m => !IsEvictableModifierBefore(m, Tick))),
+        RecipeLimit.Use(recipes.Count - EvictableRecipesBefore(Tick).Count()),
+        ItemLimit.Use(items.Values.Count(i => !(i.IsTerminal && (i.CompletedTick ?? i.UpdatedTick) < Tick)))
+    ];
     internal const int MaxTransitionHistory = 1_024;
     internal const int MaxCachedAdvanceTransitions = 4_096;
     internal const int MaxEvents = 65_536;
@@ -922,8 +938,16 @@ internal sealed class QueuesBook
         (string Scope, string? ScopeId, string CapId)? extraUnlock = null)
     {
         int extra = extraUnlock != null ? 1 : 0;
-        if (grants.Count + openItemIds.Count + extra <= MaxGrants) return false;
+        return grants.Count + openItemIds.Count + extra > MaxGrants && GrantsNeeded(atTick, overrideFac, overrideRec, extraUnlock) > MaxGrants;
+    }
 
+    // The grants that stay, and those that the open items will add.
+    private long GrantsNeeded(
+        long atTick,
+        FacilitySaved? overrideFac = null,
+        QueueRecipeView? overrideRec = null,
+        (string Scope, string? ScopeId, string CapId)? extraUnlock = null)
+    {
         var permanent = new HashSet<(string Scope, string? ScopeId, string CapId)>();
         int evictableAtNextTick = 0;
         foreach (var g in grants.Values)
@@ -951,7 +975,7 @@ internal sealed class QueuesBook
         if (extraUnlock is { } eu && !permanent.Contains(eu))
             pending.Add(eu);
 
-        return occupied + pending.Count > MaxGrants;
+        return occupied + pending.Count;
     }
 
     private bool HasActiveFacilityGrant(string facilityId, long atTick)
@@ -1232,7 +1256,7 @@ internal sealed class QueuesBook
                         if (HasEvictableGrantBefore(nextTick) && foldedGrants < MaxFolded)
                             EvictOldestGrantBefore(nextTick);
                         else
-                            throw new InvalidOperationException("Maximum capability grant count reached.");
+                            throw new InvalidOperationException(GrantLimit.Reached());
                     }
                 }
 
@@ -1313,7 +1337,7 @@ internal sealed class QueuesBook
             }
         }
         if (victim == null || foldedGrants >= MaxFolded)
-            throw new InvalidOperationException("Maximum capability grant count reached.");
+            throw new InvalidOperationException(GrantLimit.Reached());
         grants.Remove(victim.GrantId);
         foldedGrants++;
     }
@@ -1352,7 +1376,7 @@ internal sealed class QueuesBook
             }
         }
         if (victim == null || foldedModifiers >= MaxFolded)
-            throw new InvalidOperationException("Maximum facility rate modifier count reached.");
+            throw new InvalidOperationException(RateLimit.Reached());
         modifiers.Remove(victim.ModifierId);
         foldedModifiers++;
     }
@@ -1381,18 +1405,24 @@ internal sealed class QueuesBook
             }
         }
         if (victim == null || foldedItems >= MaxFolded)
-            throw new InvalidOperationException("Maximum queue item count reached.");
+            throw new InvalidOperationException(ItemLimit.Reached());
         items.Remove(victim.ItemId);
         foldedItems++;
     }
 
     private bool TryFindEvictableFacilityBefore(
         long atTick,
-        [NotNullWhen(true)] out FacilitySaved? victim,
-        out long victimEnd,
-        out int facItemCount,
-        out int facGrantCount,
-        out int facModCount)
+        [NotNullWhen(true)] out FacilitySaved? victim)
+    {
+        victim = null;
+        long victimEnd = 0;
+        foreach (var (f, end) in EvictableFacilitiesBefore(atTick))
+            if (victim == null || CompareTickId((end, f.FacilityId), (victimEnd, victim.FacilityId)) < 0)
+                (victim, victimEnd) = (f, end);
+        return victim != null;
+    }
+
+    private IEnumerable<(FacilitySaved Facility, long End)> EvictableFacilitiesBefore(long atTick)
     {
         var termByFac = new Dictionary<string, (int Count, long MaxEnd)>(StringComparer.Ordinal);
         foreach (var it in items.Values)
@@ -1423,12 +1453,7 @@ internal sealed class QueuesBook
                 modByFac[m.ScopeId] = (1, m.UpdatedTick);
         }
 
-        victim = null;
-        victimEnd = 0;
-        facItemCount = 0;
-        facGrantCount = 0;
-        facModCount = 0;
-        if (foldedFacilities >= MaxFolded) return false;
+        if (foldedFacilities >= MaxFolded) yield break;
         foreach (var f in facilities.Values)
         {
             if (f.Enabled || HasOpenItems(f.FacilityId)) continue;
@@ -1441,22 +1466,14 @@ internal sealed class QueuesBook
                 foldedGrants + gc.Count > MaxFolded ||
                 foldedModifiers + mc.Count > MaxFolded)
                 continue;
-            if (victim == null || CompareTickId((end, f.FacilityId), (victimEnd, victim.FacilityId)) < 0)
-            {
-                victim = f;
-                victimEnd = end;
-                facItemCount = ic.Count;
-                facGrantCount = gc.Count;
-                facModCount = mc.Count;
-            }
+            yield return (f, end);
         }
-        return victim != null;
     }
 
     private void EvictOldestFacilityBefore(long atTick)
     {
-        if (!TryFindEvictableFacilityBefore(atTick, out var victim, out _, out _, out _, out _))
-            throw new InvalidOperationException("Maximum facility count reached.");
+        if (!TryFindEvictableFacilityBefore(atTick, out var victim))
+            throw new InvalidOperationException(FacilityLimit.Reached());
 
         var rmItems = new List<string>();
         foreach (var it in items.Values)
@@ -1483,9 +1500,17 @@ internal sealed class QueuesBook
 
     private bool TryFindEvictableRecipeBefore(
         long atTick,
-        [NotNullWhen(true)] out QueueRecipeView? victim,
-        out long victimEnd,
-        out int recItemCount)
+        [NotNullWhen(true)] out QueueRecipeView? victim)
+    {
+        victim = null;
+        long victimEnd = 0;
+        foreach (var (r, end) in EvictableRecipesBefore(atTick))
+            if (victim == null || CompareTickId((end, r.RecipeId), (victimEnd, victim.RecipeId)) < 0)
+                (victim, victimEnd) = (r, end);
+        return victim != null;
+    }
+
+    private IEnumerable<(QueueRecipeView Recipe, long End)> EvictableRecipesBefore(long atTick)
     {
         var openRecipes = new HashSet<string>(StringComparer.Ordinal);
         foreach (string iid in openItemIds)
@@ -1502,30 +1527,21 @@ internal sealed class QueuesBook
                 termByRec[it.RecipeId] = (1, itEnd);
         }
 
-        victim = null;
-        victimEnd = 0;
-        recItemCount = 0;
-        if (foldedRecipes >= MaxFolded) return false;
+        if (foldedRecipes >= MaxFolded) yield break;
         foreach (var r in recipes.Values)
         {
             if (r.Active || openRecipes.Contains(r.RecipeId)) continue;
             var ic = termByRec.GetValueOrDefault(r.RecipeId);
             long end = Math.Max(r.UpdatedTick, ic.MaxEnd);
             if (end >= atTick || foldedItems + ic.Count > MaxFolded) continue;
-            if (victim == null || CompareTickId((end, r.RecipeId), (victimEnd, victim.RecipeId)) < 0)
-            {
-                victim = r;
-                victimEnd = end;
-                recItemCount = ic.Count;
-            }
+            yield return (r, end);
         }
-        return victim != null;
     }
 
     private void EvictOldestRecipeBefore(long atTick)
     {
-        if (!TryFindEvictableRecipeBefore(atTick, out var victim, out _, out _))
-            throw new InvalidOperationException("Maximum queue recipe count reached.");
+        if (!TryFindEvictableRecipeBefore(atTick, out var victim))
+            throw new InvalidOperationException(RecipeLimit.Reached());
 
         var rmItems = new List<string>();
         foreach (var it in items.Values)
@@ -1563,7 +1579,7 @@ internal sealed class QueuesBook
         EnsureEventCapacity(req.Tick);
         EnsureAcyclicCapability(req.CapabilityId, prereqs);
         if (!capabilities.ContainsKey(req.CapabilityId) && capabilities.Count >= MaxCapabilities)
-            throw new InvalidOperationException("Maximum capability count reached.");
+            throw new InvalidOperationException(CapabilityLimit.Reached());
 
         RollbackSnapshot? rollback = CouldExhaustGrantsDuringAdvance(req.Tick) ? CaptureRollback() : null;
         try
@@ -1625,7 +1641,7 @@ internal sealed class QueuesBook
         EnsureEventCapacity(req.Tick);
         bool existing = grants.ContainsKey(req.GrantId);
         if (!existing && grants.Count >= MaxGrants && (!HasEvictableGrantBefore(req.Tick) || foldedGrants >= MaxFolded))
-            throw new InvalidOperationException("Maximum capability grant count reached.");
+            throw new InvalidOperationException(GrantLimit.Reached());
 
         bool mayCheckBudget = grants.Count + openItemIds.Count + (existing ? 0 : 1) > MaxGrants;
         bool mayThrowAfterAdvance = mayCheckBudget || CouldExhaustGrantsDuringAdvance(req.Tick, existing ? 0 : 1);
@@ -1647,7 +1663,7 @@ internal sealed class QueuesBook
             }
             grants[req.GrantId] = new(req.GrantId, req.Scope, req.CapabilityId, req.Granted, req.Tick, req.ScopeId, req.UntilTick, reason);
             if (ExceedsGrantBudget(req.Tick))
-                throw new InvalidOperationException("Maximum capability grant count reached.");
+                throw new InvalidOperationException(GrantLimit.Reached());
         }
         catch
         {
@@ -1744,14 +1760,14 @@ internal sealed class QueuesBook
                             Require(false, "Cannot remove facility scope required by an open unlocking queue item.");
                     }
                     if (ExceedsGrantBudget(req.Tick, overrideFac: nextFac))
-                        throw new InvalidOperationException("Maximum capability grant count reached.");
+                        throw new InvalidOperationException(GrantLimit.Reached());
                 }
             }
         }
         else if (req.Tick == Tick && facilities.Count >= MaxFacilities &&
-                 !TryFindEvictableFacilityBefore(req.Tick, out _, out _, out _, out _, out _))
+                 !TryFindEvictableFacilityBefore(req.Tick, out _))
         {
-            throw new InvalidOperationException("Maximum facility count reached.");
+            throw new InvalidOperationException(FacilityLimit.Reached());
         }
 
         bool mayThrowAfterAdvance = req.Tick > Tick &&
@@ -1781,7 +1797,7 @@ internal sealed class QueuesBook
                             Require(false, "Cannot remove facility scope required by an open unlocking queue item.");
                     }
                     if (ExceedsGrantBudget(req.Tick, overrideFac: nextFac))
-                        throw new InvalidOperationException("Maximum capability grant count reached.");
+                        throw new InvalidOperationException(GrantLimit.Reached());
                 }
             }
             else if (facilities.Count >= MaxFacilities)
@@ -1866,7 +1882,7 @@ internal sealed class QueuesBook
         EnsureEventCapacity(req.Tick);
         bool existing = modifiers.TryGetValue(req.ModifierId, out var prevMod);
         if (!existing && modifiers.Count >= MaxRateModifiers && (!HasEvictableModifierBefore(req.Tick) || foldedModifiers >= MaxFolded))
-            throw new InvalidOperationException("Maximum facility rate modifier count reached.");
+            throw new InvalidOperationException(RateLimit.Reached());
 
         RollbackSnapshot? rollback = CouldExhaustGrantsDuringAdvance(req.Tick) ? CaptureRollback() : null;
         try
@@ -1966,13 +1982,13 @@ internal sealed class QueuesBook
                         Require(false, "Cannot change recipe unlock scope to one unavailable on an open item's facility.");
                 }
                 if (ExceedsGrantBudget(req.Tick, overrideRec: nextRecipe))
-                    throw new InvalidOperationException("Maximum capability grant count reached.");
+                    throw new InvalidOperationException(GrantLimit.Reached());
             }
         }
         else if (req.Tick == Tick && recipes.Count >= MaxRecipes &&
-                 !TryFindEvictableRecipeBefore(req.Tick, out _, out _, out _))
+                 !TryFindEvictableRecipeBefore(req.Tick, out _))
         {
-            throw new InvalidOperationException("Maximum queue recipe count reached.");
+            throw new InvalidOperationException(RecipeLimit.Reached());
         }
 
         bool mayThrowAfterAdvance = req.Tick > Tick &&
@@ -1993,7 +2009,7 @@ internal sealed class QueuesBook
                         Require(false, "Cannot change recipe unlock scope to one unavailable on an open item's facility.");
                 }
                 if (ExceedsGrantBudget(req.Tick, overrideRec: nextRecipe))
-                    throw new InvalidOperationException("Maximum capability grant count reached.");
+                    throw new InvalidOperationException(GrantLimit.Reached());
             }
             else if (!prevExists && recipes.Count >= MaxRecipes)
             {
@@ -2108,13 +2124,13 @@ internal sealed class QueuesBook
             if (req.Tick == Tick &&
                 ExceedsGrantBudget(req.Tick, extraUnlock: (unlockScope!, unlockScopeId, unlockCap!)))
             {
-                throw new InvalidOperationException("Maximum capability grant count reached.");
+                throw new InvalidOperationException(GrantLimit.Reached());
             }
         }
 
         if (items.Count >= MaxItems &&
             (foldedItems >= MaxFolded || (req.Tick == Tick && !HasEvictableTerminalItemBefore(req.Tick))))
-            throw new InvalidOperationException("Maximum queue item count reached.");
+            throw new InvalidOperationException(ItemLimit.Reached());
 
         int activeCountBefore = openItemsByFacility.TryGetValue(fac.FacilityId, out var facOpenSet) ? facOpenSet.Count : 0;
         bool willAnyFinish = !fac.Paused && activeCountBefore > 0;
@@ -2165,7 +2181,7 @@ internal sealed class QueuesBook
             if (unlockGrantId != null &&
                 ExceedsGrantBudget(req.Tick, extraUnlock: (unlockScope!, unlockScopeId, unlockCap!)))
             {
-                throw new InvalidOperationException("Maximum capability grant count reached.");
+                throw new InvalidOperationException(GrantLimit.Reached());
             }
             if (items.Count >= MaxItems)
                 EvictOldestTerminalItemBefore(req.Tick);
@@ -2347,6 +2363,13 @@ internal sealed class QueuesBook
         RecordEvent(req.EventId, req.Tick, "advance", hash, stored);
         return stored with { Transitions = [.. stored.Transitions] };
     }
+
+    internal bool HasCapability(string id) => capabilities.ContainsKey(id);
+
+    /// <summary>What a capability needs in any case. Null if it's unknown or switched off.</summary>
+    internal string[]? PrerequisitesOf(string id) => capabilities.TryGetValue(id, out var c) && c.Active ? c.Prerequisites : null;
+
+    internal bool HasFacility(string affiliation, string kind) => facilities.Values.Any(f => f.Enabled && f.FacilityKind == kind && f.AffiliationId == affiliation);
 
     internal CapabilityEvalView EvaluateCapabilities(CapabilityEvalQuery? query, ActorIdentities ids)
     {

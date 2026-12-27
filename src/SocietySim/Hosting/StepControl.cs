@@ -260,6 +260,7 @@ internal sealed partial class Behavior
 
     private void ValidateStepAttribution(PendingStep step)
     {
+        Require(step.Worth is null || step is { Worth: > 0, ActionId: null, Purpose: "seek", TargetId: not null, NextAction: not null }, "Invalid worth of a trip.");
         if (step.Attribution is not { } attr) return;
         Require(World.AttributeCauses == true, "Unexpected step attribution.");
         Require(attr.PrimaryKind != null && ValidAttributionPrimaryKinds.Contains(attr.PrimaryKind),
@@ -469,19 +470,11 @@ internal sealed partial class Behavior
             "Expected a pre-due active step token at the current tick.");
 
         var oldKey = Key(m);
+        var kept = m.Suppressions;
         if (step.ActionId != null)
         {
-            var actor = actors[r.ActorId];
-            var intent = actor.Last!.Intent!;
-            var stock = targets[intent.TargetId];
-            Require(actor.Last.State == "pending" && intent.IntentId == step.Token &&
-                stock.Reserved >= intent.Units && pending > 0, "Invalid pending step reservation.");
-            targets[intent.TargetId] = stock with { Reserved = stock.Reserved - intent.Units };
-            activeRules[intent.ActionId]--;
-            pending--;
-            actors[r.ActorId] = actor with { Last = actor.Last with { State = "cancelled", Outcome = null } };
-            if (intent.Offset != null && m.Progress is { State: "resuming" } prog)
-                m = m with { Progress = Transition(r.ActorId, prog, "paused") };
+            var intent = actors[r.ActorId].Last!.Intent!;
+            m = CancelIntent(m);
             if (r.Disposition != null)
                 m = RecordActionSuppression(m, intent.ActionId, intent.Version, intent.TargetId, r.Disposition, r.RetryAfterTicks, r.ReasonCode);
         }
@@ -501,14 +494,19 @@ internal sealed partial class Behavior
         if (m.Discretionary?.Active != null)
             m = ClearDiscretionaryForPreemption(m, "cancelled");
 
+        // They think again at once, because something may have changed. If that's taken back in the same tick as well, it hasn't helped. Then they think again in the next one. Otherwise the clock would never move on (#615).
+        // With a disposition they do think of something else, as long as they can keep all of it in mind. It has to be about something they could do, and still count: for goods that are gone it doesn't.
+        bool aside = !(kept?.Length == MaxActionSuppressions && m.Suppressions?.Length == MaxActionSuppressions) && !ReferenceEquals(m.Suppressions, kept) &&
+            m.Suppressions!.Any(s => kept?.Contains(s) != true && IsSuppressionActive(s));
+        long again = prior?.Request.Tick == tick && !aside ? tick + 1 : tick;
         var result = new LifeEvent(r.ActorId, tick, "stepCancelled", m.Place, step);
         Require(queue.Remove(oldKey), "Missing scheduler entry.");
         Schedule(m with
         {
             Step = null,
             Waiting = false,
-            Due = tick,
-            Priority = Urgency(m.Profile, tick),
+            Due = again,
+            Priority = Urgency(m.Profile, again),
             Choice = null,
             LastResult = result,
             LastReceipt = null
@@ -516,6 +514,22 @@ internal sealed partial class Behavior
         stepCancellations[r.ActorId] = new(durable, result);
         RecordStepCancellationEvidenceId(r.EvidenceId);
         return result;
+    }
+
+    // Ends an action that has begun without a result. What it had reserved is free again.
+    private Mind CancelIntent(Mind m)
+    {
+        string id = m.Profile.ActorId;
+        var actor = actors[id];
+        var intent = actor.Last!.Intent!;
+        var stock = targets[intent.TargetId];
+        Require(actor.Last.State == "pending" && intent.IntentId == m.Step!.Token &&
+            stock.Reserved >= intent.Units && pending > 0, "Invalid pending step reservation.");
+        targets[intent.TargetId] = stock with { Reserved = stock.Reserved - intent.Units };
+        activeRules[intent.ActionId]--;
+        pending--;
+        actors[id] = actor with { Last = actor.Last with { State = "cancelled", Outcome = null } };
+        return intent.Offset != null && m.Progress is { State: "resuming" } prog ? m with { Progress = Transition(id, prog, "paused") } : m;
     }
 
     private void RecordStepCancellationEvidenceId(string evidenceId)
@@ -643,7 +657,8 @@ internal sealed partial class Behavior
                 Require(stepCancellations.TryGetValue(id, out var sc) && sc.Result == m.LastResult,
                     "Missing matching step cancellation record.");
             }
-            if (actors[id].Last is { State: "cancelled", Outcome: null, Intent: { } cIntent })
+            if (actors[id].Last is { State: "cancelled", Outcome: null, Intent: { } cIntent } &&
+                !(m.LastResult is { Kind: "unknown", Step: { } lost } && lost.Token == cIntent.IntentId))
             {
                 Require(World.Execution != "sim" && stepCancellations.TryGetValue(id, out var sc) &&
                     (sc.Result.Step?.ActionId == null

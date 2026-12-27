@@ -406,6 +406,8 @@ internal static class BorrowedAssetsContract
                 s.OpenOrder(new("ord-work2", "tech", "sample-2", 1, "raw", "quickBenchProc", 1, "done",
                     "depot", "lab", 60, Importance: 50, Source: "lab"));
                 var op2 = StepToAwaitingPurpose(s, "tech", "operate", 13);
+                Reject<ArgumentException>(() => s.RetireActor(new(mf.World, "loss-tech", "tech", s.ResolveActor(new(ActorId: "tech"))!.Revision, 0,
+                    s.ReadAutonomy(new()).Tick, "lost") { OpenStep = "unknown" }), "Answer the open step for the order first");
                 s.RespondAutonomy(new("tech", op2.Token, true)
                 {
                     Work = new("ord-work2", "sample-2", 1, "done", "depot", "lab")
@@ -691,6 +693,8 @@ internal static class BorrowedAssetsContract
             // Trigger return due at tick 10 -> refuse with "damaged" -> condition becomes "cracked"
             var stDam = StepToAwaitingPurpose(s, "w2", "returnAsset", 14);
             long tRef = s.ReadAutonomy(new()).Tick;
+            Reject<ArgumentException>(() => s.RetireActor(new(mf.World, "loss-w2-open", "w2", s.ResolveActor(new(ActorId: "w2"))!.Revision, 0,
+                tRef, "lost") { OpenStep = "unknown" }), "Answer the open return of the borrowed asset first");
             s.RespondAutonomy(new("w2", stDam.Token, false)
             {
                 Asset = new("probe-1", "w2", stDam.Asset!.RecipientId, "depot", "cracked", "hub", 2, PossessionConfirmed: true, Failure: "damaged")

@@ -5,6 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ServerGarbageCollection>true</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <!-- So that .globalconfig applies in every build. -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
   </PropertyGroup>
   <!-- ContractRunner runs four tests at once. With a heap for each, most runs were somewhat faster than with one shared heap (#403). -->
   <ItemGroup>
@@ -12,5 +14,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/SocietySim/SocietySim.csproj" />
+    <!-- Story.cs plays random stories as the same lines that a game sends. -->
+    <ProjectReference Include="../../src/SocietySim.Cli/SocietySim.Cli.csproj" />
   </ItemGroup>
 </Project>

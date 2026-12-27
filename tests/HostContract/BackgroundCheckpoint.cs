@@ -8,7 +8,7 @@ internal static class BackgroundCheckpoint
         // Exercise the streaming size boundary without filling a 128 MiB file.
         using (var target = new MemoryStream())
         using (var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256))
-        using (var limited = new CheckpointPayloadStream(target, hash, 4))
+        using (var limited = new CheckpointPayloadStream(target, hash, new("test", 4)))
         {
             limited.Write(new byte[] { 1, 2, 3, 4 });
             try { limited.WriteByte(5); throw new Exception("Checkpoint payload overflow was accepted."); }
@@ -18,7 +18,7 @@ internal static class BackgroundCheckpoint
         // Check the stored side of a compressed write too, including the final encoder flush.
         using (var target = new MemoryStream())
         using (var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256))
-        using (var limited = new CheckpointPayloadStream(target, hash, 128))
+        using (var limited = new CheckpointPayloadStream(target, hash, new("test", 128)))
         {
             var bytes = new byte[4096];
             new Random(716).NextBytes(bytes);

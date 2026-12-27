@@ -175,9 +175,9 @@ internal sealed partial class Behavior
         }
         Require(input.ExpiresAt == null || (input.ExpiresAt.Value >= d.Tick && input.ExpiresAt.Value <= MaxTick),
             "Invalid passive expiry.");
-        Require(passiveHistory.Count < 8192, "Passive observation history limit reached.");
+        PassiveChangeLimit.Require(passiveHistory.Count);
         var existingChain = passiveByDeposit.GetValueOrDefault((input.OrderId, d.Revision));
-        Require((existingChain?.Count ?? 0) < 64, "Per-deposit passive transition limit reached.");
+        DepositChangeLimit.Require(existingChain?.Count ?? 0, input.OrderId);
 
         passiveHistory.Add(input);
         passiveById.Add(input.ObservationId, input);

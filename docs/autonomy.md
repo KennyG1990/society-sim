@@ -51,7 +51,7 @@ In `sim` mode the engine settles steps using its bounded world rules. In `host` 
 A host often knows an action was launched long before it knows whether it worked. Check `delayedOutcomeVersion: 1` on `behavior`, then:
 
 1. Reply with `success: true` and `outcomePending: true`, through `respondAutonomy`, `respondExecution` or their `try` forms. The step finishes as usual: effects apply, stock is used, commitments are credited and the actor moves on. The actor learns nothing yet.
-2. When the result is known, send `reportActionOutcome` with `actorId`, the step's `token`, the current behavior `tick` and Boolean `success`. It adds one win or loss to the actor's experience with that action and target, and to the activity family that an immediate result would have credited.
+2. When the result is known, send `reportActionOutcome` with `actorId`, the step's `token`, the current behavior `tick` and Boolean `success`. It adds one win or loss to the actor's experience with that action and target, and to the activity family that an immediate result would have credited. A failure counts from the tick of this report, because the actor doesn't know of it any earlier.
 
 `autonomyStatus` with an actor ID lists open results under `delayed.pending`, recent reports under `delayed.settled` and lost results in `delayed.dropped`.
 

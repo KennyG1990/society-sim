@@ -314,6 +314,16 @@ internal sealed class SupplyBook
     internal const int MaxEdges = 4_096;
     internal const int MaxConsumers = 4_096;
     internal const int MaxRegimes = 256;
+    private static readonly Limit NodeLimit = new("supplyNodes", MaxNodes);
+    private static readonly Limit EdgeLimit = new("supplyEdges", MaxEdges);
+    private static readonly Limit ConsumerLimit = new("supplyConsumers", MaxConsumers);
+    private static readonly Limit RegimeLimit = new("supplyRegimes", MaxRegimes);
+    internal LimitUse[] Limits() =>
+    [
+        NodeLimit.Use(nodes.Count - EvictableDisabledNodesBefore(Tick).Count), EdgeLimit.Use(edges.Values.Count(e => e.Open || e.UpdatedTick >= Tick)),
+        ConsumerLimit.Use(consumers.Values.Count(c => c.Active || c.UpdatedTick >= Tick)),
+        RegimeLimit.Use(regimes.Values.Count(r => !IsEvictableRegimeBefore(r, Tick)))
+    ];
     internal const int MaxTransitionHistory = 1_024;
     internal const int MaxCachedAdvanceTransitions = 4_096;
     internal const int MaxEvents = 65_536;
@@ -1185,7 +1195,7 @@ internal sealed class SupplyBook
                 victim = c;
         }
         if (victim == null || foldedConsumers >= MaxFolded)
-            throw new InvalidOperationException("Maximum supply consumer count reached.");
+            throw new InvalidOperationException(ConsumerLimit.Reached());
         consumers.Remove(victim.ConsumerId);
         foldedConsumers++;
     }
@@ -1216,7 +1226,7 @@ internal sealed class SupplyBook
                 victim = r;
         }
         if (victim == null || foldedRegimes >= MaxFolded)
-            throw new InvalidOperationException("Maximum supply regime count reached.");
+            throw new InvalidOperationException(RegimeLimit.Reached());
         regimes.Remove(victim.RegimeId);
         foldedRegimes++;
     }
@@ -1239,7 +1249,7 @@ internal sealed class SupplyBook
                 victim = e;
         }
         if (victim == null || foldedEdges >= MaxFolded)
-            throw new InvalidOperationException("Maximum supply edge count reached.");
+            throw new InvalidOperationException(EdgeLimit.Reached());
         edges.Remove(victim.EdgeId);
         foldedEdges++;
     }
@@ -1247,14 +1257,26 @@ internal sealed class SupplyBook
     private bool TrySelectEvictableDisabledNodeBefore(long atTick, [NotNullWhen(true)] out SupplyNodeView? victim)
     {
         victim = null;
-        if (foldedNodes >= MaxFolded) return false;
+        (long RetiredTick, string NodeId)? best = null;
+        foreach (var candidate in EvictableDisabledNodesBefore(atTick))
+            if (best == null || CompareUpdatedOrdinal(candidate, best.Value) < 0)
+                best = candidate;
+        if (best == null) return false;
+        victim = nodes[best.Value.NodeId];
+        return true;
+    }
+
+    private List<(long RetiredTick, string NodeId)> EvictableDisabledNodesBefore(long atTick)
+    {
+        var evictable = new List<(long RetiredTick, string NodeId)>();
+        if (foldedNodes >= MaxFolded) return evictable;
         var candidates = new Dictionary<string, (long RetiredTick, int EdgeCount, int ConsumerCount, bool Blocked)>(StringComparer.Ordinal);
         foreach (var n in nodes.Values)
         {
             if (!n.Enabled && n.UpdatedTick < atTick)
                 candidates[n.NodeId] = (n.UpdatedTick, 0, 0, false);
         }
-        if (candidates.Count == 0) return false;
+        if (candidates.Count == 0) return evictable;
 
         foreach (var e in edges.Values)
         {
@@ -1285,18 +1307,13 @@ internal sealed class SupplyBook
                 };
         }
 
-        (long RetiredTick, string NodeId)? best = null;
         foreach (var (nodeId, st) in candidates)
         {
             if (st.Blocked) continue;
             if (foldedEdges > MaxFolded - st.EdgeCount || foldedConsumers > MaxFolded - st.ConsumerCount) continue;
-            var candKey = (st.RetiredTick, nodeId);
-            if (best == null || CompareUpdatedOrdinal(candKey, best.Value) < 0)
-                best = candKey;
+            evictable.Add((st.RetiredTick, nodeId));
         }
-        if (best == null) return false;
-        victim = nodes[best.Value.NodeId];
-        return true;
+        return evictable;
     }
 
     private bool HasEvictableDisabledNodeBefore(long atTick) =>
@@ -1305,7 +1322,7 @@ internal sealed class SupplyBook
     private void EvictOldestDisabledNodeBefore(long atTick)
     {
         if (!TrySelectEvictableDisabledNodeBefore(atTick, out var victim))
-            throw new InvalidOperationException("Maximum supply node count reached.");
+            throw new InvalidOperationException(NodeLimit.Reached());
 
         string[] cascadeEdges = edges.Values
             .Where(e => e.FromNodeId == victim.NodeId || e.ToNodeId == victim.NodeId)
@@ -1361,7 +1378,7 @@ internal sealed class SupplyBook
         }
         else if (nodes.Count >= MaxNodes)
         {
-            Require(HasEvictableDisabledNodeBefore(req.Tick), "Maximum supply node count reached.");
+            if (!HasEvictableDisabledNodeBefore(req.Tick)) NodeLimit.Require(nodes.Count);
         }
 
         transitions = AdvanceTo(req.Tick, wakeActors, wakeSites, out _);
@@ -1433,7 +1450,7 @@ internal sealed class SupplyBook
         }
         else if (edges.Count >= MaxEdges)
         {
-            Require(HasEvictableClosedEdgeBefore(req.Tick) && foldedEdges < MaxFolded, "Maximum supply edge count reached.");
+            if (!HasEvictableClosedEdgeBefore(req.Tick) || foldedEdges >= MaxFolded) EdgeLimit.Require(edges.Count);
         }
 
         transitions = AdvanceTo(req.Tick, wakeActors, wakeSites, out _);
@@ -1556,8 +1573,7 @@ internal sealed class SupplyBook
         }
         else if (consumers.Count >= MaxConsumers)
         {
-            Require(HasEvictableInactiveConsumerBefore(req.Tick) && foldedConsumers < MaxFolded,
-                "Maximum supply consumer count reached.");
+            if (!HasEvictableInactiveConsumerBefore(req.Tick) || foldedConsumers >= MaxFolded) ConsumerLimit.Require(consumers.Count);
         }
 
         transitions = AdvanceTo(req.Tick, wakeActors, wakeSites, out _);
@@ -1689,8 +1705,7 @@ internal sealed class SupplyBook
         bool existingRegime = regimes.ContainsKey(req.RegimeId);
         if (!existingRegime && regimes.Count >= MaxRegimes)
         {
-            Require(HasEvictableRegimeBefore(req.Tick) && foldedRegimes < MaxFolded,
-                "Maximum supply regime count reached.");
+            if (!HasEvictableRegimeBefore(req.Tick) || foldedRegimes >= MaxFolded) RegimeLimit.Require(regimes.Count);
         }
 
         transitions = AdvanceTo(req.Tick, wakeActors, wakeSites, out _);

@@ -262,7 +262,7 @@ internal sealed partial class Institution
     public static Institution Restore(InstitutionImage image,Social social,AccountLedger ledger,ActorIdentities ids)
     {
         var state=new Institution();
-        var timeline=new Social();
+        var timeline=social.Replay();
         var events=social.Capture().Events;
         foreach (var row in image.Entries)
         {

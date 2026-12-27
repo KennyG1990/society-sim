@@ -249,6 +249,7 @@ internal sealed partial class Behavior
 {
     private readonly Dictionary<(string,int),Procedure> procedures=[];
     private readonly Dictionary<(string,string),FacilityReport> reports=[];
+    private const int MaxOrders=4096;
     private readonly Dictionary<string,BatchState> batches=new(StringComparer.Ordinal);
     private readonly ActorTable<string> carrying=new();
     private readonly HashSet<string> subjects=new(StringComparer.Ordinal);
@@ -340,7 +341,7 @@ internal sealed partial class Behavior
             Require(Hash(prior)==Hash(input),"Conflicting procedure version.");
             return false;
         }
-        Require(procedures.Count<256,"Procedure limit.");
+        ProcedureLimit.Require(procedures.Count);
         procedures.Add(key,input with { Operations=input.Operations.Select(op=>op with {
             Effects=op.Effects?.ToArray(),
             Inputs=op.Inputs?.ToArray(),
@@ -366,9 +367,9 @@ internal sealed partial class Behavior
         var key=(input.ActorId,input.SiteId);
         var last=reports.GetValueOrDefault(key);
         if (last!=null && Hash(last)==Hash(input)) return false;
-        Require(input.Tick==tick && input.Revision-1==(last?.Revision??0) &&
-            (last!=null || reports.Count<8192) && !minds[input.ActorId].RetiredAt.HasValue,
+        Require(input.Tick==tick && input.Revision-1==(last?.Revision??0) && !minds[input.ActorId].RetiredAt.HasValue,
             "Expected current observation and next revision.");
+        if (last==null) FacilityReportLimit.Require(reports.Count);
         if (carrying.TryGetValue(input.ActorId,out var id))
         {
             var o=batches[id].Order;
@@ -432,13 +433,13 @@ internal sealed partial class Behavior
             (stored.Endpoints!=null || !retiredSites.Contains(stored.Destination)) &&
             !subjects.Contains(stored.SubjectId),
             "Duplicate subject, expired order or retired destination.");
-        if (RuntimeRetainSettledOrders is int retainOrders && retainOrders < 4096)
+        if (RuntimeRetainSettledOrders is int retainOrders && retainOrders < MaxOrders)
         {
-            int trigger = Math.Min(4096, Math.Max(retainOrders * 2, retainOrders + 64));
+            int trigger = Math.Min(MaxOrders, Math.Max(retainOrders * 2, retainOrders + 64));
             if (ReservedBatchSlots >= trigger) PruneSettledWorkSlots(retainOrders, requireShortageSlot: false);
         }
-        Require(ReservedBatchSlots<4096 && subjects.Add(stored.SubjectId),
-            "Order limit reached.");
+        OrderLimit.Require(ReservedBatchSlots,null,RuntimeRetainSettledOrders);
+        subjects.Add(stored.SubjectId);
         batches.Add(stored.OrderId,new(stored,stored.ActorId,stored.Condition));
         carrying.Add(stored.ActorId,stored.OrderId);
         WakeHolder(stored.ActorId);

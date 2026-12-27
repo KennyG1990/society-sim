@@ -105,33 +105,44 @@ internal sealed partial class Social
         return false;
     }
 
-    private void CheckOccurrenceClaim(string occurrence, string subject, string predicate, string value)
+    private void CheckOccurrenceClaim(string occurrence, string subject, string predicate, string value, long at)
     {
-        if (occurrenceClaims.TryGetValue(occurrence, out var claim))
-        {
-            if (claim.Subject != subject || claim.Predicate != predicate || claim.Value != value)
-                throw new ArgumentException("Occurrence witnesses and announcements must share the same subject, predicate, and value.");
-        }
+        if (!occurrenceClaims.TryGetValue(occurrence, out var claim) ||
+            claim.Subject == subject && claim.Predicate == predicate && claim.Value == value)
+            return;
+        // Announcements that have ended by then don't count, also if nothing has happened since that would have removed them.
+        if (claim.Persistent || announcementsOrder.Any(a => a.Occurrence == occurrence && a.LearnUntil > at))
+            throw new ArgumentException("Occurrence witnesses and announcements must share the same subject, predicate, and value.");
     }
 
-    private void RecordOccurrenceClaim(string? occurrence, string subject, string predicate, string value,
+    private void RecordOccurrenceClaim(string? occurrence, string subject, string predicate, string value, long at,
         bool persistent = true, int announcementDelta = 0)
     {
         if (occurrence == null) return;
-        CheckOccurrenceClaim(occurrence, subject, predicate, value);
+        CheckOccurrenceClaim(occurrence, subject, predicate, value, at);
         int activeCount = occurrenceClaims.TryGetValue(occurrence, out var cur) ? cur.ActiveAnnouncements : 0;
         bool isPersistent = cur.Persistent || persistent;
         occurrenceClaims[occurrence] = (subject, predicate, value, Math.Max(0, activeCount + announcementDelta), isPersistent);
     }
 
-    internal bool HasAnnouncementId(string? id) =>
-        !string.IsNullOrWhiteSpace(id) && announcementsById.ContainsKey(id);
+    internal bool CanBeLearned(string? id, long at) =>
+        !string.IsNullOrWhiteSpace(id) && announcementsById.TryGetValue(id, out var node) && at < node.Value.LearnUntil;
 
-    internal bool HasEventOrAnnouncement(string id) =>
-        events.ContainsKey(id) ||
-        announcementsById.ContainsKey(id) ||
-        announcementMeta.ContainsKey(id) ||
-        retractionByTarget.ContainsKey(id);
+    internal bool HasEventOrAnnouncement(string id, long at) =>
+        events.ContainsKey(id) || announcementMeta.ContainsKey(id) && !Gone(id, at) || TakenBack(id, at);
+
+    // From the tick when it ends, an announcement that nobody heard is gone, also if nothing has happened since that would have removed it (#488).
+    private bool Gone(string id, long at) =>
+        announcementsById.TryGetValue(id, out var node) && node.Value.LearnUntil <= at && !announcementMeta[id].HasDeliveries;
+
+    private bool TakenBack(string id, long at) => retractionByTarget.TryGetValue(id, out var by) && !Gone(by, at);
+
+    // The announcement that somebody tells further, in person or in a letter. A letter can have the same ID as an announcement, so what counts is where the report comes from.
+    private string? ToldAnnouncement(SocialEvent e) => e.Kind == "courier" ? e.AnnouncementSite == null ? null : e.Reference
+        : e.Kind == "tell" && ReportToldBy(e) is { } told && inbox.TryGetValue(e.ActorId, out var known) && known.TryGetValue(told, out var r) && r is { AnnouncementSite: not null, Retracts: null } ? told : null;
+
+    // If nobody ever hears it, there'll be nothing left of it. So whoever tells it now has to remember.
+    private bool TakenBackUnheard(string id, long at) => TakenBack(id, at) && !announcementMeta[retractionByTarget[id]].HasDeliveries;
 
     private static bool SamePresentActors(string[]? saved, string[]? req)
     {
@@ -173,8 +184,9 @@ internal sealed partial class Social
               req.Occurrence == null &&
               req.Until == null);
 
-    private SocialAnnouncementRecord? FindAnnouncementTarget(string targetId)
+    private SocialAnnouncementRecord? FindAnnouncementTarget(string targetId, long at)
     {
+        if (Gone(targetId, at)) return null;
         if (announcementsById.TryGetValue(targetId, out var node))
             return node.Value;
         if (announcementMeta.TryGetValue(targetId, out var meta))
@@ -201,7 +213,7 @@ internal sealed partial class Social
         }
         else if (rec.Occurrence != null)
         {
-            RecordOccurrenceClaim(rec.Occurrence, rec.Subject, rec.Predicate, rec.Value, persistent: false, announcementDelta: 1);
+            RecordOccurrenceClaim(rec.Occurrence, rec.Subject, rec.Predicate, rec.Value, rec.Tick, persistent: false, announcementDelta: 1);
         }
     }
 
@@ -267,7 +279,7 @@ internal sealed partial class Social
         inbox.TryGetValue(actorId, out var box);
         if (rec.Retracts == null)
         {
-            if (retractionByTarget.ContainsKey(rec.AnnouncementId)) return false;
+            if (TakenBack(rec.AnnouncementId, deliveryTick)) return false;
             return (box == null || !box.ContainsKey(rec.AnnouncementId)) &&
                    !retracted.Contains((actorId, rec.AnnouncementId)) &&
                    (rec.Occurrence == null || !HasActiveOccurrence(actorId, rec.Occurrence, deliveryTick, pendingRetractedOrigins));
@@ -311,21 +323,16 @@ internal sealed partial class Social
         ArgumentNullException.ThrowIfNull(req);
         ModuleCatalog.CheckId(req.AnnouncementId, "announcementId");
         ModuleCatalog.CheckId(req.SiteId, "siteId");
-        Check(req.Confidence is >= 1 and <= 100);
+        Check(req.Confidence is >= 1 and <= 100, "confidence goes from 1 to 100.");
 
-        if (announcementsById.TryGetValue(req.AnnouncementId, out var existingNode))
-        {
-            if (!MatchesAnnouncementReplay(existingNode.Value, req))
-                throw new ArgumentException("Conflicting site announcement replay.");
-            return new(false, req.AnnouncementId, 0, []);
-        }
+        if (IsExactAnnouncementReplay(req)) return new(false, req.AnnouncementId, 0, []);
 
-        Check(req.Tick >= Tick && req.Tick <= 1_000_000_000_000);
-        Check(req.LearnUntil > req.Tick && req.LearnUntil <= 1_000_000_000_000);
+        if (req.Tick < Tick) Check(false, $"tick {req.Tick} is before the latest one, {Tick}.");
+        Check(req.Tick <= 1_000_000_000_000, "the tick is too large.");
+        Check(req.LearnUntil > req.Tick, "learnUntil has to be later than tick.");
+        Check(req.LearnUntil <= 1_000_000_000_000, "learnUntil can't be later than 1,000,000,000,000.");
 
-        Check(!events.ContainsKey(req.AnnouncementId) &&
-              !announcementMeta.ContainsKey(req.AnnouncementId) &&
-              !retractionByTarget.ContainsKey(req.AnnouncementId));
+        Check(!HasEventOrAnnouncement(req.AnnouncementId, req.Tick), "there already is an event or an announcement with this ID.");
 
         SocialAnnouncementRecord rec;
         if (req.Retracts == null)
@@ -334,12 +341,13 @@ internal sealed partial class Social
             ModuleCatalog.CheckId(req.Predicate, "predicate");
             if (!ModuleCatalog.ValidId(req.Value))
                 throw new ArgumentException("Supply a nonblank value of up to 256 characters.", "value");
-            Check(req.Until == null || (req.Until.Value >= req.LearnUntil && req.Until.Value <= 1_000_000_000_000));
+            Check(req.Until == null || req.Until.Value >= req.LearnUntil, "until can't be earlier than learnUntil.");
+            Check(req.Until == null || req.Until.Value <= 1_000_000_000_000, "until can't be later than 1,000,000,000,000. Leave it out for a report without an end.");
             if (req.Text != null) ModuleCatalog.CheckSingleLineText(req.Text, "text", 512);
             if (req.Occurrence != null)
             {
                 ModuleCatalog.CheckId(req.Occurrence, "occurrence");
-                CheckOccurrenceClaim(req.Occurrence, req.Subject!, req.Predicate!, req.Value!);
+                CheckOccurrenceClaim(req.Occurrence, req.Subject!, req.Predicate!, req.Value!, req.Tick);
             }
             rec = new(req.AnnouncementId, req.Tick, req.SiteId, req.Subject!, req.Predicate!, req.Value!,
                 req.LearnUntil, req.Until, req.Confidence, req.Text, req.Occurrence, null)
@@ -351,11 +359,11 @@ internal sealed partial class Social
         {
             ModuleCatalog.CheckId(req.Retracts, "retracts");
             Check(req.Subject == null && req.Predicate == null && req.Value == null &&
-                  req.Text == null && req.Occurrence == null && req.Until == null &&
-                  req.Retracts != req.AnnouncementId);
-            var target = FindAnnouncementTarget(req.Retracts);
-            Check(target != null && target.Retracts == null && target.SiteId == req.SiteId &&
-                  !retractionByTarget.ContainsKey(req.Retracts));
+                  req.Text == null && req.Occurrence == null && req.Until == null, "a retraction names the announcement in retracts, and takes no subject, predicate, value, text, occurrence or until.");
+            Check(req.Retracts != req.AnnouncementId, "a retraction needs an ID of its own.");
+            var target = FindAnnouncementTarget(req.Retracts, req.Tick);
+            Check(target != null && target.Retracts == null && !TakenBack(req.Retracts, req.Tick), "retracts has to name an announcement that is still there and hasn't been taken back. One that ends without anybody hearing it is gone.");
+            Check(target!.SiteId == req.SiteId, "that announcement was made at another site.");
             rec = new(req.AnnouncementId, req.Tick, req.SiteId, target!.Subject, target.Predicate, target.Value,
                 req.LearnUntil, null, req.Confidence, null, null, req.Retracts)
             {
@@ -369,7 +377,7 @@ internal sealed partial class Social
             if (CanDeliverAnnouncement(actorId, rec, req.Tick))
             {
                 string deliveryId = Fingerprint(actorId, "announce/" + rec.AnnouncementId);
-                Check(!HasEventOrAnnouncement(deliveryId) && deliveryId != rec.AnnouncementId);
+                Check(!HasEventOrAnnouncement(deliveryId, req.Tick) && deliveryId != rec.AnnouncementId, "another event has the ID that the engine needs for this.");
             }
         }
 
@@ -419,8 +427,10 @@ internal sealed partial class Social
     {
         ModuleCatalog.CheckId(actorId, "actorId");
         ModuleCatalog.CheckId(siteId, "siteId");
-        Check(tick >= Tick && tick <= 1_000_000_000_000);
-        Check(ids.Resolve(new(ActorId: actorId)) != null && !departed.Contains(actorId));
+        if (tick < Tick) Check(false, $"tick {tick} is before the latest one, {Tick}.");
+        Check(tick <= 1_000_000_000_000, "the tick is too large.");
+        Check(ids.Resolve(new(ActorId: actorId)) != null, "actorId isn't bound to anybody.");
+        Check(!departed.Contains(actorId), "the actor has exited.");
         if (!announcementsBySite.TryGetValue(siteId, out var siteList) || siteList.Count == 0)
             return new(0, []);
 
@@ -437,10 +447,10 @@ internal sealed partial class Social
                 seenOccurrences != null && seenOccurrences.Contains(ann.Occurrence))
                 continue;
             string deliveryId = Fingerprint(actorId, "announce/" + ann.AnnouncementId);
-            if (HasEventOrAnnouncement(deliveryId))
+            if (HasEventOrAnnouncement(deliveryId, tick))
             {
                 if (autoArrival) continue;
-                Check(false);
+                Check(false, "another event has the ID that the engine needs for this.");
             }
             if (ann.Retracts != null)
                 (pendingRetracts ??= new(StringComparer.Ordinal)).Add(ann.Retracts);
@@ -457,10 +467,10 @@ internal sealed partial class Social
             if (ann.Until is long until && tick >= until) continue;
             if (!CanDeliverAnnouncement(actorId, ann, tick)) continue;
             var ev = BuildAnnouncementDelivery(actorId, ann, tick);
-            if (HasEventOrAnnouncement(ev.EventId))
+            if (HasEventOrAnnouncement(ev.EventId, tick))
             {
                 if (autoArrival) continue;
-                Check(false);
+                Check(false, "another event has the ID that the engine needs for this.");
             }
             if (Apply(ev, ids, autoArrival ? null : world, announcementDelivery: true))
                 deliveredIds.Add(ann.AnnouncementId);
@@ -512,7 +522,7 @@ internal sealed partial class Social
                 if (ann.Occurrence != null)
                 {
                     ModuleCatalog.CheckId(ann.Occurrence, "occurrence");
-                    CheckOccurrenceClaim(ann.Occurrence, ann.Subject, ann.Predicate, ann.Value);
+                    CheckOccurrenceClaim(ann.Occurrence, ann.Subject, ann.Predicate, ann.Value, ann.Tick);
                 }
             }
             else
@@ -562,5 +572,10 @@ internal sealed partial class Social
             Check(ann.LearnUntil > Tick);
             if (ann.Retracts == null) Check(!retractionByTarget.ContainsKey(ann.AnnouncementId));
         }
+        // Saves from before #561 don't have it with what was told yet.
+        var unheard = saved.Where(ann => ann.Retracts != null && TakenBackUnheard(ann.Retracts, Tick)).ToDictionary(ann => ann.Retracts!, ann => ann.Tick, StringComparer.Ordinal);
+        if (unheard.Count == 0) return;
+        foreach (var e in events.Values.Where(e => e.TakenBack == null).ToArray())
+            if (ToldAnnouncement(e) is { } told && unheard.TryGetValue(told, out long since) && since < e.Tick) events[e.EventId] = e with { TakenBack = true };
     }
 }

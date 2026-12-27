@@ -1463,22 +1463,22 @@ internal static class StepControlAndSponsorship
 
             for (int i = 0; i < 4097; i++)
             {
-                var st = s.AdvanceAutonomy(new(0, 8, i + 1)).Events.Single().Step!;
-                s.CancelStep(new("f1", st.Token, 0, $"ev-fifo-{i}", "fifoFill"));
+                var st = s.AdvanceAutonomy(new(i, 8, i + 1)).Events.Single().Step!;
+                s.CancelStep(new("f1", st.Token, i, $"ev-fifo-{i}", "fifoFill"));
             }
             s.Save();
         }
         using (var s = EngineSession.Connect(fifoCfg, fifoSlot))
         {
             long nextBatch = s.ReadAutonomy(new()).Batch;
-            var s1 = s.AdvanceAutonomy(new(0, 8, ++nextBatch)).Events.Single().Step!;
-            s.CancelStep(new("f1", s1.Token, 0, "ev-fifo-4097", "evictOldestAfterReload"));
-            var s2 = s.AdvanceAutonomy(new(0, 8, ++nextBatch)).Events.Single().Step!;
-            Reject<ArgumentException>(() => s.CancelStep(new("f1", s2.Token, 0, "ev-fifo-4096", "recentOverwrittenStillHeld")),
+            var s1 = s.AdvanceAutonomy(new(4097, 8, ++nextBatch)).Events.Single().Step!;
+            s.CancelStep(new("f1", s1.Token, 4097, "ev-fifo-4097", "evictOldestAfterReload"));
+            var s2 = s.AdvanceAutonomy(new(4098, 8, ++nextBatch)).Events.Single().Step!;
+            Reject<ArgumentException>(() => s.CancelStep(new("f1", s2.Token, 4098, "ev-fifo-4096", "recentOverwrittenStillHeld")),
                 "Stale or conflicting");
-            Reject<ArgumentException>(() => s.CancelStep(new("f1", s2.Token, 0, "ev-fifo-1", "secondOldestStillHeld")),
+            Reject<ArgumentException>(() => s.CancelStep(new("f1", s2.Token, 4098, "ev-fifo-1", "secondOldestStillHeld")),
                 "Stale or conflicting");
-            Require(s.CancelStep(new("f1", s2.Token, 0, "ev-fifo-0", "oldestEvictedCleanly")).Kind == "stepCancelled",
+            Require(s.CancelStep(new("f1", s2.Token, 4098, "ev-fifo-0", "oldestEvictedCleanly")).Kind == "stepCancelled",
                 "Expected oldest FIFO evidenceId ev-fifo-0 to be evicted cleanly at 4096 capacity across reload.");
         }
 
@@ -1490,7 +1490,7 @@ internal static class StepControlAndSponsorship
             s.BindActor(new("b1", "b1", "worker"));
             s.DefineNeed(new("energy", 100, 0, Weight: 3));
             s.DefineResource(new("ration", 30));
-            s.DefineAction(new("slowAct", 1, "ration", 1, 5, [new("energy", 30)]));
+            s.DefineAction(new("slowAct", 1, "ration", 1, 9_000, [new("energy", 30)]));
             s.SupplyTarget(new("bin-mf", "ration", 20, 1));
             s.SetupAutonomy(new([new("hub", [], ["bin-mf"])], Execution: "host"));
             s.AddNeed(new("a1", "energy", 30));
@@ -1511,8 +1511,8 @@ internal static class StepControlAndSponsorship
             s.CancelStep(new("a1", firstAdv["a1"].Token, 0, "ev-a1", "aOverwrite1"));
             for (int i = 2; i <= 4096; i++)
             {
-                var st = s.AdvanceAutonomy(new(0, 8, ++batch)).Events.Single(e => e.ActorId == "a1").Step!;
-                s.CancelStep(new("a1", st.Token, 0, $"ev-a{i}", "fillAfterA0"));
+                var st = s.AdvanceAutonomy(new(i, 8, ++batch)).Events.Single(e => e.ActorId == "a1").Step!;
+                s.CancelStep(new("a1", st.Token, i, $"ev-a{i}", "fillAfterA0"));
             }
             // Now FIFO order MUST still be ["ev-b0", "ev-a0", "ev-a1", ..., "ev-a4096"], and b1 still holds firstAdv["b1"]!
             s.Save();
@@ -1522,12 +1522,12 @@ internal static class StepControlAndSponsorship
             var bView = s.ReadAutonomy(new("b1")).Actor!;
             Require(bView.Step != null, "Expected b1 pending step preserved across reload.");
             // Overwrite b1 -> moves ev-b0 (index 0) to historical (4097 historical > 4096 -> ev-b0 evicted while ev-a0 stays retained!)
-            s.CancelStep(new("b1", bView.Step!.Token, 0, "ev-b1", "bEvictOldest"));
+            s.CancelStep(new("b1", bView.Step!.Token, 4096, "ev-b1", "bEvictOldest"));
             long batch = s.ReadAutonomy(new()).Batch;
-            var bNext = s.AdvanceAutonomy(new(0, 8, ++batch)).Events.Single(e => e.ActorId == "b1").Step!;
-            Reject<ArgumentException>(() => s.CancelStep(new("b1", bNext.Token, 0, "ev-a0", "a0MustStayRetained")),
+            var bNext = s.AdvanceAutonomy(new(4096, 8, ++batch)).Events.Single(e => e.ActorId == "b1").Step!;
+            Reject<ArgumentException>(() => s.CancelStep(new("b1", bNext.Token, 4096, "ev-a0", "a0MustStayRetained")),
                 "Stale or conflicting");
-            Require(s.CancelStep(new("b1", bNext.Token, 0, "ev-b0", "b0WasOldestEvicted")).Kind == "stepCancelled",
+            Require(s.CancelStep(new("b1", bNext.Token, 4096, "ev-b0", "b0WasOldestEvicted")).Kind == "stepCancelled",
                 "Expected ev-b0 to be evicted ahead of ev-a0 via preserved multi-actor FIFO order.");
         }
     }

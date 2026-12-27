@@ -38,10 +38,10 @@ public sealed record DefineTraitRequest(
 
 public sealed record TraitDefinition(
     string TraitId,
-    string? Category,
-    bool Public,
-    TraitNeedModifier[] NeedModifiers,
-    TraitFamilyModifier[] FamilyModifiers)
+    string? Category = null,
+    bool Public = false,
+    TraitNeedModifier[] NeedModifiers = null!,
+    TraitFamilyModifier[] FamilyModifiers = null!)
 {
     public bool Equals(TraitDefinition? other) =>
         other is not null &&
@@ -238,10 +238,22 @@ internal sealed class TraitsBook
     internal const int MinPreferenceBps = 2_500;
     internal const int MaxPreferenceBps = 25_000;
     internal const int MaxDrawBacktrackSteps = 4096;
+    private static readonly Limit TraitDefinitionLimit = new("traitDefinitions", MaxTraitDefinitions);
+    private static readonly Limit TraitCategoryLimit = new("traitCategories", MaxTraitCategories);
+    private static readonly Limit TraitExclusionLimit = new("traitExclusions", MaxTraitExclusions);
+    private static readonly Limit ActorTraitLimit = new("actorTraits", MaxTraitsPerActor, "actor");
 
     private readonly Dictionary<string, TraitDefinition> definitions = new(StringComparer.Ordinal);
     private readonly HashSet<(string TraitA, string TraitB)> exclusions = [];
     private readonly Dictionary<string, string[]> actorTraits = new(StringComparer.Ordinal);
+
+    internal LimitUse[] Limits() =>
+    [
+        TraitDefinitionLimit.Use(definitions.Count),
+        TraitCategoryLimit.Use(CountDistinctCategories(null)),
+        TraitExclusionLimit.Use(exclusions.Count),
+        ActorTraitLimit.Fullest(actorTraits.Select(a => (a.Key, a.Value.Length)))
+    ];
 
     internal bool HasData => definitions.Count > 0 || exclusions.Count > 0 || actorTraits.Count > 0;
 
@@ -290,7 +302,7 @@ internal sealed class TraitsBook
         var cleanNeeds = new TraitNeedModifier[needMods.Length];
         for (int i = 0; i < needMods.Length; i++)
         {
-            var m = needMods[i] ?? throw new ArgumentNullException(nameof(request));
+            var m = needMods[i] ?? throw new ArgumentException("A row is empty.");
             if (m.NeedId != null)
             {
                 ModuleCatalog.CheckId(m.NeedId, "needId");
@@ -316,7 +328,7 @@ internal sealed class TraitsBook
         var cleanFams = new TraitFamilyModifier[famMods.Length];
         for (int i = 0; i < famMods.Length; i++)
         {
-            var m = famMods[i] ?? throw new ArgumentNullException(nameof(request));
+            var m = famMods[i] ?? throw new ArgumentException("A row is empty.");
             ModuleCatalog.CheckId(m.Family, "family");
             Require(seenFams.Add(m.Family), $"Duplicate family modifier for '{m.Family}'.");
             Require(m.PreferenceBps is >= MinPreferenceBps and <= MaxPreferenceBps,
@@ -344,6 +356,13 @@ internal sealed class TraitsBook
         return cats.Count;
     }
 
+    private bool HasCategory(string category)
+    {
+        foreach (var d in definitions.Values)
+            if (d.Category == category) return true;
+        return false;
+    }
+
     internal TraitDefinitionResult DefineTrait(DefineTraitRequest request)
     {
         var normalized = CanonicalizeDefinition(request);
@@ -352,10 +371,9 @@ internal sealed class TraitsBook
             Require(prior.Equals(normalized), $"Conflicting definition for trait '{normalized.TraitId}'.");
             return new(false, CopyDefinition(prior));
         }
-        if (definitions.Count >= MaxTraitDefinitions)
-            throw new InvalidOperationException($"Trait definition limit of {MaxTraitDefinitions} reached.");
-        if (normalized.Category != null && CountDistinctCategories(normalized.Category) > MaxTraitCategories)
-            throw new InvalidOperationException($"Trait category limit of {MaxTraitCategories} reached.");
+        TraitDefinitionLimit.Require(definitions.Count);
+        if (normalized.Category != null && !HasCategory(normalized.Category))
+            TraitCategoryLimit.Require(CountDistinctCategories(null));
         definitions.Add(normalized.TraitId, normalized);
         return new(true, CopyDefinition(normalized));
     }
@@ -388,8 +406,7 @@ internal sealed class TraitsBook
         var dto = new TraitExclusion(pair.A, pair.B);
         if (exclusions.Contains(pair))
             return new(false, dto);
-        if (exclusions.Count >= MaxTraitExclusions)
-            throw new InvalidOperationException($"Trait exclusion limit of {MaxTraitExclusions} reached.");
+        TraitExclusionLimit.Require(exclusions.Count);
         foreach (var kv in actorTraits)
         {
             if (Array.BinarySearch(kv.Value, pair.A, StringComparer.Ordinal) >= 0 &&
@@ -403,10 +420,12 @@ internal sealed class TraitsBook
     internal (bool Changed, string[] SortedIds) ValidateSetTraits(string actorId, string[] traitIds)
     {
         ArgumentNullException.ThrowIfNull(traitIds);
-        Require(traitIds.Length <= MaxTraitsPerActor, $"An actor can hold at most {MaxTraitsPerActor} traits.");
+        if (traitIds.Length > MaxTraitsPerActor)
+            throw new ArgumentException(ActorTraitLimit.Reached(actorId));
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (string rawId in traitIds)
         {
+            if (rawId == null) throw new ArgumentException("A row is empty.");
             ModuleCatalog.CheckId(rawId, "traitId");
             Require(seen.Add(rawId), $"Duplicate trait '{rawId}'.");
             Require(definitions.ContainsKey(rawId), $"Unknown trait '{rawId}'.");
@@ -439,6 +458,7 @@ internal sealed class TraitsBook
             var catSet = new HashSet<string>(StringComparer.Ordinal);
             foreach (string c in request.RequiredCategories)
             {
+                if (c == null) throw new ArgumentException("A row is empty.");
                 ModuleCatalog.CheckId(c, "requiredCategory");
                 catSet.Add(c);
             }
