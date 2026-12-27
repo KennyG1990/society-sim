@@ -106,6 +106,8 @@ internal static class ModuleCommands
                 "setMemoryPolicy" => new { applied = session.SetMemoryPolicy(Data<MemoryPolicy>(value)) },
                 "recordSocial" => new { applied = session.RecordSocial(Data<SocialEvent>(value)) },
                 "socialStatus" => session.ReadSocial(Data<SocialQuery>(value)),
+                "setRelationRules" => new { applied = session.SetRelationRules(Data<RelationRules>(value)) },
+                "recordTogether" => new { counted = session.RecordTogether(Data<TogetherReport>(value)) },
                 "socialVeracity" => session.ReadVeracity(Data<VeracityQuery>(value)),
                 "socialTellable" => session.ReadTellable(Data<SocialTellableQuery>(value)),
                 "announceSocial" => session.AnnounceSocial(Data<SocialAnnouncementRequest>(value)),

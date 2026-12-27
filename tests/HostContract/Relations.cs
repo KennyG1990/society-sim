@@ -1,0 +1,482 @@
+#nullable enable
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using SocietySim.Hosting;
+
+/// <summary>What people think of each other changes with time as well (#441).</summary>
+internal static class RelationsContract
+{
+    private const string Ada = "ada", Ben = "ben", Cleo = "cleo";
+
+    private static void Require(bool ok, string message)
+    {
+        if (!ok) throw new Exception(message);
+    }
+
+    private static string Refused(Action call)
+    {
+        try { call(); return "nothing"; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return e.Message; }
+    }
+
+    private static string Text(object? value) => JsonSerializer.Serialize(value, EngineSession.Json);
+
+    private static EngineSession Open(string slot, string? encoding = null, params string[] more) =>
+        EngineSession.Connect(new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social", .. more]) { CheckpointEncoding = encoding }, slot);
+
+    /// <summary>People who aren't on the map. The game says when each thing happens.</summary>
+    private static EngineSession Town(string slot, string? encoding = null, params string[] more)
+    {
+        var game = Open(slot, encoding, more);
+        foreach (string who in new[] { Ada, Ben, Cleo, "dan" }) game.BindActor(new(who, who, "person", Capabilities: ["witness"]));
+        return game;
+    }
+
+    private static Relationship? Of(EngineSession game, string who, string other, bool reasons = false) =>
+        game.ReadSocial(new(who) { Reasons = reasons ? true : null }).Relationships.SingleOrDefault(r => r.Other == other);
+
+    // Without behavior the clock is that of the latest event. So somebody else does something.
+    private static int clock;
+    private static EngineSession At(EngineSession game, long tick)
+    {
+        Require(game.RecordSocial(new($"time{Interlocked.Increment(ref clock)}", tick, "dan", "talk", Value: "off")), "Setup: time goes on.");
+        return game;
+    }
+
+    private static void Helps(EngineSession game, long tick, string id, string who = Ben, string whom = Ada) => Require(game.RecordSocial(new(id, tick, who, "help", whom)), "Setup: help.");
+
+    // Liking and dislike go back to neutral, one point in so many ticks. Those who are close take longer for it. Trust goes back to 50.
+    private static void Fades(string directory)
+    {
+        using var game = Town(Path.Combine(directory, "fades.sim"));
+        Helps(game, 0, "h1"); Helps(game, 0, "h2");
+        Require(game.RecordSocial(new("d", 0, Cleo, "deception", Ada)), "Setup: a deception.");
+        for (int i = 0; i < 5; i++) Helps(game, 0, $"b{i}", Ada, Ben);
+        Require(game.SetRelationRules(new(1) { Fade = 10, FadeTrust = 100 }), "Setup: rules.");
+        void Is(long tick, string who, string other, int trust, int affinity)
+        {
+            At(game, tick);
+            var r = Of(game, who, other)!;
+            Require((r.Trust, r.Affinity) == (trust, affinity), $"Tick {tick}: {who} should think {trust}/{affinity} of {other}, and it's {Text(r)}");
+        }
+        Is(0, Ada, Ben, 70, 24); Is(9, Ada, Ben, 70, 24); Is(10, Ada, Ben, 70, 23); Is(99, Ada, Ben, 70, 15); Is(99, Ada, Cleo, 20, -16);
+        // Ben is close to Ada with 60. So it takes 40 ticks for a point down to 49, and then 10.
+        Is(100, Ben, Ada, 99, 58);
+        Is(239, Ada, Ben, 68, 1); Is(240, Ada, Ben, 68, 0); Is(250, Ada, Cleo, 22, 0);
+        Is(439, Ben, Ada, 96, 50); Is(440, Ben, Ada, 96, 49); Is(449, Ben, Ada, 96, 49); Is(450, Ben, Ada, 96, 48); Is(929, Ben, Ada, 91, 1); Is(930, Ben, Ada, 91, 0);
+        Is(2_000, Ada, Ben, 50, 0); Is(2_999, Ada, Cleo, 49, 0); Is(3_000, Ada, Cleo, 50, 0); Is(9_000, Ben, Ada, 50, 0);
+        Require(Of(game, Ada, Ben) is { Promises: 0, Together: null, Reasons: null }, "They still know each other.");
+        // Their own limit and pace for those who are close.
+        Require(game.SetRelationRules(new(2) { Fade = 10, Close = 12, FadeClose = 1_000 }), "Setup: other rules.");
+        Helps(game, 9_000, "late");
+        Is(9_999, Ada, Ben, 60, 12); Is(10_000, Ada, Ben, 60, 11); Is(10_110, Ada, Ben, 60, 0);
+    }
+
+    // The same as counting tick by tick, with whatever happens in between and whatever the rules are.
+    private static void LikeCounting(string directory)
+    {
+        for (int seed = 1; seed <= 40; seed++)
+        {
+            var dice = new Random(seed);
+            string slot = Path.Combine(directory, $"count{seed}.sim");
+            var game = Town(slot, seed % 3 == 0 ? "br2" : null);
+            int affinity = 0, trust = 50, revision = 0; long waited = 0, waitedTrust = 0;
+            RelationRules? rules = null;
+            for (int tick = 0; tick < 400; tick++)
+            {
+                if (tick > 0 && rules != null)
+                {
+                    long each = Math.Abs(affinity) >= (rules.Close ?? 50) ? rules.FadeClose ?? 4 * (rules.Fade ?? 0) : rules.Fade ?? 0;
+                    if (affinity == 0 || rules.Fade == null) waited = 0;
+                    else if (++waited >= each) (affinity, waited) = (affinity - Math.Sign(affinity), 0);
+                    if (trust == 50 || rules.FadeTrust == null) waitedTrust = 0;
+                    else if (++waitedTrust >= rules.FadeTrust) (trust, waitedTrust) = (trust - Math.Sign(trust - 50), 0);
+                }
+                bool changes = dice.Next(60) == 0;
+                void Rules()
+                {
+                    long? fade = dice.Next(4) == 0 ? null : dice.Next(1, 30);
+                    var next = new RelationRules(++revision) { Fade = fade, Close = fade != null && dice.Next(2) == 0 ? dice.Next(1, 101) : null, FadeClose = fade != null && dice.Next(2) == 0 ? dice.Next(1, 90) : null, FadeTrust = dice.Next(3) == 0 ? null : dice.Next(1, 40) };
+                    Require(game.SetRelationRules(next), "Setup: rules.");
+                    rules = next;
+                }
+                // It doesn't matter whether the rules change before or after what happens at the same time.
+                At(game, tick);
+                if (changes && tick % 2 == 0) Rules();
+                if (dice.Next(12) == 0)
+                {
+                    bool good = dice.Next(3) > 0;
+                    Require(game.RecordSocial(new($"e{tick}", tick, Ben, good ? "help" : "deception", Ada)), "Setup: something happens.");
+                    (trust, affinity) = (Math.Clamp(trust + (good ? 10 : -30), 0, 100), Math.Clamp(affinity + (good ? 12 : -25), -100, 100));
+                }
+                if (changes && tick % 2 == 1) Rules();
+                if (dice.Next(40) == 0) { game.Save(); game.Dispose(); game = Open(slot, seed % 3 == 0 ? "br2" : null); }
+                if (seed % 2 == 0 && dice.Next(20) > 0) continue; // Half of the worlds are looked at only now and then.
+                var r = Of(game, Ada, Ben) ?? new(Ben, 50, 0, 0, 0);
+                Require((r.Trust, r.Affinity) == (trust, affinity), $"World {seed}, tick {tick}: counted {trust}/{affinity}, and the engine says {Text(r)} by {Text(rules)}");
+            }
+            game.Dispose();
+        }
+    }
+
+    // Time together counts once in a while, and up to a limit. It comes on top of what has happened.
+    private static void TimeTogetherCounts(string directory)
+    {
+        string slot = Path.Combine(directory, "together.sim");
+        using (var game = Town(slot))
+        {
+            Require(Refused(() => game.RecordTogether(new([Ada, Ben], 0))) == "The rules for relations don't say yet what time together does.", "Nobody has said what it does.");
+            Require(game.SetRelationRules(new(1) { Fade = 100, Together = new(4, 10, 10) }), "Setup: rules.");
+            Require(game.RecordTogether(new([Ada, Ben, Cleo], 0)) == 3 && game.RecordTogether(new([Ada, Ben, "dan"], 9)) == 2 && game.RecordTogether(new([Ben, Ada], 9)) == 0, "Once in ten ticks for the same two.");
+            Require(Of(game, Ada, Ben) is { Trust: 50, Affinity: 4, Together: { Points: 4, Times: 1, LastTick: 0 } } && Of(game, Ben, Ada) is { Affinity: 4 }, $"Both like each other more: {Text(Of(game, Ada, Ben))}");
+            // The first times count most: 4 points, then 2.4, 1.6, 0.8, 0.8 and 0.4.
+            foreach (var (tick, points) in new[] { (10, 6), (20, 8), (30, 8), (40, 9), (50, 10), (60, 10) })
+                Require(game.RecordTogether(new([Ada, Ben], tick)) == 1 && Of(game, Ada, Ben)!.Affinity == points, $"Tick {tick}, {points}: {Text(Of(game, Ada, Ben))}");
+            Helps(game, 60, "help");
+            Require(Of(game, Ada, Ben) is { Affinity: 22, Together.Points: 10 } && Of(game, Ben, Ada) is { Affinity: 10 }, $"Help comes on top: {Text(Of(game, Ada, Ben))}");
+            // A lower limit takes nothing away.
+            Require(game.SetRelationRules(new(2) { Fade = 100, Together = new(4, 10, 2) }) && game.RecordTogether(new([Ada, Ben], 70)) == 1, "Setup: a lower limit.");
+            Require(Of(game, Ada, Ben) is { Affinity: 22, Together: { Points: 10, Times: 8, LastTick: 70 } }, $"They keep what they have: {Text(Of(game, Ada, Ben))}");
+            game.Save();
+        }
+        using var again = Open(slot);
+        // The first point goes after 100, no matter how often they've met.
+        At(again, 99); Require(Of(again, Ada, Ben) is { Affinity: 22, Together.Points: 10 }, $"Not yet: {Text(Of(again, Ada, Ben))}");
+        At(again, 100); Require(Of(again, Ada, Ben) is { Affinity: 21, Together: { Points: 9, LastTick: 70 } }, $"The first one: {Text(Of(again, Ada, Ben))}");
+        Require(Refused(() => again.RecordTogether(new([Ada, Ben], 99))).StartsWith("Tick 99 is before", StringComparison.Ordinal), "Not before the latest event.");
+        At(again, 1_000); Require(Of(again, Ada, Ben) is { Affinity: 3, Together.Points: 0 } && Of(again, Ben, Ada) is { Affinity: 0, Together: { Points: 0, Times: 8 } }, $"What comes from time together is gone: {Text(Of(again, Ada, Ben))}");
+        Require(Of(again, "dan", Ada) is { Affinity: 0, Together.Times: 1 }, "They still know each other.");
+        // Once is enough for the most, and it's not more than that. The clock of a save is that of the latest meeting, also if nothing has happened since. Two rules at the same tick are like the second one alone.
+        string much = Path.Combine(directory, "much.sim");
+        using (var game = Town(much))
+        {
+            Require(game.SetRelationRules(new(1) { Together = new(1, 1) }) && game.SetRelationRules(new(2) { Together = new(100, 1, 30) }) && game.RecordTogether(new([Ada, Ben], 7)) == 1, "Setup: a long evening.");
+            Require(Of(game, Ada, Ben)!.Affinity == 30, $"Not more than the most: {Text(Of(game, Ada, Ben))}");
+            game.Save();
+        }
+        using var later = Open(much);
+        Require(Of(later, Ada, Ben)!.Affinity == 30 && Refused(() => later.RecordTogether(new([Ada, Cleo], 6))).StartsWith("Tick 6 is before", StringComparison.Ordinal) && later.RecordTogether(new([Ada, Cleo])) == 1 && Of(later, Ada, Cleo)!.Together!.LastTick == 7, "It's still tick 7.");
+    }
+
+    // Two who suit each other get closer in the same time, and two who don't get on each other's nerves.
+    private static void WhoSuitsWhom(string directory)
+    {
+        using var game = Camp(Path.Combine(directory, "suits.sim"), out _);
+        void Is(string who, int revision, int lively, int bold) => Require(game.SetCharacter(new(who, revision) { Leanings = new() { ["lively"] = lively, ["bold"] = bold } }), "Setup: a character.");
+        Is(Ada, 1, 80, 0); Is(Ben, 1, 100, -100); Is(Cleo, 1, -100, 50);
+        Require(game.SetRelationRules(new(1) { Together = new(10, 1, 60), Fit = [new("lively", 200)] }), "Setup: rules.");
+        Require(game.RecordTogether(new([Ada, Ben, Cleo, "dan"])) == 6, "All six pairs.");
+        int Likes(string a, string b) { int one = Of(game, a, b)!.Affinity; Require(one == Of(game, b, a)!.Affinity, "Both the same."); return one; }
+        Require((Likes(Ada, Ben), Likes(Ada, Cleo), Likes(Ben, Cleo), Likes(Ada, "dan")) == (26, -6, -10, 10), $"{Likes(Ada, Ben)} {Likes(Ada, Cleo)} {Likes(Ben, Cleo)} {Likes(Ada, "dan")}");
+        // Opposites can attract, and people can change.
+        Is(Ada, 2, 0, 100);
+        Require(game.SetRelationRules(new(2) { Together = new(10, 1, 60), Fit = [new("bold", -50), new("lively", 200)] }), "Setup: other rules.");
+        game.AdvanceAutonomy(new(1, 64, 1));
+        Require(game.RecordTogether(new([Ada, Ben])) == 1 && Likes(Ada, Ben) == 34, $"Bold and shy: {Likes(Ada, Ben)}");
+        for (int t = 2; t < 90; t++) { game.AdvanceAutonomy(new(t, 64, t)); game.RecordTogether(new([Ada, Ben, Cleo])); }
+        Require((Likes(Ada, Ben), Likes(Ben, Cleo)) == (60, -60), $"Up to the limit both ways: {Likes(Ada, Ben)} {Likes(Ben, Cleo)}");
+    }
+
+    // The game says how it starts between two people, once and for each of them, with a reason.
+    private static void HowItStarts(string directory)
+    {
+        string slot = Path.Combine(directory, "starts.sim");
+        string first;
+        using (var game = Camp(slot, out _))
+        {
+            // Dan is somewhere else. It doesn't need them to be together.
+            Require(game.RecordSocial(new("s1", 0, Ada, "bond", "dan", Value: "siblings") { Trust = 80, Affinity = 60 }), "A bond.");
+            Require(!game.RecordSocial(new("s1", 0, Ada, "bond", "dan", Value: "siblings") { Trust = 80, Affinity = 60 }), "The same once more.");
+            Require(game.RecordSocial(new("s2", 0, Ben, "bond", Ada) { Affinity = -30 }) && game.RecordSocial(new("s3", 0, Cleo, "bond", Ada) { Trust = 0 }), "Only one of the two.");
+            Require(Of(game, Ada, "dan", true) is { Trust: 80, Affinity: 60, Reasons: [{ EventId: "s1", Kind: "bond", Value: "siblings", Trust: 30, Affinity: 60 }] } && Of(game, "dan", Ada) == null, $"Dan may see it differently: {Text(Of(game, Ada, "dan", true))}");
+            Require(Of(game, Ben, Ada) is { Trust: 50, Affinity: -30 } && Of(game, Cleo, Ada) is { Trust: 0, Affinity: 0 }, "What isn't said is neutral.");
+            foreach (var (e, why) in new (SocialEvent, string)[]
+            {
+                (new("x", 0, Ada, "bond", "dan") { Trust = 50 }, "this actor knows other already. A bond is how it starts."),
+                (new("x", 0, Ada, "bond", Ben), "a bond needs other, and trust from 0 to 100 or affinity from -100 to 100."),
+                (new("x", 0, Ada, "bond") { Trust = 50 }, "a bond needs other, and trust from 0 to 100 or affinity from -100 to 100."),
+                (new("x", 0, Ada, "bond", Ben) { Trust = 101 }, "a bond needs other, and trust from 0 to 100 or affinity from -100 to 100."),
+                (new("x", 0, Ada, "bond", Ben) { Affinity = -101 }, "a bond needs other, and trust from 0 to 100 or affinity from -100 to 100."),
+                (new("x", 0, Ada, "bond", Ben, Subject: "x") { Affinity = 1 }, "a bond takes no subject, predicate, reference, until or private."),
+                (new("x", 0, Ada, "bond", Ben, Private: true) { Affinity = 1 }, "a bond takes no subject, predicate, reference, until or private."),
+                (new("x", 0, Ada, "bond", Ada) { Affinity = 1 }, "other has to be somebody else than the actor."),
+                (new("x", 0, Ada, "help", Ben) { Affinity = 1 }, "trust and affinity only go with the kind bond."),
+            }) Require(Refused(() => game.RecordSocial(e)) == "Invalid social event: " + why, $"{Text(e)}: {Refused(() => game.RecordSocial(e))}");
+            Require(game.SetRelationRules(new(1) { Together = new(4, 1) }) && game.RecordTogether(new([Ada, Ben])) == 1, "Setup: they meet.");
+            Require(Refused(() => game.RecordSocial(new("x", 0, Ada, "bond", Ben) { Trust = 50 })).EndsWith("A bond is how it starts.", StringComparison.Ordinal), "They've met already.");
+            first = Text(game.ReadSocial(new(Ada) { Reasons = true }));
+            game.Save();
+        }
+        using var again = Open(slot, null, "behavior");
+        Require(Text(again.ReadSocial(new(Ada) { Reasons = true })) == first, "Opened again, it's the same.");
+    }
+
+    // For what somebody thinks of somebody else, the three events that count most. What was before they were neutral again doesn't count any more.
+    private static void Reasons(string directory)
+    {
+        string slot = Path.Combine(directory, "reasons.sim");
+        using (var game = Town(slot))
+        {
+            Require(game.SetRelationRules(new(1) { Fade = 10, FadeTrust = 10 }), "Setup: rules.");
+            Require(game.RecordSocial(new("trick", 0, Ben, "deception", Ada)), "Setup: a deception.");
+            At(game, 299);
+            Require(Of(game, Ada, Ben, true) is { Trust: 49, Affinity: 0, Reasons: [{ EventId: "trick", Kind: "deception", Trust: -30, Affinity: -25, Tick: 0 }] }, $"Still a bit wary: {Text(Of(game, Ada, Ben, true))}");
+            At(game, 300);
+            Require(Of(game, Ada, Ben, true) is { Reasons.Length: 0 }, "Neutral again, for no reason.");
+            Require(game.RecordSocial(new("p", 300, Ben, "promise", Ada)) && game.RecordSocial(new("k", 301, Ben, "kept", Ada, Reference: "p")), "Setup: a promise.");
+            foreach (int i in new[] { 2, 3, 4 }) Helps(game, 300 + i, "h" + i);
+            Require(Of(game, Ada, Ben, true)!.Reasons!.Select(r => r.EventId).SequenceEqual(["h4", "h3", "h2"]), $"The biggest first, and of those the latest: {Text(Of(game, Ada, Ben, true))}");
+            // Whoever has been lied to doesn't find it among the reasons.
+            Require(game.RecordSocial(new("char", 304, Cleo, "personality") { Personality = new(Honesty: 0) }), "Setup: a liar.");
+            Require(game.RecordSocial(new("lie", 304, Cleo, "lie", Ada, "mill", "state", "burnt")), "Setup: a lie.");
+            Require(Of(game, Ada, Cleo, true) is { Affinity: 1, Reasons.Length: 0 }, "Small talk is no reason.");
+            // Something bigger stays first, even if it's the oldest.
+            Require(game.RecordSocial(new("trap", 304, Ben, "deception", Cleo)), "Setup: another deception.");
+            foreach (int i in new[] { 5, 6, 7 }) Helps(game, 300 + i, "c" + i, Ben, Cleo);
+            Require(Of(game, Cleo, Ben, true)!.Reasons!.Select(r => r.EventId).SequenceEqual(["trap", "c7", "c6"]), $"The biggest first: {Text(Of(game, Cleo, Ben, true))}");
+            game.Save();
+        }
+        using var again = Open(slot);
+        Require(Of(again, Ada, Ben, true)!.Reasons!.Select(r => r.EventId).SequenceEqual(["h4", "h3", "h2"]) && Of(again, Ada, Ben)!.Reasons == null, "Opened again, it's the same. And only if somebody asks.");
+    }
+
+    /// <summary>Four people in a camp, with dan on a hill two ticks away.</summary>
+    private static EngineSession Camp(string slot, out HostManifest manifest, string? encoding = null, string execution = "sim")
+    {
+        manifest = new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social", "behavior"]) { CheckpointEncoding = encoding };
+        var game = EngineSession.Connect(manifest, slot);
+        game.DefineNeed(new("rest", 100, 0)); game.DefineResource(new("bed", 100_000));
+        foreach (string place in new[] { "camp", "hill" }) game.SupplyTarget(new("bed-" + place, "bed", 90_000, 1));
+        game.SetupAutonomy(new([new("camp", ["hill"], ["bed-camp"]), new("hill", ["camp"], ["bed-hill"])], Execution: execution));
+        foreach (string who in new[] { Ada, Ben, Cleo, "dan" }) { game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "rest", 100)); game.EnrollActor(new(who, "camp")); }
+        return game;
+    }
+
+    /// <summary>Six houses around a square, where they sleep. Everybody has time, and nobody lives nearer to somebody than to the others.</summary>
+    private static EngineSession Square(string slot, string? encoding, RelationRules? rules, int? weight, bool characters = true)
+    {
+        var game = Open(slot, encoding, "behavior");
+        if (rules == null) return game;
+        game.DefineNeed(new("rest", 1_000, 4)); game.DefineResource(new("bed", 1_000_000)); game.DefineAction(new("nap", 1, "bed", 1, 40, [new("rest", 700)]));
+        game.SupplyTarget(new("beds", "bed", 900_000, 1));
+        game.SetupAutonomy(new([new("square", [.. Enumerable.Range(0, 6).Select(i => $"house{i}")], ["beds"]), .. Enumerable.Range(0, 6).Select(i => new Site($"house{i}", ["square"], []))]));
+        for (int i = 0; i < 6; i++)
+        {
+            string who = $"m{i}";
+            game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "rest", 900 - 40 * i));
+            game.EnrollActor(new(who, $"house{i}", 40) { Discretionary = new(true, Cooldown: 6 + i, DwellTicks: 8, GatheringWeight: 0, SelfMaintenanceWeight: 0, AllowExplore: true) { AffinityWeight = weight } });
+            // 0 and 3 are alike, 1 and 4, 2 and 5.
+            if (characters) game.SetCharacter(new(who, 1) { Leanings = new() { ["lively"] = new[] { 100, -100, 0 }[i % 3], ["bold"] = new[] { 0, 0, 100 }[i % 3] } });
+        }
+        for (int i = 0; i < 6; i++) for (int j = 0; j < 6; j++) if (i != j) game.RecordSocial(new($"know{i}{j}", 0, $"m{i}", "bond", $"m{j}") { Trust = 50 });
+        if (rules != null) Require(game.SetRelationRules(rules), "Setup: rules.");
+        return game;
+    }
+
+    private static readonly RelationRules SquareRules = new(1) { Fade = 40, Together = new(4, 20, 90), Fit = [new("bold", 150), new("lively", 150)] };
+
+    private static int[,] Visits(EngineSession game)
+    {
+        var visits = new int[6, 6];
+        for (int i = 0; i < 6; i++)
+            foreach (var r in game.ReadSocial(new($"m{i}")).Relationships) visits[i, r.Other[1] - '0'] = r.Together?.Times ?? 0;
+        return visits;
+    }
+
+    // Nobody tells them to. Those who suit each other end up spending their free time together.
+    private static void FriendsComeAbout(string directory)
+    {
+        using var game = Square(Path.Combine(directory, "square.sim"), null, SquareRules, 200);
+        // The game only says who was at the same place at the same time.
+        void Live(EngineSession world, long until, bool says)
+        {
+            for (long now = world.ReadAutonomy(new()).Tick, batch = world.ReadAutonomy(new()).Batch; now < until;)
+            {
+                now += 20;
+                while (!world.AdvanceAutonomy(new(now, 512, ++batch)).CaughtUp) { }
+                if (says) foreach (var here in Enumerable.Range(0, 6).Select(i => world.ReadAutonomy(new($"m{i}")).Actor!).Where(m => m.Step is not { ActionId: null }).GroupBy(m => m.Place).Where(g => g.Count() > 1))
+                    world.RecordTogether(new([.. here.Select(m => m.Profile.ActorId)]));
+            }
+        }
+        Live(game, 6_000, says: true);
+        var first = Visits(game);
+        Live(game, 9_000, says: false);
+        // From now on only the visits count that they decide on themselves.
+        int Often(EngineSession world, int[,]? before, bool friends)
+        {
+            var all = Visits(world);
+            return Enumerable.Range(0, 6).Sum(i => Enumerable.Range(0, 6).Where(j => j != i && friends == (j == (i + 3) % 6)).Sum(j => all[i, j] - (before?[i, j] ?? 0)));
+        }
+        for (int i = 0; i < 3; i++) Require(Of(game, $"m{i}", $"m{i + 3}")!.Affinity >= 70, $"m{i} and m{i + 3} are close: {Text(Of(game, $"m{i}", $"m{i + 3}"))}");
+        // Each has one friend among five.
+        int with = Often(game, first, true), without = Often(game, first, false);
+        Require(with * 4 > 2 * without, $"{with} visits to the friend, and {without} to the four others.");
+        // The same people, if it makes no difference who they are.
+        using var plain = Square(Path.Combine(directory, "plain.sim"), null, SquareRules with { Fit = null, Together = new(1, 1, 1) }, 0);
+        Live(plain, 9_000, says: false);
+        (with, without) = (Often(plain, null, true), Often(plain, null, false));
+        Require(with * 4 < without * 3 / 2, $"Setup: without it, {with} visits to the friend and {without} to the four others.");
+    }
+
+    // The same for each size of step, each budget and each encoding, also opened again all the time.
+    private static void AnyStep(string directory)
+    {
+        string? expected = null;
+        foreach (var (step, budget, encoding, reopen) in new (int, int, string?, bool)[] { (700, 512, null, false), (1, 512, null, false), (7, 1, null, false), (9, 512, "br1", true), (4, 3, "br2", true) })
+        {
+            string slot = Path.Combine(directory, $"step{step}-{budget}-{encoding}.sim");
+            var game = Square(slot, encoding, SquareRules, 150);
+            long batch = 0;
+            for (long until = 0; until < 700;)
+            {
+                until = Math.Min(until + step, 700);
+                while (!game.AdvanceAutonomy(new(until, budget, ++batch)).CaughtUp) { }
+                if (reopen) { game.Save(); game.Dispose(); game = Square(slot, encoding, null, null); }
+            }
+            string all = string.Join("\n", Enumerable.Range(0, 6).Select(i => Text(game.ReadSocial(new($"m{i}") { Reasons = true })) + Text(game.ReadAutonomy(new($"m{i}")).Actor!.Place)));
+            string social = SaveEdits.Text(game.ExportCheckpointBytes())["social"]!.ToJsonString();
+            expected ??= all + social;
+            Require(all.Contains("\"times\":", StringComparison.Ordinal) && all + social == expected, $"Steps of {step}, budget {budget}, {encoding}: something else came of it.");
+            game.Dispose();
+        }
+    }
+
+    // What a save goes through once more when it's opened has to fade by the same rules: who may comfort whom, who has a reason to lie, and what they believed.
+    private static void HistoryAgain(string directory)
+    {
+        string slot = Path.Combine(directory, "history.sim");
+        string[] more = ["affect"];
+        string before;
+        using (var game = Town(slot, null, more))
+        {
+            Require(game.RecordSocial(new("trick", 0, Ben, "deception", Ada)) && game.SetRelationRules(new(1) { Fade = 10, FadeTrust = 10 }), "Setup: Ada doesn't trust Ben.");
+            Require(game.RecordSocial(new("c", 0, Ada, "personality") { Personality = new(Honesty: 50, SelfInterest: 60) }), "Setup: Ada lies if she has a reason.");
+            Require(Refused(() => game.SupportAffect(new("s0", 0, Ben, Ada))).StartsWith("Insufficient", StringComparison.Ordinal), $"Not yet: {Refused(() => game.SupportAffect(new("s0", 0, Ben, Ada)))}");
+            Require(game.RecordSocial(new("saw", 90, Ada, "see", Subject: "mill", Predicate: "state", Value: "fine")), "Setup: she knows better.");
+            Require(game.RecordSocial(new("lie", 90, Ada, "lie", Ben, "mill", "state", "burnt")), "She has a reason to lie to him.");
+            At(game, 260);
+            Require(game.SupportAffect(new("s1", 260, Ben, Ada)), "By now he may comfort her.");
+            Require(Refused(() => game.RecordSocial(new("lie2", 260, Ada, "lie", Ben, "mill", "state", "gone"))) == "Actor has no motive to deceive this listener.", "And she has no reason to lie any more.");
+            before = Text(game.ReadSocial(new(Ada) { Reasons = true })) + Text(game.ReadSocial(new(Ben)));
+            game.Save();
+        }
+        using var again = Open(slot, null, more);
+        Require(Text(again.ReadSocial(new(Ada) { Reasons = true })) + Text(again.ReadSocial(new(Ben))) == before, "Opened again, it's the same.");
+    }
+
+    // Who doesn't use it gets what they got before, in answers and in saves.
+    private static void WithoutRules(string directory)
+    {
+        using var game = Town(Path.Combine(directory, "none.sim"));
+        Helps(game, 0, "h"); At(game, 1_000_000);
+        Require(Text(game.ReadSocial(new(Ada))) == """{"tick":1000000,"reports":[],"beliefs":[],"relationships":[{"other":"ben","trust":60,"affinity":12,"promises":0,"broken":0}],"groups":[]}""", Text(game.ReadSocial(new(Ada))));
+        Require(SaveEdits.Text(game.ExportCheckpointBytes())["social"]!.AsObject().Select(p => p.Key).SequenceEqual(["events"]), "Nothing new in the save.");
+        Require(Of(game, Ada, Ben, true) is { Reasons: [{ EventId: "h" }] }, "But they can ask for the reasons.");
+    }
+
+    // Whoever is dead, on the way or somewhere else isn't together with anybody. A refused call changes nothing.
+    private static void WrongCalls(string directory)
+    {
+        using var game = Camp(Path.Combine(directory, "wrong.sim"), out _);
+        foreach (var (rules, why) in new (RelationRules, string)[]
+        {
+            (new(0), "The first revision is 1."), (new(2), "Expected the next revision of the rules for relations."),
+            (new(1) { Fade = 0 }, "fade, fadeClose and fadeTrust go from 1 to 1000000000 ticks for one point."), (new(1) { FadeTrust = 1_000_000_001 }, "fade, fadeClose and fadeTrust go from 1 to 1000000000 ticks for one point."),
+            (new(1) { Fade = 1, FadeClose = -1 }, "fade, fadeClose and fadeTrust go from 1 to 1000000000 ticks for one point."),
+            (new(1) { Fade = 1, Close = 101 }, "close goes from 1 to 100."), (new(1) { Close = 5 }, "close and fadeClose only go with fade."), (new(1) { FadeClose = 5 }, "close and fadeClose only go with fade."),
+            (new(1) { Together = new(0, 1) }, "together needs points and most from 1 to 100, and every from 1."), (new(1) { Together = new(1, 0) }, "together needs points and most from 1 to 100, and every from 1."),
+            (new(1) { Together = new(1, 1, 101) }, "together needs points and most from 1 to 100, and every from 1."),
+            (new(1) { Fit = [new("x", 1)] }, "fit only goes with together."), (new(1) { Together = new(1, 1), Fit = [new("x", 301)] }, "fit takes up to 32 leanings, with points from -300 to 300."),
+            (new(1) { Together = new(1, 1), Fit = [new("x", 1), new("x", 2)] }, "fit names a leaning twice."), (new(1) { Together = new(1, 1), Fit = [null!] }, "fit takes up to 32 leanings, with points from -300 to 300."),
+        }) Require(Refused(() => game.SetRelationRules(rules)) == why, $"{Text(rules)}: {Refused(() => game.SetRelationRules(rules))}");
+        var good = new RelationRules(1) { Fade = 10, Together = new(4, 5), Fit = [new("b", 1), new("a", 1)] };
+        Require(game.SetRelationRules(good) && !game.SetRelationRules(good with { Fit = [new("a", 1), new("b", 1)] }), "The same once more, in another order.");
+        Require(Refused(() => game.SetRelationRules(good with { Fade = 11 })) == "Conflicting revision of the rules for relations.", "Something else under the same number.");
+        // Dan goes to the hill.
+        game.DefineAction(new("look", 1, "bed", 1, 1, [new("rest", 1)]));
+        Require(game.SetCommitment(new("dan", "look", "guild", 1, "look", 0, 40, 90, "bed-hill")), "Setup: Dan has something to do there.");
+        game.AdvanceAutonomy(new(1, 64, 1));
+        string before = Convert.ToBase64String(game.ExportCheckpointBytes());
+        foreach (var (report, why) in new (TogetherReport, string)[]
+        {
+            (new([]), "Name 2 to 64 different people."), (new([Ada]), "Name 2 to 64 different people."), (new([Ada, Ada]), "Name 2 to 64 different people."), (new(null!), "Name 2 to 64 different people."),
+            (new([.. Enumerable.Range(0, 65).Select(i => $"p{i}")]), "Name 2 to 64 different people."),
+            (new([Ada, "nobody"]), "'nobody' isn't bound to anybody."), (new([Ada, "dan"]), "Participants are not together."), (new([Ada, Ben, "dan"]), "Participants are not together."),
+            (new([Ada, Ben], 0), "Use the shared behavior tick."), (new([Ada, Ben], 2), "Use the shared behavior tick."),
+        }) Require(Refused(() => game.RecordTogether(report)) == why, $"{Text(report)}: {Refused(() => game.RecordTogether(report))}");
+        Require(Convert.ToBase64String(game.ExportCheckpointBytes()) == before, "A refused call changes nothing.");
+        Require(game.RecordTogether(new([Ada, Ben], 1)) == 1, "Those two are.");
+        using var town = Town(Path.Combine(directory, "gone.sim"));
+        At(town, 5);
+        Require(town.SetRelationRules(new(1) { Together = new(4, 5) }) && town.RecordSocial(new("gone", 5, Cleo, "exit")), "Setup: Cleo is gone.");
+        Require(Refused(() => town.RecordTogether(new([Ada, Cleo]))) == "'cleo' isn't here any more." && Refused(() => town.RecordTogether(new([Ada, Ben], 4))).StartsWith("Tick 4 is before", StringComparison.Ordinal), "Not with who's gone, and not in the past.");
+        Require(town.RecordTogether(new([Ada, Ben], 9)) == 1 && Refused(() => Helps(town, 8, "early")).Contains("tick 8 is before the latest one, 9.", StringComparison.Ordinal), "Time goes on with it.");
+        // Somebody is on the road, and there's no map of places.
+        using var road = Town(Path.Combine(directory, "road.sim"), null, "network");
+        foreach (string place in new[] { "alpha", "beta" }) Require(road.DefineSettlement(new($"def-{place}", 0, place)), "Setup: a town.");
+        Require(road.DefineRoute(new("def-road", 0, "road", "alpha", "beta", 20, 4)) && road.SetRelationRules(new(1) { Together = new(4, 5) }) && road.DispatchCaravan(new("leave", 0, "caravan", "road", "alpha", "beta", Ada)), "Setup: Ada travels.");
+        Require(Refused(() => road.RecordTogether(new([Ben, Ada], 3))) == "'ada' is on the way with a caravan." && road.RecordTogether(new([Ben, Cleo], 3)) == 1, "Not with Ada.");
+    }
+
+    // Two people who have only been together know each other as well as others do.
+    private static void TheyKnowEachOther(string directory)
+    {
+        // Ben lives on the hill now. Ada only cares about that once they've spent an evening together.
+        foreach (bool meet in new[] { false, true })
+        {
+            using var game = Camp(Path.Combine(directory, $"homes-{meet}.sim"), out _);
+            Require(game.SetRelationRules(new(1) { Together = new(4, 5) }) && game.RecordLifecycle(new("start", 0, Ben, "arrive")) && game.SetCharacter(new(Ben, 1)) && game.ReportHome(new(Ben, 1, 0, "hill")) && game.DefineRubric(new("near", 1) { Peers = 1_000 }), "Setup: Ben has moved.");
+            if (meet) Require(game.RecordTogether(new([Ada, Ben])) == 1, "Setup: they meet.");
+            game.ReportNeedDelta(new("town", "restless", Ada, "rest", -80, 0, "guild", "restless"));
+            game.AdvanceAutonomy(new(5, 64, 1));
+            var hill = game.ChoosePlace(new(Ada, "near") { Explain = true }).Places!.Single(p => p.Id == "hill");
+            Require(hill.Score > 0 == meet, $"She'd like to live near him, met {meet}: {Text(hill)}");
+        }
+        // While the relations are switched off, nobody asks for help by them, and nobody can be taken off the list for good.
+        foreach (string execution in new[] { "sim", "host" }) foreach (bool meet in new[] { false, true }) foreach (bool off in new[] { false, true })
+        {
+            string slot = Path.Combine(directory, $"off-{execution}-{meet}-{off}.sim");
+            HostManifest manifest;
+            using (var game = Camp(slot, out manifest, execution: execution))
+            {
+                Require(game.SetRelationRules(new(1) { Together = new(4, 5) }) && (!meet || game.RecordTogether(new([Ada, Ben])) == 1), "Setup: they meet.");
+                game.ReportNeedDelta(new("town", "ill", Ada, "rest", -80, 0, "guild", "ill"));
+                Require(game.SetHelpPolicy(new(Ada, 1, 0, 1_000, "rest", 50, 1, "assist", [new(Ben, "assist", true)])), "Setup: Ada may ask Ben.");
+                game.Save();
+            }
+            using var again = EngineSession.Connect(off ? manifest with { Enable = ["identity", "behavior"] } : manifest, slot);
+            if (execution == "host") { string why = Refused(() => again.RetireActor(new("town", "gone", "dan", 1, 0, 0, "left"))); Require(why.StartsWith("Restore social context", StringComparison.Ordinal) == (off && meet), $"Off {off}, met {meet}: {why}"); continue; }
+            for (int i = 1; i <= 6; i++) again.AdvanceAutonomy(new(i, 64, i));
+            var asked = again.ReadHelpIntent(new(Ada));
+            Require(asked != null == !(off && meet), $"Off {off}, met {meet}: {Text(asked)}");
+        }
+    }
+
+    private static void BrokenSaves(string directory)
+    {
+        string slot = Path.Combine(directory, "broken.sim");
+        var manifest = new HostManifest(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social"]);
+        using (var game = Town(slot))
+        {
+            At(game, 5); Require(game.SetRelationRules(new(1) { Fade = 10, Together = new(4, 5) }), "Setup: rules.");
+            At(game, 9); Require(game.SetRelationRules(new(2) { Fade = 20, Together = new(4, 5), Fit = [new("a", 1), new("b", 1)] }) && game.RecordTogether(new([Ada, Ben, Cleo], 12)) == 3, "Setup: together.");
+            game.Save();
+        }
+        static JsonNode Relations(JsonObject save) => save["social"]!["relations"]!;
+        SaveEdits.Open(manifest, slot, save => Relations(save)["together"]![0]!["rest"] = 1, game => Require(Of(game, Ada, Ben) is { Affinity: 4 }, "Setup: it opens."));
+        foreach (var edit in new Action<JsonNode>[]
+        {
+            r => r["rules"] = new JsonArray(), r => r["rules"]![1]!["tick"] = 5, r => r["rules"]![0]!["tick"] = -1, r => r["rules"]![1]!["rules"]!["revision"] = 1,
+            r => r["rules"]![0]!["rules"]!["fade"] = 0, r => r["rules"]![1]!["rules"]!["fit"]!.AsArray().Add(new JsonObject { ["leaning"] = "a", ["points"] = 1 }), r => r["rules"]![1]!["rules"]!["fit"]![0]!["leaning"] = "z",
+            r => r["together"]![0]!["a"] = "nobody", r => r["together"]![0]!["b"] = "aaa", r => r["together"]![0]!["b"] = "zoe", r => r["together"]![1]!["b"] = Ben, r => r["together"]![0]!["points"] = 101, r => r["together"]![0]!["points"] = 0,
+            r => r["together"]![0]!["rest"] = -1, r => r["together"]![0]!["times"] = 0, r => r["together"]![0]!["last"] = 4,
+        }) SaveEdits.Refuse(manifest, slot, "Inconsistent social history.", save => { Relations(save)["together"]![0]!["rest"] = 3; edit(Relations(save)); });
+        foreach (string rows in new[] { "rules", "together" }) SaveEdits.Refuse(manifest, slot, "A row is empty.", save => Relations(save)[rows]![0] = null);
+    }
+
+    internal static void Check(string directory)
+    {
+        foreach (var scene in new[] { Fades, LikeCounting, TimeTogetherCounts, WhoSuitsWhom, HowItStarts, Reasons, FriendsComeAbout, AnyStep, HistoryAgain, WithoutRules, WrongCalls, TheyKnowEachOther, BrokenSaves }) scene(directory);
+        Console.WriteLine("PASS: #441 relations change with time");
+    }
+}

@@ -1,0 +1,94 @@
+# How relations change with time
+
+Two neighbours who help each other become friends. If one of them moves away, that fades. Two sisters stay close for much longer. By default relations only change through events, and nothing ever fades: whoever has been helped nine times likes somebody as much as they ever can. With `setRelationRules` you decide how fast it goes back to neutral, and that time spent together counts as well.
+
+Check `relationsVersion: 1` on `social`. A world that doesn't use this keeps its saves and results unchanged. All numbers are whole numbers.
+
+## An example
+
+Cleo is Ada's sister. Ben sits next to Ada at supper and helps her once. Then for a hundred ticks nobody sees anybody.
+
+```jsonl
+{"id":1,"op":"bindActor","data":{"hostKey":"ada","actorId":"ada","kind":"person"}}
+{"id":2,"op":"bindActor","data":{"hostKey":"ben","actorId":"ben","kind":"person"}}
+{"id":3,"op":"bindActor","data":{"hostKey":"cleo","actorId":"cleo","kind":"person"}}
+{"id":4,"op":"setRelationRules","data":{"revision":1,"fade":10,"fadeTrust":50,"together":{"points":8,"every":5,"most":60}}}
+{"id":5,"op":"recordSocial","data":{"eventId":"born","tick":0,"actorId":"ada","kind":"bond","other":"cleo","value":"sisters","trust":80,"affinity":60}}
+{"id":6,"op":"recordTogether","data":{"actorIds":["ada","ben"],"tick":0}}
+{"id":7,"op":"recordSocial","data":{"eventId":"roof","tick":0,"actorId":"ben","kind":"help","other":"ada"}}
+{"id":8,"op":"socialStatus","data":{"actorId":"ada","reasons":true}}
+{"id":9,"op":"recordSocial","data":{"eventId":"later","tick":100,"actorId":"cleo","kind":"talk","value":"off"}}
+{"id":10,"op":"socialStatus","data":{"actorId":"ada","reasons":true}}
+```
+
+At first Ada likes both:
+
+```json
+{"tick":0,"reports":[],"beliefs":[],"relationships":[{"other":"ben","trust":60,"affinity":20,"promises":0,"broken":0,"together":{"points":8,"times":1,"lastTick":0},"reasons":[{"eventId":"roof","kind":"help","tick":0,"trust":10,"affinity":12}]},{"other":"cleo","trust":80,"affinity":60,"promises":0,"broken":0,"reasons":[{"eventId":"born","kind":"bond","tick":0,"trust":30,"affinity":60,"value":"sisters"}]}],"groups":[]}
+```
+
+A hundred ticks later what she felt for Ben is nearly gone. She's still close to her sister:
+
+```json
+{"tick":100,"reports":[],"beliefs":[],"relationships":[{"other":"ben","trust":58,"affinity":2,"promises":0,"broken":0,"together":{"points":0,"times":1,"lastTick":0},"reasons":[{"eventId":"roof","kind":"help","tick":0,"trust":10,"affinity":12}]},{"other":"cleo","trust":78,"affinity":58,"promises":0,"broken":0,"reasons":[{"eventId":"born","kind":"bond","tick":0,"trust":30,"affinity":60,"value":"sisters"}]}],"groups":[]}
+```
+
+## The rules
+
+| Field | Meaning |
+| --- | --- |
+| `revision` | 1 for the first rules, then one more each time. New rules hold from now on. What has faded by then stays as it is. |
+| `fade` | So many ticks take one point of affinity away, liking and dislike alike. Left out, affinity doesn't fade. |
+| `close` | From this affinity on two people are close, or can't stand each other at all. 50 if left out. |
+| `fadeClose` | The same as `fade` for those. Four times `fade` if left out. |
+| `fadeTrust` | So many ticks bring trust one point nearer to 50. Left out, trust doesn't fade. |
+| `together` | What [time together](#time-together) does. |
+| `fit` | [Who suits whom](#who-suits-whom). |
+
+With a `fade` of 10, an affinity of 40 is gone after 400 ticks. It doesn't matter how often you ask, how big your steps are or whether you save in between.
+
+Promises, rivalries, caught lies and what a [norm](coalitions.md) takes off don't fade. Two people who have met know each other for good, even if they feel nothing for each other any more.
+
+You can change the rules 100 times in a world. Sending the same revision again changes nothing.
+
+## Time together
+
+When people eat at the same table or work side by side, tell the engine once in a while with `recordTogether`. It takes 2 to 64 people and counts for each two of them. The answer says for how many pairs it counted. Visits that people make [in their free time](autonomy-rules.md) count by themselves.
+
+| Field of `together` | Meaning |
+| --- | --- |
+| `points` | What the first time does to the affinity of both. |
+| `every` | For the same two it counts once in so many ticks. You can report more often than that, and nothing happens. |
+| `most` | Time together alone doesn't get them further than this. 50 if left out. |
+
+The first hours count most. With half of `most` reached, the same time does half as much.
+
+What comes from time together and what comes from events are kept apart, and each fades on its own. The affinity you read is both together. `together` in the answer says how much of it comes from time together, how often it has counted and when it last did.
+
+With `behavior`, everybody has to be at the same place, not on the way, and `tick` can be left out. Without it, `tick` says when it was.
+
+## Who suits whom
+
+Give people a character with [`setCharacter`](place-choices.md), and say which of its leanings matter between two people:
+
+```text
+"fit": [{"leaning": "lively", "points": 150}, {"leaning": "bold", "points": -50}]
+```
+
+Two people who both lean fully the same way get so many percent more out of their time together, here 150 for `lively`. For two who lean opposite ways it's so many percent less. If less than nothing is left, they get on each other's nerves. With a negative number, opposites attract. Somebody without a character suits everybody equally well.
+
+That's all it takes for friendships to come about by themselves. We put 24 people with random characters on a map for 72,000 ticks, six times, and reported every 30 ticks who was at the same place. Without rules it didn't matter who suited whom. With `fade` 180, `points` 4, `every` 300, `most` 80 and two leanings with 150, two who suited each other visited each other two to eighteen times as often as two who didn't. In the end each was close to two to six others, and in the most crowded world to ten. About two of the three they liked best had been among the best three at half time already.
+
+If whom they visit should depend more on whom they like, set `affinityWeight` in the [policy for free time](autonomy-rules.md). It says how many percent of the affinity count, and it's 50 if left out.
+
+## How it starts
+
+People who have known each other for years shouldn't start as strangers. Say so with the kind `bond` in `recordSocial`, as in the example. It takes `trust` from 0 to 100 or `affinity` from -100 to 100, or both. What you leave out is neutral. `value` can say why.
+
+It's what `actorId` thinks of `other`. For the other way round send a second one, because it needn't be mutual. They don't have to be at the same place. It only works as long as `actorId` doesn't know `other` yet.
+
+After that it fades like everything else.
+
+## Why somebody likes somebody
+
+With `reasons: true`, `socialStatus` also lists up to three events for each relation that counted most, the biggest first. Changes of a single point, like small talk, aren't listed. What happened before the two were neutral again isn't either.

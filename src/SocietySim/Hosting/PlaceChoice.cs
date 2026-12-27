@@ -328,6 +328,8 @@ internal sealed partial class Behavior
         return result;
     }
 
+    internal int LeaningOf(string who, string leaning) => characters.GetValueOrDefault(who)?.Given.Leanings?.GetValueOrDefault(leaning) ?? 0;
+
     internal CharacterView CharacterStatus(CharacterQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);

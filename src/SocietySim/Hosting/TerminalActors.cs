@@ -36,7 +36,7 @@ public sealed partial class EngineSession
             throw new InvalidOperationException("Restore the actor's cooperation policy before retirement.");
         if (parkedCommandActors?.Contains(id)==true)
             throw new InvalidOperationException("Restore command context before retirement.");
-        if (image.Social?.Events.Length>0 || image.Social?.Announcements?.Length>0 ||
+        if (image.Social?.Events.Length>0 || image.Social?.Announcements?.Length>0 || image.Social?.Relations?.Together!=null ||
             image.Coalitions?.Events.Length>0 ||
             image.Affect?.Events.Length>0 || image.Affect?.Daily != null ||
             image.Skills?.Events.Length>0 || image.Network?.Events.Length>0 ||

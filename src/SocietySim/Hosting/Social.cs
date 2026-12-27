@@ -17,6 +17,9 @@ public sealed record SocialEvent(string EventId, long Tick, string ActorId, stri
     public string? AnnouncementSite { get; init; }
     /// <summary>How somebody told a chronicle entry. Only the engine sets it.</summary>
     public ToldEntry? Entry { get; init; }
+    /// <summary>How a bond starts out: trust from 0 to 100, affinity from -100 to 100.</summary>
+    public int? Trust { get; init; }
+    public int? Affinity { get; init; }
     /// <summary>What they told had been taken back by then, and nobody had heard that yet. Only the engine sets it.</summary>
     public bool? TakenBack { get; init; }
 }
@@ -37,7 +40,11 @@ public sealed record MandateRule(int Numerator,int Denominator,int MinSupport=1)
         return ballots.Where(v=>v!=null).GroupBy(v=>v).FirstOrDefault(g=>g.Count()>=needed)?.Key;
     }
 }
-public sealed record SocialQuery(string ActorId, string? Subject = null, string? Predicate = null);
+public sealed record SocialQuery(string ActorId, string? Subject = null, string? Predicate = null)
+{
+    /// <summary>Also say which events count most for what they think of each other.</summary>
+    public bool? Reasons { get; init; }
+}
 public sealed record SocialTellableQuery(string SpeakerId, string ListenerId, long? AsOfTick = null,
     string? Subject = null, string? Predicate = null, int Limit = 32);
 public sealed record SocialTellableView(long Tick, string SpeakerId, string ListenerId,
@@ -58,6 +65,13 @@ public sealed record Relationship(string Other, int Trust, int Affinity, int Pro
 {
     public Rivalry? Rivalry { get; init; }
     public int? CaughtLies { get; init; }
+    public SharedTime? Together { get; init; }
+    public RelationReason[]? Reasons { get; init; }
+    // Up to which tick what fades has been taken off, and the ticks that weren't enough for a point.
+    internal long At { get; init; }
+    internal long AffinityRest { get; init; }
+    internal long TrustRest { get; init; }
+    internal RelationReason[]? Top { get; init; }
 }
 public sealed record Belief(string Subject, string Predicate, string Value, int Confidence, int Sources);
 public sealed record Circle(string Name, string? Parent, string? Leader, string[] Members)
@@ -73,6 +87,7 @@ public sealed record SocialView(long Tick, SocialReport[] Reports, Belief[] Beli
 internal sealed record SocialImage(SocialEvent[] Events)
 {
     public SocialAnnouncementRecord[]? Announcements { get; init; }
+    public RelationsImage? Relations { get; init; }
 }
 internal readonly record struct SocialExchangeInfo(string Speaker, string Listener, string ExchangeKind, string? SubjectId, bool Private);
 
@@ -264,7 +279,7 @@ internal sealed partial class Social
         return (null, null);
     }
 
-    internal int BaseTrust(string who, string other) => Edge(who, other).Trust;
+    internal int BaseTrust(string who, string other, long at) => Faded(Edge(who, other), at).Trust;
     internal bool HasRivalry(string who, string other) => Edge(who, other).Rivalry != null;
 
     internal bool HasVisibleReport(string listener, string evidenceId, long asOfTick)
@@ -411,21 +426,27 @@ internal sealed partial class Social
         return current.Where(r => r.Retracts == null && !withdrawn.Contains(r.Origin) && at < r.Until &&
             (r.Hops == 0 || r.Observed > direct.GetValueOrDefault((r.Subject,r.Predicate,contests.ContainsKey(r.Origin)),-1)));
     }
+    // As it was after the latest event between them.
     private Relationship Edge(string who, string other) =>
         edges.TryGetValue(who, out var map) && map.TryGetValue(other, out var edge) ? edge : new(other, 50, 0, 0, 0);
-    private void Change(string who, string other, int trust, int affinity, int obligations = 0, int broken = 0)
+    private void Change(string who, string other, int trust, int affinity, SocialEvent e, int obligations = 0, int broken = 0)
     {
-        var old = Edge(who, other);
+        var old = Faded(Edge(who, other), e.Tick);
         bool stranger = GotToKnow != null && !Acquainted(who, other);
         if (!edges.TryGetValue(who, out var map)) edges[who] = map = new(StringComparer.Ordinal);
-        map[other] = new(other, Math.Clamp(old.Trust + trust, 0, 100), Math.Clamp(old.Affinity + affinity, -100, 100),
-            old.Promises + obligations, old.Broken + broken) { Rivalry=old.Rivalry, CaughtLies=old.CaughtLies };
+        map[other] = old with
+        {
+            Trust = Math.Clamp(old.Trust + trust, 0, 100), Affinity = Math.Clamp(old.Affinity + affinity, -100, 100),
+            Promises = old.Promises + obligations, Broken = old.Broken + broken, At = e.Tick, Top = WithReason(old, e, trust, affinity)
+        };
         if (stranger) GotToKnow!(who, other);
     }
 
-    private Relationship EffectiveEdge(string who, string other)
+    private Relationship EffectiveEdge(string who, string other, long? when = null)
     {
-        var r = Edge(who, other);
+        long at = when ?? Now;
+        var r = Faded(Edge(who, other), at);
+        if (PointsAt(SharedBy(who, other), at) is var together and not 0) r = r with { Affinity = Math.Clamp(r.Affinity + together, -100, 100) };
         if (NormImpact == null) return r;
         var (tp, ap, _) = NormImpact(who, other);
         if (tp == 0 && ap == 0) return r;
@@ -450,7 +471,7 @@ internal sealed partial class Social
             if (own != null && own.Observed >= latest.Max(r => r.Observed))
                 return new Belief(g.Key.Subject, g.Key.Predicate, own.Value, own.Confidence, 1);
             return latest.GroupBy(r => r.Value).Select(v => new Belief(g.Key.Subject, g.Key.Predicate, v.Key,
-                Math.Min(100, v.Sum(r => r.Confidence * (r.Speaker == null ? 100 : (effective ? EffectiveEdge(who, r.Speaker) : Edge(who, r.Speaker)).Trust) / 100)), v.Count()))
+                Math.Min(100, v.Sum(r => r.Confidence * (r.Speaker == null ? 100 : (effective ? EffectiveEdge(who, r.Speaker, at) : Faded(Edge(who, r.Speaker), at)).Trust) / 100)), v.Count()))
                 .OrderByDescending(b => b.Confidence).ThenBy(b => b.Value, StringComparer.Ordinal).First();
         }).ToArray();
 
@@ -477,11 +498,12 @@ internal sealed partial class Social
     }
 
     internal bool Acquainted(string who, string other) =>
-        edges.TryGetValue(who, out var map) && map.ContainsKey(other) || NormTargets?.Invoke(who).Contains(other) == true;
+        edges.TryGetValue(who, out var map) && map.ContainsKey(other) || SharedBy(who, other) != null || NormTargets?.Invoke(who).Contains(other) == true;
 
     internal IEnumerable<string> KnownPeers(string who)
     {
         IEnumerable<string> peers = edges.TryGetValue(who, out var map) ? map.Keys : [];
+        if (shared.TryGetValue(who, out var met)) peers = peers.Concat(met.Keys);
         if (NormTargets != null) peers = peers.Concat(NormTargets(who));
         return peers.Distinct(StringComparer.Ordinal);
     }
@@ -529,6 +551,7 @@ internal sealed partial class Social
         string a = e.ActorId, b = e.Other ?? "", key = e.Subject ?? "";
         Check(e.Mandate==null || (e.Kind is "found" or "assemble") && e.Mandate.Valid, "a mandate only goes with found, and its rules have to be valid.");
         Check(e.Personality == null || e.Kind == "personality", "personality only goes with the kind personality.");
+        Check(e.Trust == null && e.Affinity == null || e.Kind == "bond", "trust and affinity only go with the kind bond.");
         Check((e.OriginTick == null && e.Channel == null && e.Retracts == null && e.Observer == null && e.FalseClaim == null) ||
               e.Kind is "courier" or "announceDelivery", "originTick, channel, retracts, observer and falseClaim are only set by the engine.");
         Check(e.FalseClaim == null || e.Kind == "courier");
@@ -569,7 +592,7 @@ internal sealed partial class Social
                 Check(e.Kind == "expose" || !departed.Contains(b), "other has exited.");
             }
         }
-        if (world != null) world.CheckContact(a, e.Kind is "expose" or "courier" or "announceDelivery" ? "" : b, e.Tick);
+        if (world != null) world.CheckContact(a, e.Kind is "expose" or "courier" or "announceDelivery" or "bond" ? "" : b, e.Tick);
         string reference = e.Reference ?? "";
         // A letter can have brought them something under this ID. Later it would be too late to refuse (#593).
         Check(!(e.Kind is "see" or "contest" or "withdraw" && inbox.TryGetValue(a, out var had) && had.ContainsKey(e.EventId)), "the actor already has a report with this ID.");
@@ -757,7 +780,7 @@ internal sealed partial class Social
                              r.Predicate == e.Predicate && !contests.ContainsKey(r.Origin)).GroupBy(r => r.Speaker).Select(x => x.Last()))
                     if (corrected.Add((a, report.Origin)))
                     {
-                        Change(a, report.Speaker!, report.Value == e.Value ? 4 : -8, 0);
+                        Change(a, report.Speaker!, report.Value == e.Value ? 4 : -8, 0, e);
                         if (report.Value != e.Value) directCorrections.Add((a, report.Speaker!, report.Origin));
                     }
                 Receive(a, new(e.EventId, a, key, e.Predicate!, e.Value!, e.Tick, e.Tick, "observation",
@@ -788,7 +811,7 @@ internal sealed partial class Social
                         Text = own.Text,
                         EntryId = reference
                     });
-                    Change(b, a, 0, 1);
+                    Change(b, a, 0, 1, e);
                     recordedHonesty[e.EventId] = PersonalityOf(a).Honesty;
                     break;
                 }
@@ -814,7 +837,7 @@ internal sealed partial class Social
                     Hops = r.Hops + 1, Received = e.Tick, Confidence = Math.Max(1, r.Confidence * 9 / 10),
                     AlreadyObserved = null });
                 if (entry != null && r.EntryId != entry) Hear(b, entry, e.Tick, reference);
-                Change(b, a, 0, 1);
+                Change(b, a, 0, 1, e);
                 recordedHonesty[e.EventId] = PersonalityOf(a).Honesty;
                 break;
             }
@@ -840,7 +863,7 @@ internal sealed partial class Social
                     Check(met>=together, "one of them has only joined the group since that contest.");
                     Check(recordedRivals.TryAdd((reference,a),(e,together)), "this actor has already taken a rival from that contest.");
                 }
-                Change(a,b,0,0);
+                Change(a,b,0,0,e);
                 edges[a][b]=Edge(a,b) with { Rivalry=new(e.EventId,key,reference) };
                 break;
             case "standDown":
@@ -851,19 +874,20 @@ internal sealed partial class Social
             case "personality": ApplyPersonality(e); break;
             case "lie": ApplyLie(e); break;
             case "expose": ApplyExpose(e); break;
+            case "bond": ApplyBond(e); break;
             case "talk": Check(e.Value is "on" or "off", "talk takes the value on or off."); if (e.Value == "on") talking.Add(a); else talking.Remove(a); break;
             case "help": case "deception": case "promise":
                 Check(b.Length > 0, "other is missing.");
-                if (e.Kind == "promise") Change(b, a, 0, 0, 1);
-                else if (e.Kind == "help") Change(b, a, 10, 12);
-                else Change(b, a, -30, -25);
+                if (e.Kind == "promise") Change(b, a, 0, 0, e, 1);
+                else if (e.Kind == "help") Change(b, a, 10, 12, e);
+                else Change(b, a, -30, -25, e);
                 break;
             case "kept": case "broken":
                 Check(events.TryGetValue(reference, out var p) && p.Kind == "promise" && p.ActorId == a &&
                     p.Other == b && !resolved.Contains(reference), "reference has to be a promise of this actor to other that is still open.");
                 resolved.Add(reference);
-                if (e.Kind == "kept") Change(b, a, 14, 6, -1);
-                else Change(b, a, -25, -20, -1, 1);
+                if (e.Kind == "kept") Change(b, a, 14, 6, e, -1);
+                else Change(b, a, -25, -20, e, -1, 1);
                 break;
             case "assemble":
                 Check(key.Length > 0 && !parents.ContainsKey(key) && e.Reference == null);
@@ -1059,11 +1083,16 @@ internal sealed partial class Social
     {
         var a = q.ActorId;
         var relPeers = edges.TryGetValue(a, out var map) ? map.Keys : Enumerable.Empty<string>();
+        if (shared.TryGetValue(a, out var met)) relPeers = relPeers.Union(met.Keys, StringComparer.Ordinal);
         if (NormTargets != null) relPeers = relPeers.Concat(NormTargets(a)).Distinct(StringComparer.Ordinal);
         return new(now, Mail(a).Where(r => (q.Subject == null || r.Subject == q.Subject) &&
             (q.Predicate == null || r.Predicate == q.Predicate)).ToArray(),
             Beliefs(a, now, subject: q.Subject).Where(b => q.Predicate == null || b.Predicate == q.Predicate).ToArray(),
-            relPeers.Order(StringComparer.Ordinal).Select(other => EffectiveEdge(a, other)).ToArray(),
+            relPeers.Order(StringComparer.Ordinal).Select(other => EffectiveEdge(a, other, now) with
+            {
+                Together = SharedBy(a, other) is { } s ? new(PointsAt(s, now), s.Times, s.Last) : null,
+                Reasons = q.Reasons == true ? Faded(Edge(a, other), now) is { Trust: 50, Affinity: 0 } ? [] : Edge(a, other).Top ?? [] : null
+            }).ToArray(),
             members.Where(m => m.Value.ContainsKey(a)).Select(m => new Circle(m.Key, parents[m.Key], Leader(m.Key,now),
                 m.Value.Keys.Order(StringComparer.Ordinal).ToArray()) { Mandate=Procedure(m.Key) }).ToArray())
         {
@@ -1145,14 +1174,16 @@ internal sealed partial class Social
     }
 
     internal SocialEvent[] EventsSnapshot() => events.Values.ToArray();
-    internal SocialImage Capture() => new(events.Values.ToArray()) { Announcements = CaptureAnnouncements() };
+    internal SocialImage Capture() => new(events.Values.ToArray()) { Announcements = CaptureAnnouncements(), Relations = CaptureRelations() };
     internal static Social Restore(SocialImage image, ActorIdentities ids)
     {
         var value = new Social();
         try
         {
+            value.RestoreRules(image.Relations);
             foreach (var e in image.Events)
                 if (!value.Apply(e, ids, null, true)) throw new ArgumentException();
+            value.RestoreShared(image.Relations, ids);
             value.RestoreAnnouncements(image.Announcements, ids);
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException)
