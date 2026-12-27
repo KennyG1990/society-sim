@@ -127,7 +127,7 @@ internal static class ConfigureSwitchesContract
 
     private static void CheckCoalitionAndNetworkLiveFallbacks()
     {
-        // 1. Coalitions ON + Behavior OFF when actor retirement lives only in live behavior.
+        // 1. Coalitions ON + Behavior OFF parity after an actor retires with social exit recorded.
         static HostManifest CoalManifest(params string[] modules) =>
             new(1, "cfg-coal", ["actorIds", "witnesses", "opportunities", "actionOutcomes"], modules);
 
@@ -157,7 +157,7 @@ internal static class ConfigureSwitchesContract
         {
             cSwitch.Configure(CoalManifest("identity", "social", "coalitions", "memory"));
             Require(CoalitionsJson(cSwitch) == expectedCoal,
-                "Coalitions ON + Behavior OFF missed live behavior retirement.");
+                "Coalitions ON + Behavior OFF diverged from initial retired-actor coalition state.");
         }
 
         // 2. Coalitions OFF + Behavior ON when live coalitions clock is ahead of initial behavior clock (0) must throw ArgumentException.
@@ -206,6 +206,7 @@ internal static class ConfigureSwitchesContract
             netSave = s.ExportCheckpointBytes();
         }
 
+        // Parity check: Economy ON + Network OFF for a non-monetary caravan (networkForEconomy also preserves legacy br2 balancesOnly caravan ledgers).
         using (var g = EngineSession.OpenFromBytes(NetManifest("identity", "network"), netSave))
         {
             g.Configure(NetManifest("identity", "economy"));
@@ -221,12 +222,27 @@ internal static class ConfigureSwitchesContract
             affAhead.RecordAffect(new("af-5", 5, "ann", "hardship", "ev-h"));
             Reject<ArgumentException>(() => affAhead.Configure(CoalManifest("identity", "social", "memory", "behavior")), "ahead of behavior");
         }
+
+        // 5. Social OFF + Behavior ON (live social) and OpenFromBytes with parked social > 0 must both throw ArgumentException.
+        byte[] socBytes;
+        using (var socAhead = EngineSession.Connect(new(1, "cfg-soc", ["actorIds", "witnesses"], ["identity", "social"])))
+        {
+            socAhead.BindActor(new("ann", "ann", "person", Capabilities: ["witness"]));
+            socAhead.RecordSocial(new("saw", 5, "ann", "see", Subject: "well", Predicate: "state", Value: "dry"));
+            socBytes = socAhead.ExportCheckpointBytes();
+            Reject<ArgumentException>(() => socAhead.Configure(
+                new(1, "cfg-soc", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])),
+                "ahead of behavior");
+        }
+        Reject<ArgumentException>(() => EngineSession.OpenFromBytes(
+            new(1, "cfg-soc", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]),
+            socBytes), "ahead of behavior");
     }
 
     public static void Check(string directory)
     {
         CheckMarketsAndLawSwitches();
         CheckCoalitionAndNetworkLiveFallbacks();
-        Console.WriteLine("PASS: ConfigureSwitches (#646) live fallbacks across markets+law, commerce+economy, coalitions+behavior, and economy+network.");
+        Console.WriteLine("PASS: ConfigureSwitches (#646) live fallbacks across markets+law, commerce+economy, coalitions+behavior, affect+behavior, social+behavior, and economy+network.");
     }
 }

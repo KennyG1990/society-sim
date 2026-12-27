@@ -300,7 +300,7 @@ public sealed partial class EngineSession : IDisposable
             ? behavior ?? (image.Behavior == null ? new Behavior(world) : Behavior.Restore(world, image.Behavior, nextIds!)) : null;
         var nextSocial = selected.Contains("social")
             ? social ?? (image.Social == null ? new Social() : Social.Restore(image.Social, nextIds!)) : null;
-        if (nextSocial != null && nextBehavior != null && nextSocial.Tick > nextBehavior.Now)
+        if (nextBehavior != null && (nextSocial?.Tick ?? social?.Tick ?? SocialImageTick(image.Social)) > nextBehavior.Now)
             throw new NotYetException("Social history is ahead of behavior. Align clocks before activation.");
         if (commerce?.Funded == true && (!selected.Contains("commerce") || nextEconomy == null))
             throw new InvalidOperationException("Drain funded orders and agreements first.");
