@@ -312,6 +312,12 @@ internal static class LimitsContract
             int input = i == 0 ? 0 : p.Game.ReadStudy(new("levers")).NextInput;
             return p.Game.Measure(new($"m{i}", "levers", i == 3 ? "bob" : "ada", input, 2 * input + 1));
         }) { Owner = "study", OwnerId = "levers" },
+        new("relationRules", 100, Behavior + " social", Village, (p, i) =>
+        {
+            bool set = p.Game.SetRelationRules(new(i + 1) { Fade = 5 });
+            p.Advance();
+            return set;
+        }),
         new("moodCauses", 256, Behavior + " affect", Village, (p, i) => p.Game.DefineMoodCause(new($"c{i}", 10, 50))),
         new("activeMoodCauses", 64, Behavior + " affect", p => { Village(p); p.Game.SetMoodPolicy(new(0)); for (int i = 0; i < 70; i++) p.Game.DefineMoodCause(new($"c{i}", 1, 5_000)); },
             (p, i) => p.Game.RecordMoodCause(new($"e{i}", 0, "bob", $"c{i}"))) { Owner = "actor", OwnerId = "bob" },

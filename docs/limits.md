@@ -84,6 +84,8 @@ The last sentence only appears when a setting would help and is off. To turn it 
 | `externalObservations` | 65,536 | Permissions that have run out and the reach of retired actors go by themselves. |
 | **Deliberation** | | |
 | `studyReadings` | 4,096 per study | Nothing. Start a new study. |
+| **Social** | | |
+| `relationRules` | 100 | Nothing. The last rules stay as they are. |
 | **Affect** | | |
 | `moodCauses` | 256 | Nothing. |
 | `activeMoodCauses` | 64 per actor | Each one goes when its time is up. |

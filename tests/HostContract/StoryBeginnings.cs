@@ -12,7 +12,8 @@ internal sealed partial class StoryWriter
             foreach (string who in people)
                 yield return At("recordLifecycle", new LifecycleEvent(Name("event"), 0, who, "seed", Stage: Often(80) ? "adult" : "elder", HomeSite: Often(50) ? One(places) : null));
         if (Has("memory")) yield return Sees();
-        if (Ops.Contains("setCharacter")) foreach (string who in people.Where(_ => Often(70))) yield return Step.Of("setCharacter", new Character(who, 1));
+        if (Ops.Contains("setCharacter")) foreach (string who in people.Where(_ => Often(70))) yield return Step.Of("setCharacter", new Character(who, 1) { Leanings = Often(50) ? new() { ["lively"] = dice.Next(-100, 101) } : null });
+        if (Ops.Contains("setRelationRules") && Often(50)) yield return Step.Of("setRelationRules", Fading(++relationRules));
         if (Ops.Contains("setGroupPlan") && Often(40))
         {
             string group = One(["north", "south"]), place = One(places);

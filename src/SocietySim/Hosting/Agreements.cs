@@ -371,7 +371,7 @@ internal sealed partial class Behavior
         var options=Options(m,identity,known,routes,true)
             .Where(o=>o.Rule.AgreementOnly==true && neededPairs.Contains((o.Rule.ActionId,o.Target.TargetId))).ToArray();
         var actor=actors[p.ActorId];
-        int trust=Math.Clamp(society?.Preference(p.ActorId,p.Other)??50,0,100);
+        int trust=Math.Clamp(society?.Preference(p.ActorId,p.Other,tick)??50,0,100);
         OfferTerm? best=null;
         long highest=0;
         bool uncertain=false;

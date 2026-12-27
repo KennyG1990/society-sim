@@ -301,6 +301,12 @@ internal sealed partial class StoryWriter
             return step;
         }
         string about = Often(30) ? One(places) : One(people);
+        if (Ops.Contains("setRelationRules"))
+        {
+            if (Often(15)) return At("recordTogether", new TogetherReport([who, .. people.Where(p => p != who && (p == other || Often(20)))]));
+            if (Often(4)) return Say(new(id, 0, who, "bond", other) { Trust = Often(50) ? dice.Next(0, 101) : null, Affinity = dice.Next(-100, 101) });
+            if (Often(2)) return Step.Of("setRelationRules", Fading(++relationRules));
+        }
         int kind = dice.Next(10);
         if (kind < 3) return Say(new(id, 0, who, "see", Subject: about, Predicate: One(["state", "stock"]), Value: One(["low", "full", "open"]), Private: Often(35), Confidence: dice.Next(1, 101)));
         if (kind == 3) return Say(new(id, 0, who, "personality") { Personality = new(Honesty: dice.Next(0, 101)) });
@@ -316,6 +322,14 @@ internal sealed partial class StoryWriter
             _ => new(id, 0, who, "tell", other, Reference: report.Origin)
         });
     }
+
+    private int relationRules;
+
+    private RelationRules Fading(int revision) => new(revision)
+    {
+        Fade = Often(80) ? dice.Next(1, 12) : null, FadeTrust = Often(50) ? dice.Next(1, 12) : null,
+        Together = Often(80) ? new(dice.Next(1, 30), dice.Next(1, 8), dice.Next(5, 101)) : null
+    };
 
     // Mostly two people who are at the same place, because most of what people do with each other only works out like that.
     private (string Who, string Other) Together(StoryGame game)
