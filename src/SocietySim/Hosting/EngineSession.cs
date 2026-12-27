@@ -284,8 +284,9 @@ public sealed partial class EngineSession : IDisposable
         var selected = plan.Enabled.ToHashSet(StringComparer.Ordinal);
         var nextMemory = selected.Contains("memory")
             ? memory ?? (image.Memory == null ? new PersonalMemory() : PersonalMemory.Restore(image.Memory)) : null;
+        var networkForEconomy = settlementNetwork?.Capture() ?? image.Network;
         var nextEconomy = selected.Contains("economy")
-            ? economy ?? (image.Economy == null ? new AccountLedger() : AccountLedger.Restore(image.Economy, image.Network)) : null;
+            ? economy ?? (image.Economy == null ? new AccountLedger() : AccountLedger.Restore(image.Economy, networkForEconomy)) : null;
         var nextCivic = selected.Contains("law") || selected.Contains("witnessReports") || selected.Any(CivicServices.IsService)
             ? civic ?? (image.Civic == null ? new CivicServices() : CivicServices.Restore(image.Civic)) : null;
         var nextWorkday = selected.Contains("workday")
@@ -304,14 +305,15 @@ public sealed partial class EngineSession : IDisposable
         if (commerce?.Funded == true && (!selected.Contains("commerce") || nextEconomy == null))
             throw new InvalidOperationException("Drain funded orders and agreements first.");
         var parkedBook = selected.Contains("commerce") ? null : commerce ?? (image.Commerce == null ? null :
-            Commerce.Restore(image.Commerce,nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy, image.Network)),world));
+            Commerce.Restore(image.Commerce, nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy, networkForEconomy)), world));
         if (parkedBook?.Funded == true)
             throw new InvalidDataException("A funded market requires commerce and economy.");
         if (commerce?.UsesAccounts == true && selected.Contains("commerce") && nextEconomy == null)
             throw new InvalidOperationException("Keep economy enabled with monetary market history.");
         var nextCommerce = selected.Contains("commerce") ? commerce ??
             (image.Commerce == null ? new Commerce(world) : Commerce.Restore(image.Commerce,nextEconomy,world)) : null;
-        if (nextCommerce!=null && nextEconomy==null && image.Economy?.Transfers.Any(p=>p.Port is "trade" or "settlement" or "market" or "marketTax" or "caravan")==true)
+        var economyForCommerce = economy?.Capture() ?? image.Economy;
+        if (nextCommerce!=null && nextEconomy==null && economyForCommerce?.Transfers.Any(p=>p.Port is "trade" or "settlement" or "market" or "marketTax" or "caravan")==true)
             throw new InvalidDataException("Keep economy enabled with market payments.");
         if (selected.Contains("network") && nextEconomy == null &&
             (economy?.CaravanPaymentCount > 0 || image.Economy?.Transfers.Any(p => p.Port == "caravan") == true))
@@ -344,15 +346,15 @@ public sealed partial class EngineSession : IDisposable
         var nextMarkets = selected.Contains("markets") ? markets ??
             (image.Markets == null ? new MarketsBook() : MarketsBook.Restore(
                 image.Markets, nextEconomy!, nextCommerce!, nextInstitution!, nextSocial!,
-                nextCivic ?? (image.Civic == null ? null : CivicServices.Restore(image.Civic)), nextIds!)) : null;
+                nextCivic ?? civic ?? (image.Civic == null ? null : CivicServices.Restore(image.Civic)), nextIds!)) : null;
         var nextCoalitions = selected.Contains("coalitions") ? coalitions ??
             (image.Coalitions == null ? new CoalitionsBook() : CoalitionsBook.Restore(
                 image.Coalitions, nextIds!, nextSocial!, nextLifecycle,
-                RetiredWithoutExit(nextBehavior, image, nextSocial!, nextLifecycle),
+                RetiredWithoutExit(nextBehavior ?? behavior, image, nextSocial!, nextLifecycle),
                 (obs, off, ev, at, reqSite, breachSite, sc) =>
                     CoalitionEvidenceBasis(obs, off, ev, at, reqSite, breachSite,
                         nextMemory ?? memory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory)), nextSocial!, sc))) : null;
-        if (nextBehavior != null && (nextCoalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) > nextBehavior.Now)
+        if (nextBehavior != null && (nextCoalitions?.Tick ?? coalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) > nextBehavior.Now)
             throw new NotYetException("Coalition history is ahead of behavior. Align clocks before activation.");
         // What goes off in this very call isn't in the image yet, so moods are checked against the live one (#629).
         var affectSocial = selected.Contains("affect") && affect == null && image.Affect != null
@@ -365,7 +367,7 @@ public sealed partial class EngineSession : IDisposable
             (image.Affect == null ? new AffectBook() : AffectBook.Restore(
                 image.Affect, nextIds!, affectSocial, nextLifecycle, affectMem,
                 RetiredWithoutExit(nextBehavior ?? behavior, image, affectSocial, nextLifecycle))) : null;
-        if (nextBehavior != null && (nextAffect?.Tick ?? AffectImageTick(image.Affect)) > nextBehavior.Now)
+        if (nextBehavior != null && (nextAffect?.Tick ?? affect?.Tick ?? AffectImageTick(image.Affect)) > nextBehavior.Now)
             throw new NotYetException("Affect history is ahead of behavior. Align clocks before activation.");
         var skillsSoc = nextSocial ?? social;
         var skillsLife = nextLifecycle ?? lifecycle;
@@ -380,7 +382,7 @@ public sealed partial class EngineSession : IDisposable
             nextSkills = skills ?? (image.Skills == null
                 ? new SkillsBook()
                 : RestoreSkillsFromImage(
-                    image, nextIds!, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst));
+                    image, nextIds!, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst, networkForEconomy));
         }
         long activeSkillsTick = nextSkills?.Tick ?? skills?.Tick ?? SkillsImageTick(image.Skills);
         if (nextBehavior != null && activeSkillsTick > nextBehavior.Now)
@@ -402,7 +404,7 @@ public sealed partial class EngineSession : IDisposable
         {
             var idsForSkills = nextIds ?? identities ?? ActorIdentities.Restore(image.Identities!);
             var parkedSkills = RestoreSkillsFromImage(
-                image, idsForSkills, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst);
+                image, idsForSkills, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst, networkForEconomy);
             nextParkedSkillsBusy = parkedSkills.BookedShiftsCopy();
             nextParkedSkillsActors = parkedSkills.ActorsWithHistory();
             nextParkedSkillsReceipts = parkedSkills.ProcedureReceiptsCopy();
@@ -1892,11 +1894,12 @@ public sealed partial class EngineSession : IDisposable
         Commerce? comm,
         Workday? work,
         Behavior? beh,
-        Institution? inst)
+        Institution? inst,
+        NetworkImage? networkImage = null)
     {
         var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
         var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
-        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, snapshot.Network));
+        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, networkImage ?? snapshot.Network));
         var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
         if (snapshot.Workday != null && effEcon == null)
             throw new InvalidDataException("Missing economy state for stored workday history.");
@@ -2014,11 +2017,12 @@ public sealed partial class EngineSession : IDisposable
         Commerce? comm,
         ChronicleBook? chron,
         Behavior? beh,
-        Institution? inst)
+        Institution? inst,
+        NetworkImage? networkImage = null)
     {
         var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
         var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
-        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, snapshot.Network));
+        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, networkImage ?? snapshot.Network));
         var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
         var effChron = chron ?? (snapshot.Chronicle == null ? null : ChronicleBook.Restore(snapshot.Chronicle));
         var effBeh = beh ?? (snapshot.Behavior == null ? null : Behavior.Restore(snapshot.World, snapshot.Behavior, ids));
