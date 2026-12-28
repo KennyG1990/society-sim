@@ -21,13 +21,18 @@ public sealed partial class EngineSession
         return result;
     }
 
+    private bool HasBehaviorTraitReference(string traitId) =>
+        behavior != null
+            ? behavior.HasTraitReference(traitId)
+            : Behavior.ImageHasTraitReference(image.Behavior, traitId);
+
     public TraitRemovalResult RemoveTrait(RemoveTraitRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         CheckForkMutation();
         var (_, book) = RequireTraits();
         bool isPrivate = book.IsPrivateTrait(request.TraitId);
-        var result = book.RemoveTrait(request);
+        var result = book.RemoveTrait(request, HasBehaviorTraitReference);
         RecordApplied(result.Applied, CurrentMaxTick(), "identity", "removeTrait",
             subjectId: result.TraitId, isPrivate: isPrivate);
         return result;

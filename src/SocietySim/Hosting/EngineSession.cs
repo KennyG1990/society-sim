@@ -234,12 +234,15 @@ public sealed partial class EngineSession : IDisposable
                 throw new InvalidDataException("Missing identity state for stored diplomacy history.");
             DiplomacyBook.Restore(loaded.Diplomacy, ActorIdentities.Restore(loaded.Identities));
         }
+        TraitsBook? checkedTraits = null;
         if (loaded.Traits != null)
         {
             if (loaded.Identities == null)
                 throw new InvalidDataException("Missing identity state for stored traits history.");
-            TraitsBook.Restore(loaded.Traits, ActorIdentities.Restore(loaded.Identities));
+            checkedTraits = TraitsBook.Restore(loaded.Traits, ActorIdentities.Restore(loaded.Identities));
         }
+        if (!plan.Enabled.Contains("behavior") && loaded.Behavior != null)
+            Behavior.ValidateTraitReferences(loaded.Behavior, checkedTraits);
         if (loaded.Social != null)
         {
             if (loaded.Identities == null)

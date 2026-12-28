@@ -278,6 +278,8 @@ internal sealed partial class Behavior
             if (c.SiteId != null) ModuleCatalog.CheckId(c.SiteId, "siteId");
             if (c.Tick is long ct) Require(ct >= 0 && ct <= tick, "Invalid step cause tick.");
             if (c.Weight is int cw) Require(cw >= 0, "Invalid step cause weight.");
+            if (c.Kind == "trait")
+                Require(Traits?.HasDefinition(c.ReferenceId) == true, $"Unknown saved trait '{c.ReferenceId}'.");
         }
     }
 

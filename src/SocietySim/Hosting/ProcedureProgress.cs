@@ -685,6 +685,7 @@ internal sealed partial class Behavior
             throw new ArgumentException("Invalid saved operation progress procedure.");
         if (ev.Step?.Work is not { Operation: not null, Pickup: null } cw)
             throw new ArgumentException("Invalid saved operation progress event work.");
+        ValidateStepAttribution(ev.Step);
         Require(b.CheckpointHistory is { Length: > 0 } h && h[^1] == v.CheckpointId &&
             v.State is "paused" or "ready" or "abandoned" &&
             v.Tick >= 0 && v.Tick <= tick &&

@@ -5,7 +5,7 @@
 ## Capabilities & Operations (`identity`)
 
 - `defineTrait` (`DefineTraitRequest`): defines an immutable trait with optional `category`, `public` flag (default `false`), `needModifiers` (`needId` or `null` wildcard, `drainBps`, `weightBps`), and `familyModifiers` (`family`, `preferenceBps`).
-- `removeTrait` (`RemoveTraitRequest`): removes an unused definition and any exclusion pairs referencing it; refused without changes if any actor currently holds the trait.
+- `removeTrait` (`RemoveTraitRequest`): removes an unused definition and any exclusion pairs referencing it; refused without changes if any actor currently holds the trait or if recorded behavior choices or step attributions (live or parked) still reference it.
 - `defineTraitExclusion` (`TraitExclusionRequest`): registers a symmetric mutual-exclusion pair between two defined traits; refused without changes if any actor currently holds both traits.
 - `setTraits` (`SetTraitsRequest`): assigns a canonical sorted set of defined, compatible traits to a known active actor at `tick`, materializing pending need levels and syncing mood under prior traits before applying changes.
 - `drawTraits` (`DrawTraitsRequest`): deterministically draws `minCount..maxCount` compatible traits from `seed` and `actorId` using SHA-256 ranking and bounded MRV backtracking (`MaxDrawBacktrackSteps = 4096`), covering every `requiredCategories` entry. Registration order of definitions/exclusions does not affect results; unsatisfiable constraints fail without mutation.

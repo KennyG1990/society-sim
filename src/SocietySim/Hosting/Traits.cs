@@ -378,7 +378,7 @@ internal sealed class TraitsBook
         return new(true, CopyDefinition(normalized));
     }
 
-    internal TraitRemovalResult RemoveTrait(RemoveTraitRequest request)
+    internal TraitRemovalResult RemoveTrait(RemoveTraitRequest request, Func<string, bool>? isReferencedInHistory = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ModuleCatalog.CheckId(request.TraitId, "traitId");
@@ -389,6 +389,8 @@ internal sealed class TraitsBook
             if (Array.BinarySearch(kv.Value, request.TraitId, StringComparer.Ordinal) >= 0)
                 throw new InvalidOperationException($"Cannot remove trait '{request.TraitId}' while assigned to '{kv.Key}'.");
         }
+        if (isReferencedInHistory?.Invoke(request.TraitId) == true)
+            throw new InvalidOperationException($"Cannot remove trait '{request.TraitId}' while referenced in behavior history.");
         definitions.Remove(request.TraitId);
         exclusions.RemoveWhere(pair => pair.TraitA == request.TraitId || pair.TraitB == request.TraitId);
         return new(true, request.TraitId);
@@ -657,6 +659,8 @@ internal sealed class TraitsBook
         if (sortedIds.Length == 0) actorTraits.Remove(actorId);
         else actorTraits[actorId] = [.. sortedIds];
     }
+
+    internal bool HasDefinition(string traitId) => definitions.ContainsKey(traitId);
 
     internal bool ActorHasTraits(string actorId) =>
         actorTraits.TryGetValue(actorId, out var list) && list.Length > 0;

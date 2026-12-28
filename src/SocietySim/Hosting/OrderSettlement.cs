@@ -549,6 +549,7 @@ internal sealed partial class Behavior
                 CheckDeposit(b,restoring:true);
                 CheckCancellation(b);
                 ValidateOperationProgress(b);
+                if (b.Last?.Step is { } bStep) ValidateStepAttribution(bStep);
                 Require(subjects.Add(o.SubjectId) && batches.TryAdd(o.OrderId,b) && b.Completed>=0 &&
                     minds.ContainsKey(b.Holder),"Invalid saved custody.");
                 if (b.ShortageTicketId is string tid)

@@ -111,6 +111,10 @@ def main() -> None:
 
             g.call("setTraits", actorId="carol", traitIds=[], tick=10)
             assert g.call("removeTrait", traitId="ascetic")["applied"] is True
+            g.call("setTraits", actorId="alice", traitIds=[], tick=10)
+            rejected(lambda: g.call("removeTrait", traitId="glutton"), "referenced in behavior history")
+            rejected(lambda: g.call("defineTrait", traitId="glutton", category="appetite", public=True), "conflicting")
+            assert "choiceTraits" not in g.call("inspectActor", actorId="alice", view="actor", observerId="bob", asOfTick=10)["epistemic"]
             g.call("save")
 
         # Verify zero checkpoint bloat when traits are never used

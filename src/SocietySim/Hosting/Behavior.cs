@@ -285,7 +285,9 @@ internal sealed partial class Behavior(string world)
         return fromLast;
     }
 
-    private static void ValidateTraitIds(string[]? traitIds)
+    private void ValidateTraitIds(string[]? traitIds) => ValidateTraitIds(traitIds, Traits);
+
+    private static void ValidateTraitIds(string[]? traitIds, TraitsBook? savedTraits)
     {
         if (traitIds == null) return;
         Require(traitIds.Length is > 0 and <= TraitsBook.MaxTraitsPerActor, "Invalid saved trait IDs.");
@@ -295,6 +297,157 @@ internal sealed partial class Behavior(string world)
             ModuleCatalog.CheckId(id, "traitId");
             Require(prev == null || string.CompareOrdinal(prev, id) < 0, "Saved trait IDs must be strictly sorted and unique.");
             prev = id;
+        }
+        foreach (string id in traitIds)
+            Require(savedTraits?.HasDefinition(id) == true, $"Unknown saved trait '{id}'.");
+    }
+
+    private static void ValidateStepTraitCauses(PendingStep? step, TraitsBook? savedTraits)
+    {
+        if (step?.Attribution?.Causes is not { } causes) return;
+        for (int i = 0; i < causes.Length; i++)
+        {
+            var c = causes[i];
+            Require(c != null, "Invalid or duplicate step cause.");
+            if (c!.Kind == "trait")
+            {
+                ModuleCatalog.CheckId(c.ReferenceId, "referenceId");
+                Require(savedTraits?.HasDefinition(c.ReferenceId) == true, $"Unknown saved trait '{c.ReferenceId}'.");
+            }
+        }
+    }
+
+    private static bool ContainsTraitId(string[]? traitIds, string traitId) =>
+        traitIds != null && Array.IndexOf(traitIds, traitId) >= 0;
+
+    private static bool StepReferencesTrait(PendingStep? step, string traitId)
+    {
+        if (step?.Attribution?.Causes is not { } causes) return false;
+        for (int i = 0; i < causes.Length; i++)
+            if (causes[i]?.Kind == "trait" && causes[i]!.ReferenceId == traitId)
+                return true;
+        return false;
+    }
+
+    internal bool HasTraitReference(string traitId)
+    {
+        foreach (var a in actors.Values)
+            if (ContainsTraitId(a.Last?.TraitIds, traitId)) return true;
+        foreach (var m in minds.Values)
+        {
+            if (ContainsTraitId(m.Choice?.TraitIds, traitId)) return true;
+            if (StepReferencesTrait(m.Step, traitId) || StepReferencesTrait(m.LastResult?.Step, traitId)) return true;
+        }
+        if (lastBatch?.Events is { } batchEvents)
+        {
+            foreach (var ev in batchEvents)
+                if (StepReferencesTrait(ev?.Step, traitId)) return true;
+        }
+        foreach (var entry in stops.Values)
+            if (StepReferencesTrait(entry.Row.Trip, traitId)) return true;
+        foreach (var b in batches.Values)
+            if (StepReferencesTrait(b.Last?.Step, traitId) ||
+                StepReferencesTrait(b.OperationProgress?.LastCheckpointEvent?.Step, traitId)) return true;
+        foreach (var sc in stepCancellations.Values)
+            if (StepReferencesTrait(sc.Result.Step, traitId)) return true;
+        foreach (var ep in executionPreemptionsByEventId.Values)
+            if (StepReferencesTrait(ep.Result.SettledStep?.Step, traitId) || StepReferencesTrait(ep.Result.ActiveStep, traitId)) return true;
+        return false;
+    }
+
+    internal static bool ImageHasTraitReference(BehaviorImage? img, string traitId)
+    {
+        if (img == null) return false;
+        if (img.Actors != null)
+        {
+            foreach (var a in img.Actors)
+                if (ContainsTraitId(a?.Last?.TraitIds, traitId)) return true;
+        }
+        if (img.Autonomy is not { } auto) return false;
+        if (auto.Minds != null)
+        {
+            foreach (var m in auto.Minds)
+            {
+                if (ContainsTraitId(m?.Choice?.TraitIds, traitId)) return true;
+                if (StepReferencesTrait(m?.Step, traitId) || StepReferencesTrait(m?.LastResult?.Step, traitId)) return true;
+            }
+        }
+        if (auto.LastBatch?.Events is { } batchEvents)
+        {
+            foreach (var ev in batchEvents)
+                if (StepReferencesTrait(ev?.Step, traitId)) return true;
+        }
+        if (auto.Stops != null)
+        {
+            foreach (var s in auto.Stops)
+                if (StepReferencesTrait(s?.Trip, traitId)) return true;
+        }
+        if (auto.Work?.Batches is { } workBatches)
+        {
+            foreach (var b in workBatches)
+                if (StepReferencesTrait(b?.Last?.Step, traitId) ||
+                    StepReferencesTrait(b?.OperationProgress?.LastCheckpointEvent?.Step, traitId)) return true;
+        }
+        if (auto.StepCancellations != null)
+        {
+            foreach (var sc in auto.StepCancellations)
+                if (StepReferencesTrait(sc?.Result?.Step, traitId)) return true;
+        }
+        if (auto.ExecutionPreemptions != null)
+        {
+            foreach (var ep in auto.ExecutionPreemptions)
+                if (StepReferencesTrait(ep?.Result?.SettledStep?.Step, traitId) || StepReferencesTrait(ep?.Result?.ActiveStep, traitId)) return true;
+        }
+        return false;
+    }
+
+    internal static void ValidateTraitReferences(BehaviorImage img, TraitsBook? savedTraits)
+    {
+        if (img.Actors != null)
+        {
+            foreach (var a in img.Actors)
+                ValidateTraitIds(a?.Last?.TraitIds, savedTraits);
+        }
+        if (img.Autonomy is not { } auto) return;
+        if (auto.Minds != null)
+        {
+            foreach (var m in auto.Minds)
+            {
+                ValidateTraitIds(m?.Choice?.TraitIds, savedTraits);
+                ValidateStepTraitCauses(m?.Step, savedTraits);
+                ValidateStepTraitCauses(m?.LastResult?.Step, savedTraits);
+            }
+        }
+        if (auto.LastBatch?.Events is { } batchEvents)
+        {
+            foreach (var ev in batchEvents)
+                ValidateStepTraitCauses(ev?.Step, savedTraits);
+        }
+        if (auto.Stops != null)
+        {
+            foreach (var s in auto.Stops)
+                ValidateStepTraitCauses(s?.Trip, savedTraits);
+        }
+        if (auto.Work?.Batches is { } workBatches)
+        {
+            foreach (var b in workBatches)
+            {
+                ValidateStepTraitCauses(b?.Last?.Step, savedTraits);
+                ValidateStepTraitCauses(b?.OperationProgress?.LastCheckpointEvent?.Step, savedTraits);
+            }
+        }
+        if (auto.StepCancellations != null)
+        {
+            foreach (var sc in auto.StepCancellations)
+                ValidateStepTraitCauses(sc?.Result?.Step, savedTraits);
+        }
+        if (auto.ExecutionPreemptions != null)
+        {
+            foreach (var ep in auto.ExecutionPreemptions)
+            {
+                ValidateStepTraitCauses(ep?.Result?.SettledStep?.Step, savedTraits);
+                ValidateStepTraitCauses(ep?.Result?.ActiveStep, savedTraits);
+            }
         }
     }
     private int pending;

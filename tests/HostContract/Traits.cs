@@ -685,6 +685,11 @@ internal static class TraitsContract
                 doc["behavior"]!["actors"]![0]!["last"]!["traitIds"] = JsonNode.Parse("[\"t2\",\"t1\"]"));
             SaveEdits.Refuse(mf, slot, "Invalid saved trait IDs.", doc =>
                 doc["behavior"]!["actors"]![0]!["last"]!["traitIds"] = JsonNode.Parse("[]"));
+            SaveEdits.Refuse(mf, slot, "Unknown saved trait 't1'.", doc =>
+                doc.AsObject().Remove("traits"));
+            var mfParked = new HostManifest(1, "tamper-traits", ["actorIds"], ["identity"]);
+            SaveEdits.Refuse(mfParked, slot, "Unknown saved trait 't1'.", doc =>
+                doc.AsObject().Remove("traits"));
             SaveEdits.Refuse(mf, slot, "Missing identity state for stored traits history.", doc =>
                 doc.AsObject().Remove("identities"));
         }
@@ -748,6 +753,21 @@ internal static class TraitsContract
                 var causes = doc["behavior"]!["autonomy"]!["minds"]![0]!["step"]!["attribution"]!["causes"]!.AsArray();
                 foreach (var c in causes)
                     if ((string?)c!["kind"] == "trait") c["referenceId"] = "   ";
+            });
+            SaveEdits.Refuse(mf, slot, "Unknown saved trait 'chef'.", doc =>
+                doc.AsObject().Remove("traits"));
+            SaveEdits.Refuse(mf, slot, "Unknown saved trait 'chef'.", doc =>
+            {
+                doc.AsObject().Remove("traits");
+                doc["behavior"]!["actors"]![0]!["last"]!.AsObject().Remove("traitIds");
+                doc["behavior"]!["autonomy"]!["minds"]![0]!.AsObject().Remove("choice");
+            });
+            var mfParkedChoice = new HostManifest(1, "tamper-choice", ["actorIds"], ["identity"]);
+            SaveEdits.Refuse(mfParkedChoice, slot, "Unknown saved trait 'chef'.", doc =>
+            {
+                doc.AsObject().Remove("traits");
+                doc["behavior"]!["actors"]![0]!["last"]!.AsObject().Remove("traitIds");
+                doc["behavior"]!["autonomy"]!["minds"]![0]!.AsObject().Remove("choice");
             });
         }
     }
@@ -1915,6 +1935,257 @@ internal static class TraitsContract
                 alice.Choice?.TraitIds?.SequenceEqual(["smith_love"]) == true &&
                 alice.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "smith_love") == true,
                 $"Expected shortage claim during act fallthrough to attribute smith_love, got step={alice.Step}, ticket={ticket}, choice={alice.Choice}.");
+        }
+
+        // R6-P2. Preserve historical choice & attribution privacy when trait IDs are cleared, parked, saved, or overwritten.
+        {
+            // Part A: Manual ChooseAction (Decision.TraitIds), live + parked RemoveTrait refusal, then safe reuse after neutral decision.
+            string manSlot = Path.Combine(root, "reg-r6-p2-manual.sim");
+            var mfMan = Manifest("reg-r6-p2-manual", ["behavior"], ["opportunities", "actionOutcomes"]);
+            var mfParkedMan = Manifest("reg-r6-p2-manual", [], ["actorIds"]);
+            using (var s = EngineSession.Connect(mfMan, manSlot))
+            {
+                s.BindActor(new("alice", "alice", "person"));
+                s.BindActor(new("bob", "bob", "person"));
+                s.DefineNeed(new("food", 100, 0, 1));
+                s.DefineNeed(new("rest", 100, 0, 2));
+                s.DefineResource(new("bread", 50));
+                s.DefineResource(new("bed", 50));
+                s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 20)]));
+                s.DefineAction(new("nap", 1, "bed", 1, 1, [new("rest", 20)]));
+                s.SupplyTarget(new("bakery", "bread", 20, 1));
+                s.SupplyTarget(new("inn", "bed", 20, 1));
+                s.AddNeed(new("alice", "food", 70));
+                s.AddNeed(new("alice", "rest", 75));
+                s.DefineTrait(new("priv_man", Public: false, NeedModifiers: [new("food", WeightBps: 40_000)]));
+                s.DefineTrait(new("other_t", Public: true));
+                s.DefineTraitExclusion(new("priv_man", "other_t"));
+                s.SetTraits(new("alice", ["priv_man"]));
+
+                var dec1 = s.ChooseAction(new("alice", 1, 0, [new("bakery"), new("inn")]));
+                Require(dec1.Intent?.ActionId == "eat" && dec1.TraitIds?.SequenceEqual(["priv_man"]) == true,
+                    $"Expected eat with priv_man, got {dec1}.");
+                Require(s.InspectActor(new("alice", "world", AsOfTick: 0)).Truth!.ChoiceTraits!.SequenceEqual(["priv_man"]),
+                    "Expected world ChoiceTraits to include priv_man.");
+                Require(s.InspectActor(new("alice", "actor", ObserverId: "alice", AsOfTick: 0)).Epistemic.ChoiceTraits!.SequenceEqual(["priv_man"]),
+                    "Expected self ChoiceTraits to include priv_man.");
+                Require(s.InspectActor(new("alice", "actor", ObserverId: "bob", AsOfTick: 0)).Epistemic.ChoiceTraits == null,
+                    "External observer should not see priv_man.");
+
+                s.SetTraits(new("alice", [], Tick: 0));
+                Reject<InvalidOperationException>(() => s.RemoveTrait(new("priv_man")), "referenced in behavior history");
+                Reject<ArgumentException>(() => s.DefineTrait(new("priv_man", Public: true)), "Conflicting definition");
+                Require(s.TraitStatus().Exclusions.Any(x => x.TraitA == "other_t" && x.TraitB == "priv_man"),
+                    "Refused RemoveTrait altered exclusions.");
+                Require(s.InspectActor(new("alice", "actor", ObserverId: "bob", AsOfTick: 0)).Epistemic.ChoiceTraits == null,
+                    "External observer leaked priv_man after clear.");
+
+                // Park behavior module and confirm parked image reference still blocks RemoveTrait.
+                s.Configure(mfParkedMan);
+                Reject<InvalidOperationException>(() => s.RemoveTrait(new("priv_man")), "referenced in behavior history");
+                s.Configure(mfMan);
+                Require(s.InspectActor(new("alice", "actor", ObserverId: "bob", AsOfTick: 0)).Epistemic.ChoiceTraits == null,
+                    "External observer leaked priv_man after unparking behavior.");
+
+                // Settle dec1 (rest=75, food=90) and make a neutral choice -> clears Decision.TraitIds.
+                var res1 = s.ResolveAction(new("alice", dec1.Intent!.IntentId, 1, true));
+                Require(res1.State == "completed", $"Expected completed, got {res1}.");
+                var dec2 = s.ChooseAction(new("alice", 2, 1, [new("bakery"), new("inn")]));
+                Require(dec2.Intent?.ActionId == "nap" && dec2.TraitIds == null,
+                    $"Expected neutral nap choice with null TraitIds, got {dec2}.");
+
+                Require(s.RemoveTrait(new("priv_man")).Applied, "Expected unused priv_man to be removable once Decision.TraitIds cleared.");
+                Require(!s.TraitStatus().Exclusions.Any(x => x.TraitA == "priv_man" || x.TraitB == "priv_man"),
+                    "Expected exclusions referencing removed priv_man to be cleared.");
+                Require(s.DefineTrait(new("priv_man", Public: true)).Applied,
+                    "Expected clean re-definition once no behavior references remain.");
+                Require(s.InspectActor(new("alice", "actor", ObserverId: "bob", AsOfTick: 0)).Epistemic.ChoiceTraits == null &&
+                    s.InspectActor(new("alice", "actor", ObserverId: "bob", AsOfTick: 1)).Epistemic.ChoiceTraits == null &&
+                    s.InspectActor(new("alice", "world", AsOfTick: 1)).Truth!.ChoiceTraits == null,
+                    "Expected historical and current ChoiceTraits privacy to remain intact after clean re-definition.");
+            }
+
+            // Part B: Autonomous ChoiceReason.TraitIds & StepAttribution-only retention across CancelStep, Save/Reopen, and parked behavior.
+            string autoSlot = Path.Combine(root, "reg-r6-p2-auto.sim");
+            var mfAuto = Manifest("reg-r6-p2-auto", ["behavior"], ["actorIds", "habitat", "actions"]);
+            var mfAutoParked = new HostManifest(1, "reg-r6-p2-auto", ["actorIds"], ["identity"]);
+            using (var s = EngineSession.Connect(mfAuto, autoSlot))
+            {
+                s.DefineNeed(new("food", 100, 0, 1));
+                s.DefineNeed(new("rest", 100, 0, 2));
+                s.DefineResource(new("bread", 50));
+                s.DefineResource(new("bed", 50));
+                s.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 20)]) { Family = "kitchen" });
+                s.DefineAction(new("nap", 1, "bed", 1, 2, [new("rest", 20)]));
+                s.SupplyTarget(new("bakery", "bread", 20, 1));
+                s.SupplyTarget(new("inn", "bed", 20, 1));
+                s.SetupAutonomy(new([new("hub", [], ["bakery", "inn"])], Execution: "host")
+                {
+                    AttributeCauses = true
+                });
+                s.BindActor(new("alice", "alice", "person"));
+                s.BindActor(new("bob", "bob", "person"));
+                s.AddNeed(new("alice", "food", 70));
+                s.AddNeed(new("alice", "rest", 75));
+                s.DefineTrait(new("priv_auto", Public: false, FamilyModifiers: [new("kitchen", 25_000)]));
+                s.SetTraits(new("alice", ["priv_auto"]));
+                s.EnrollActor(new("alice", "hub", Threshold: 95, Importance: 10));
+
+                long batch = 0;
+                AdvanceExact(s, 0, ref batch);
+                var a0 = s.ReadAutonomy(new("alice")).Actor!;
+                Require(a0.Step?.ActionId == "eat" &&
+                    a0.Choice?.TraitIds?.SequenceEqual(["priv_auto"]) == true &&
+                    a0.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "priv_auto") == true,
+                    $"Expected eat step with priv_auto choice+attribution, got step={a0.Step}, choice={a0.Choice}.");
+                Require(s.InspectActor(new("alice", "actor", ObserverId: "bob", AsOfTick: 0)).Epistemic.ChoiceTraits == null,
+                    "External observer should not see priv_auto.");
+
+                // Cancel eat transiently and clear traits -> next choice picks neutral nap.
+                s.CancelStep(new("alice", a0.Step!.Token, 0, "ev-c1", "switch-choice") { Disposition = "transient", RetryAfterTicks = 10 });
+                s.SetTraits(new("alice", [], Tick: 0));
+                Reject<InvalidOperationException>(() => s.RemoveTrait(new("priv_auto")), "referenced in behavior history");
+
+                AdvanceExact(s, 0, ref batch);
+                var aNap = s.ReadAutonomy(new("alice")).Actor!;
+                Require(aNap.Step?.ActionId == "nap" && aNap.Choice?.TraitIds == null,
+                    $"Expected neutral nap without TraitIds, got step={aNap.Step}, choice={aNap.Choice}.");
+
+                // Advance to tick 2 and settle nap -> ChoiceReason.TraitIds, Decision.TraitIds, LastResult, and LastBatch all drop priv_auto;
+                // only StepCancellations retains StepAttribution ("trait", "priv_auto")!
+                AdvanceExact(s, 2, ref batch);
+                var napDone = s.RespondAutonomy(new("alice", aNap.Step!.Token, true));
+                Require(napDone.Kind == "completed", $"Expected nap completed, got {napDone}.");
+                Reject<InvalidOperationException>(() => s.RemoveTrait(new("priv_auto")), "referenced in behavior history");
+                s.Save();
+            }
+
+            using (var reopened = EngineSession.OpenVerified(mfAuto, autoSlot, HexSha(autoSlot)))
+            {
+                Reject<InvalidOperationException>(() => reopened.RemoveTrait(new("priv_auto")), "referenced in behavior history");
+                reopened.Configure(mfAutoParked);
+                reopened.Save();
+            }
+
+            using (var parkedOpen = EngineSession.OpenVerified(mfAutoParked, autoSlot, HexSha(autoSlot)))
+            {
+                Reject<InvalidOperationException>(() => parkedOpen.RemoveTrait(new("priv_auto")), "referenced in behavior history");
+                parkedOpen.Configure(mfAuto);
+                // Re-trigger neutral nap and cancel it so StepCancellations["alice"] is replaced with neutral step.
+                parkedOpen.ReportNeedDelta(new("reg-r6-p2-auto", "drop-rest", "alice", "rest", -20, 2, "host", "tired"));
+                long batch = parkedOpen.ReadAutonomy(new()).Batch;
+                AdvanceExact(parkedOpen, 2, ref batch);
+                var nap2 = parkedOpen.ReadAutonomy(new("alice")).Actor!;
+                Require(nap2.Step?.ActionId == "nap" && nap2.Choice?.TraitIds == null,
+                    $"Expected second neutral nap, got step={nap2.Step}, choice={nap2.Choice}.");
+                parkedOpen.CancelStep(new("alice", nap2.Step!.Token, 2, "ev-c2", "replace-cancel"));
+                // Wait: nap2's LastResult holds nap2 (no priv_auto), StepCancellations["alice"] now holds nap2 (no priv_auto), LastBatch held nap2.
+                // Check clean removal succeeds once StepAttribution reference is overwritten.
+                Require(parkedOpen.RemoveTrait(new("priv_auto")).Applied,
+                    "Expected priv_auto to be removable once all Choice and StepAttribution references are replaced.");
+                Require(parkedOpen.DefineTrait(new("priv_auto", Public: true)).Applied,
+                    "Expected clean re-definition after all behavior references cleared.");
+                Require(parkedOpen.InspectActor(new("alice", "actor", ObserverId: "bob", AsOfTick: 2)).Epistemic.ChoiceTraits == null,
+                    "External observer should see null ChoiceTraits after neutral turn.");
+            }
+
+            // Part C: BatchState.OperationProgress.LastCheckpointEvent.Step retains StepAttribution after neutral CancelOperation,
+            // across Save/OpenVerified, parked behavior, and tamper guards, then allows RemoveTrait once completed.
+            string opSlot = Path.Combine(root, "reg-r6-p2-opprog.sim");
+            var mfOp = Manifest("reg-r6-p2-opprog", ["behavior"], ["witnesses", "habitat", "actions"]);
+            var mfOpParked = new HostManifest(1, "reg-r6-p2-opprog", ["actorIds", "witnesses"], ["identity"]);
+            using (var s = EngineSession.Connect(mfOp, opSlot))
+            {
+                s.DefineNeed(new("food", 100, 0, 1));
+                s.SetupAutonomy(new([new("hub", [], [])], Execution: "host")
+                {
+                    AttributeCauses = true
+                });
+                s.DefineProcedure(new("craftWork", 1, [new("shape", "raw", "done", 2, Capability: "craft") { Resumable = true, Family = "workshop" }]));
+                s.DefineProcedure(new("haulWork", 1, [new("haul", "raw", "done", 2) { Family = "hauling" }]));
+                s.BindActor(new("alice", "alice", "worker", Tags: ["craft"], Capabilities: ["witness"]));
+                s.AddNeed(new("alice", "food", 95));
+                s.DefineTrait(new("priv_op", Public: false, FamilyModifiers: [new("workshop", 25_000)]));
+                s.SetTraits(new("alice", ["priv_op"]));
+                s.EnrollActor(new("alice", "hub", Threshold: 50, Importance: 10));
+                s.ReportFacility(new("alice", "hub", "ops", 1, 0, true, true, []));
+
+                Require(s.PostShortageOrder(new("t-other", "o-other", "sub1", 1, "raw", "haulWork", 1, "done", "hub", "ops", 50, Importance: 60)),
+                    "Expected unclaimed haul shortage.");
+                Require(s.PostShortageOrder(new("t-work", "o-work", "sub2", 1, "raw", "craftWork", 1, "done", "hub", "ops", 50, Importance: 50)),
+                    "Expected unclaimed craft shortage.");
+
+                long batch = 0;
+                AdvanceExact(s, 0, ref batch);
+                var op0 = s.ReadAutonomy(new("alice")).Actor!;
+                Require(op0.Step?.Purpose == "operate" && op0.Step.Work?.OrderId == "o-work" &&
+                    op0.Step.DueTick == 2 &&
+                    op0.Step.Attribution?.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "priv_op") == true,
+                    $"Expected o-work operate step attributing priv_op, got step={op0.Step}, choice={op0.Choice}.");
+
+                // Advance mid-operation to tick 1 and checkpoint with priv_op in LastCheckpointEvent.Step.
+                AdvanceExact(s, 1, ref batch);
+                long idRev = s.ResolveActor(new(ActorId: "alice"))!.Revision;
+                var w0 = op0.Step!.Work!;
+                var cpEv = s.CheckpointOperation(new("alice", "o-work", "sub2", "ops", w0.Assignment, idRev,
+                    op0.Step.Token, "cp-op-1", 1, "hub", "ops", "craftWork", 1, "shape",
+                    50, 1, "half", "pause"));
+                Require(cpEv.Kind == "checkpointed" && cpEv.Step?.Token == op0.Step.Token,
+                    $"Expected checkpointed event, got {cpEv}.");
+
+                // Clear traits, continue to resume neutral step (no priv_op), and CancelOperation so b.Last/LastResult/LastBatch are neutral
+                // while OperationProgress.LastCheckpointEvent.Step still cites priv_op.
+                s.SetTraits(new("alice", [], Tick: 1));
+                Require(s.ContinueOperation(new("alice", "o-work", "ops", w0.Assignment, "cp-op-1", "resume", 1)),
+                    "ContinueOperation resume failed.");
+                AdvanceExact(s, 1, ref batch);
+                var resumed = s.ReadAutonomy(new("alice")).Actor!;
+                Require(resumed.Step?.Purpose == "operate" && resumed.Step.Work?.CheckpointId == "cp-op-1" &&
+                    resumed.Choice?.TraitIds == null &&
+                    !resumed.Step.Attribution!.Causes.Any(c => c.Kind == "trait"),
+                    $"Expected resumed neutral operate step without trait attribution, got step={resumed.Step}, choice={resumed.Choice}.");
+
+                var cancelEv = s.CancelOperation(new("alice", resumed.Step!.Token, "o-work", "ops", w0.Assignment, idRev, 1,
+                    "cancel-op-neutral", true, new("o-work", "sub2", 1, "half", "hub", "ops", Failure: "interrupted")));
+                Require(cancelEv.Kind == "cancelled" &&
+                    !cancelEv.Step!.Attribution!.Causes.Any(c => c.Kind == "trait"),
+                    $"Expected neutral cancelled operation event, got {cancelEv}.");
+
+                // Live RemoveTrait must be refused while OperationProgress.LastCheckpointEvent.Step retains priv_op.
+                Reject<InvalidOperationException>(() => s.RemoveTrait(new("priv_op")), "referenced in behavior history");
+                s.Save();
+            }
+
+            // Verify SaveEdits active-restore tamper check before parking, then reopen active behavior and park.
+            SaveEdits.Refuse(mfOp, opSlot, "Unknown saved trait 'priv_op'.", doc => doc.AsObject().Remove("traits"));
+            using (var reopenedOp = EngineSession.OpenVerified(mfOp, opSlot, HexSha(opSlot)))
+            {
+                Reject<InvalidOperationException>(() => reopenedOp.RemoveTrait(new("priv_op")), "referenced in behavior history");
+                reopenedOp.Configure(mfOpParked);
+                reopenedOp.Save();
+            }
+            SaveEdits.Refuse(mfOpParked, opSlot, "Unknown saved trait 'priv_op'.", doc => doc.AsObject().Remove("traits"));
+
+            // Reopen parked behavior -> still refused; unpark and finish step so OperationProgress clears, then RemoveTrait succeeds.
+            using (var parkedOp = EngineSession.OpenVerified(mfOpParked, opSlot, HexSha(opSlot)))
+            {
+                Reject<InvalidOperationException>(() => parkedOp.RemoveTrait(new("priv_op")), "referenced in behavior history");
+                parkedOp.Configure(mfOp);
+                parkedOp.ReportFacility(new("alice", "hub", "ops", 2, 1, true, true, []));
+                long batch = parkedOp.ReadAutonomy(new()).Batch;
+                AdvanceExact(parkedOp, 2, ref batch);
+                var opFinal = parkedOp.ReadAutonomy(new("alice")).Actor!;
+                Require(opFinal.Waiting && opFinal.Step?.Purpose == "operate" && opFinal.Step.Work?.CheckpointId == "cp-op-1",
+                    $"Expected resumed operate awaiting completion at tick 2, got {opFinal.Step}.");
+                var opDone = parkedOp.RespondAutonomy(new("alice", opFinal.Step!.Token, true)
+                {
+                    Work = new("o-work", "sub2", 1, "done", "hub", "ops", Witness: "alice")
+                });
+                Require(opDone.Kind == "processed" && parkedOp.OrderStatus(new("o-work")).OperationProgress == null,
+                    $"Expected completed operation clearing OperationProgress, got {opDone}, status={parkedOp.OrderStatus(new("o-work"))}.");
+                Require(parkedOp.RemoveTrait(new("priv_op")).Applied,
+                    "Expected priv_op to be removable once OperationProgress cleared.");
+            }
         }
     }
 
