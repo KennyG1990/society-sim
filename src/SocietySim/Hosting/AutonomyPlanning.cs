@@ -725,12 +725,12 @@ internal sealed partial class Behavior
             }
         }
 
-        // Nobody stops to think while they are in danger.
-        bool thinking = hereSeverity == 0 && Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null;
-        // An open commitment or a right they chose, or a goal of their own. They don't explore for a need instead.
+        // Nobody stops to think while they are in danger, or when they already have a plan.
+        bool Thinking() => hereSeverity == 0 && plan == null && bestSus == null && assetOffer == null &&
+            Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null;
+        // An open commitment or a right they chose. They don't explore for a need instead.
         bool Protected() => (mind.Choice?.Tick == tick && mind.Choice.Reason is "commitment" or "right")
-            || plan?.First.Rule.AgreementOnly == true
-            || (Planner != null && plan != null && Outstanding(actor, Planner.Goal(id)));
+            || plan?.First.Rule.AgreementOnly == true;
         // If nothing they know of helps a need, they would explore for it. That can be worth more than a search or a lead.
         // It's 0 if they wouldn't do it now.
         // If they have been told where to do something about a need, that's a better chance than looking around.
@@ -739,7 +739,7 @@ internal sealed partial class Behavior
         {
             worth = 0;
             atZero = false;
-            return wants && assetOffer == null && !thinking && !kept && FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
+            return wants && assetOffer == null && !Thinking() && !kept && FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
                 hazardActive, hereHazardScore, hereSeverity, out _, out worth, out _, out atZero, told);
         }
         bool assigned=carrying.TryGetValue(id,out var key);
@@ -919,7 +919,7 @@ internal sealed partial class Behavior
         if (bestSus != null && (bestSus.Score <= topCompetitor || WaitsUp(bestSus)))
             bestSus = null;
         long rival = Math.Max(Math.Max(plan?.Value??0, assetValue), bestSus?.Score ?? 0);
-        var search = assigned || thinking ? null
+        var search = assigned || Thinking() ? null
             : FindPlaceSearch(mind,actor,identity,known,routes,rival,Later,hazardActive,hereHazardScore);
         bool commitmentProtected = Protected();
         if (search != null && Unmet(true, commitmentProtected) >= search.Value)
@@ -944,7 +944,7 @@ internal sealed partial class Behavior
         // What they'd look for even if it isn't worth much.
         string? exploreNeedId = null, looksFor = null;
         bool canConsiderUncoveredExplore = wants && carryingRoute == null && assetOffer == null && !orderActionable &&
-            !thinking && !commitmentProtected;
+            !Thinking() && !commitmentProtected;
         // In danger they decide this before they look for shelter. If it was worth going in, it's worth going on.
         if (canConsiderUncoveredExplore && (bestSus != null || plan != null || hereSeverity > 0) &&
             FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
@@ -1092,7 +1092,7 @@ internal sealed partial class Behavior
         // The same if what helps a need at 0 is promised for a moment that comes soon. Then they only look around for something else they need.
         bool soon = wants && PromisedSoon(mind, actor, identity, known, routes, hereHazardScore).Count > 0;
         bool staysPut = holds || assigned && waiting > 0 && !lacks;
-        if (route == null && wants && !thinking && !blockedForShelter && !staysPut)
+        if (route == null && wants && !Thinking() && !blockedForShelter && !staysPut)
         {
             if (FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, Later,
                     hazardActive, hereHazardScore, hereSeverity,
@@ -1120,7 +1120,7 @@ internal sealed partial class Behavior
                 : "priority";
             mind = ClearDiscretionaryForPreemption(mind, preemptReason);
         }
-        else if (route == null && plan == null && !thinking && IsDiscretionaryEnabled(mind))
+        else if (route == null && plan == null && !Thinking() && IsDiscretionaryEnabled(mind))
         {
             var (discRoute, discPlan, dwellingMind) = TryPlanDiscretionary(
                 mind, actor, identity, known, memory, hazardActive, depart, out mind, out discretionaryWalk, directory);
@@ -1135,7 +1135,7 @@ internal sealed partial class Behavior
         if (route == null && plan == null && !blockedForShelter)
         {
             // Whoever only waits here until it's calm for long enough stays, unless home isn't any farther from that.
-            if (mind.Place != mind.Profile.Home && !staysPut && !soon && !thinking && (waitsFor.Worth == 0 || !StepBack(mind.Profile.Home, waitsFor.Place)))
+            if (mind.Place != mind.Profile.Home && !staysPut && !soon && !Thinking() && (waitsFor.Worth == 0 || !StepBack(mind.Profile.Home, waitsFor.Place)))
                 route = routes.Where(r => r.Place == mind.Profile.Home).SelectMany(r => Ways(r, mind.Place, known, id, hazardActive)).FirstOrDefault(r => r.Danger == 0);
             // They can be far from home, or close to where they have to be next. Going home first could make them late.
             if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
