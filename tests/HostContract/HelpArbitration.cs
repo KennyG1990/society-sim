@@ -613,8 +613,8 @@ internal static class HelpArbitrationContract
                 Require(s1 is { Reason: "missedDuty", Outcome: "hydration" },
                     $"Expected missedDuty while daily-drink missed (got {s1}).");
 
-                // Add stock at tick 2 -> window [10..12) opens at tick 10, sip completes at tick 11 (+5 water -> 25 < 40), fulfilling daily-drink
-                s.SupplyTarget(new("cup", "sip-res", 2, 1));
+                // Add stock at tick 2 -> only 1 share stays reserved for [10..12), sip completes at tick 11 (+5 water -> 25 < 40), fulfilling daily-drink
+                s.SupplyTarget(new("cup", "sip-res", 1, 1));
                 s.AdvanceAutonomy(new(11, 64, 2));
                 var stepSip = s.ReadAutonomy(new("a")).Actor!.Step!;
                 s.RespondAutonomy(new("a", stepSip.Token, true));

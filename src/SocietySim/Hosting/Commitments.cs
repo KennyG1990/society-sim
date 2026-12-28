@@ -282,11 +282,81 @@ internal sealed partial class Behavior
         return c.Period>0 && (g.Fulfilled==window || tick>=window+(c.End-c.Start)) ? window+c.Period : window;
     }
 
-    // What somebody has promised to do later, they don't do for a need before. But once it's over it no longer matters, and a need at 0 doesn't wait (#579).
-    private bool KeptForPromise(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) =>
-        Promised(m,rule,target) && (!HelpsAtZero(actor,rule.Effects) || MeantForSoon(m,actor,rule,target,distance,identity,known,routes) || OthersHelpAsSoon(m,actor,rule,distance,identity,known,routes));
+    // What somebody has promised to do later, they don't do for a need before. Once it's over it no longer matters,
+    // a recurring commitment with enough stock and strength for both now and the next share stays free until its next
+    // window is too close, and a need at 0 only waits when the promise comes soon or something else helps as soon (#579, #679).
+    private bool KeptForPromise(Mind m,Participant actor,ActionRule rule,SeenTarget target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) =>
+        Promised(m,rule,target.TargetId) &&
+        (MeantForSoon(m,actor,rule,target.TargetId,distance,identity,known,routes) ||
+         KeptByPromise(m,actor,rule,target,distance,identity) && (!HelpsAtZero(actor,rule.Effects) || OthersHelpAsSoon(m,actor,rule,distance,identity,known,routes)));
 
     private bool Promised(Mind m,ActionRule rule,string target) => m.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && StillToCome(g)!=null)==true;
+
+    // A single commitment keeps its action at that target; a recurring one only keeps it if doing it now would leave
+    // too little stock or strength for the next scheduled share(s) (#679).
+    private bool KeptByPromise(Mind m,Participant actor,ActionRule rule,SeenTarget target,int distance,ActorIdentity identity)
+    {
+        if (m.Goals==null) return false;
+        var full=actions[rule.ActionId];
+        long there=tick+distance, done=there+rule.Duration;
+        Span<long> nexts=stackalloc long[m.Goals.Length];
+        int recurring=0;
+        foreach (var g in m.Goals)
+        {
+            if (!Matches(g.Rule,rule.ActionId,target.TargetId) || StillToCome(g) is not {} opens) continue;
+            if (g.Rule.Period==0) return true;
+            long nextOpens=opens<=tick || Fits(g,there,done,identity) ||
+                g.Rule.TargetId!=null && !Fits(g,Math.Max(opens,there),Math.Max(opens,there)+full.Duration,identity)
+                ? opens+g.Rule.Period : opens;
+            if (!Fits(g,nextOpens,nextOpens+full.Duration,identity)) continue;
+            nexts[recurring++]=nextOpens;
+        }
+        return recurring>0 && (target.Available<rule.Units+(long)recurring*full.Units ||
+            CostsStrengthForNext(actor,rule,full,done,nexts[..recurring]));
+    }
+
+    private bool CostsStrengthForNext(Participant actor,ActionRule nowRule,ActionRule fullRule,long done,Span<long> nextOpens)
+    {
+        bool hasCost=false;
+        foreach (var e in fullRule.Effects)
+            if (e.Delta<0) { hasCost=true; break; }
+        if (!hasCost) return false;
+        int valid=0;
+        for (int i=0;i<nextOpens.Length;i++)
+            if (HasStrengthFor(actor,fullRule,nextOpens[i]+fullRule.Duration))
+                nextOpens[valid++]=nextOpens[i];
+        if (valid==0) return false;
+        var upcoming=nextOpens[..valid];
+        if (valid>1) upcoming.Sort();
+        static long AfterStep(long level,long from,long to,int decay,int delta)
+        {
+            if (decay>0 && to>from)
+            {
+                Int128 drop=(Int128)(to-from)*decay;
+                level=drop>=level ? 0 : level-(long)drop;
+            }
+            return level+delta;
+        }
+        foreach (var e in fullRule.Effects)
+        {
+            if (e.Delta>=0 || actor.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is not {} level) continue;
+            int nowDelta=nowRule.Effects.FirstOrDefault(x=>x.NeedId==e.NeedId)?.Delta ?? 0;
+            if (nowDelta>=0) continue;
+            long withNow=Level(level,done)+nowDelta;
+            if (withNow<0) continue;
+            int decay=needs[e.NeedId].Decay;
+            long withoutNow=Level(level,tick), prev0=tick, prev1=done;
+            foreach (long next in upcoming)
+            {
+                long f=next+fullRule.Duration;
+                withoutNow=AfterStep(withoutNow,prev0,f,decay,e.Delta); prev0=f;
+                if (withoutNow<0) break;
+                withNow=AfterStep(withNow,prev1,f,decay,e.Delta); prev1=Math.Max(prev1,f);
+                if (withNow<0) return true;
+            }
+        }
+        return false;
+    }
 
     // With nothing left, they compare when each thing they could do would help (#603). If something that they've promised for soon helps before they'd be done with this one, they wait for it.
     private bool PromiseHelpsSooner(Mind m,Participant actor,ActionRule rule,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) =>
@@ -346,7 +416,7 @@ internal sealed partial class Behavior
                 var help=helps[e.NeedId];
                 if (soon.Done<long.MaxValue) { if (soon.Done<help.Soon) (help.Soon,help.Goal,help.Itself)=(soon.Done,soon.Goal,worth); continue; }
                 help.Else=Math.Max(help.Else,worth);
-                if (own.Length==0) help.Free=Math.Min(help.Free,done);
+                if (!KeptByPromise(m,actor,o.Rule,o.Target,o.Route.Distance,identity)) help.Free=Math.Min(help.Free,done);
                 else help.Promised.Add((done-tick,e.Delta));
             }
         }
