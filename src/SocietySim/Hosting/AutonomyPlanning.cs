@@ -699,8 +699,8 @@ internal sealed partial class Behavior
              cgRule.Importance >= candidate.Rule.Importance) ||
             (wants && plan == null && waiting == 0 && FindDueSustainedObligation(mind, candidate.Rule.Importance, identity) != null &&
              WouldExplore(mind, actor, identity, known, routes, Later, hazardActive, hereHazardScore)) ||
-            (Planner != null && mind.Goals != null &&
-             FindActionableSustainedObligation(mind, actor, identity, known, routes, candidate.Rule.Importance, hazardActive, hereHazardScore) != null) ||
+            ((Planner != null || mind.Directions is { Length: > 0 }) && mind.Goals is { Length: > 0 } &&
+             FindActionableSustainedObligation(mind, actor, identity, known, routes, candidate.Rule.Importance, hazardActive, hereHazardScore, directory) != null) ||
             (rawAssetOffer != null && rawAssetOffer.Score > HoldsBack(rawAssetOffer) && rawAssetOffer.Asset.ActiveLoan is { } susLoan &&
              (susLoan.Importance >= candidate.Rule.Importance || susLoan.DueTick <= tick));
 
