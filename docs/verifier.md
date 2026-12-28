@@ -38,19 +38,17 @@ Validate a local receipt as `ENGINEERING_PASS` (`--allow-local`) or verify a dow
 python -B tools/verify_candidate.py --verify-receipt artifacts/receipt.json --starter artifacts/candidate.zip --expected-starter-sha256 <SHA256> --allow-local
 ```
 
-## Owner-Gated Controls for Formal Release
+## Owner-Gated Controls and Standing Waivers
 
-Two controls remain under Ken's explicit ownership and cannot be self-granted by a builder agent:
+Repository protection on `main` is already active (requiring pull requests, Code Owner review per [.github/CODEOWNERS](../.github/CODEOWNERS), and the **`verify-pr`** status check), and `SOCIETYSIM_VERIFIER_KEY` remains repository-secret-only so builder processes never read it.
 
-1. **GitHub Branch Protection, Code Owners & Signing Secret:**
-   - Enable branch protection rules on `main` requiring pull requests, **requiring review from Code Owners** ([.github/CODEOWNERS](../.github/CODEOWNERS)) so builder PRs cannot alter `.github/workflows/`, `tools/verifier-policy.json`, `tools/verify_candidate.py`, `tests/check_district_handover.py`, or `WORKFLOW.md`, and requiring the pull-request status check **`verify-pr`** to pass before merge without bypasses (do not select `verify-candidate` as the PR gate, since that job runs on `push` / `workflow_dispatch` and is skipped on PRs).
-   - Optionally configure the repository secret `SOCIETYSIM_VERIFIER_KEY` for HMAC-SHA256 signing on `push`/`workflow_dispatch` runs (`verify-candidate`).
-2. **Ten-Hour Wall-Clock Endurance Qualification:**
-   - Short CI smoke runs (`py:qualify_endurance_smoke`) and `--accelerated` stress runs (`py:qualify_endurance_accelerated`) do **not** satisfy real-time scheduling continuity.
-   - On an authorized long-running worker with `>= 4 GiB` available RAM and `>= 2 GiB` free scratch disk space, download `ci-starter.zip` from `verification-bundle-<sha>` (or build a verified tagged archive) and run:
+Per Ken's explicit 2026-12-28 standing owner authorization ([Contract #695](https://github.com/KennyG1990/society-sim/issues/695)):
+
+1. **No Manual `Awaiting: Ken` Acceptance Blocker:** Do **not** hold or park completed work in `Review` or `Blocked` with `Awaiting: Ken` waiting for human protected-acceptance sign-off or routine approval. When required suites, GitHub Actions `verify-candidate.yml`, and independent Challenger or cross-agent review pass, close work directly to `Done` / `Awaiting: Nobody` (with honest `environmentScope` and waiver notes).
+2. **Ten-Hour Wall-Clock Endurance Gate Waived (`#142`):** The uninterrupted 10-hour (`3,600` pulse) endurance run is **retired as a closure or release blocker** in favor of fast surgical suites (`py:qualify_endurance_smoke`, combined multidecade checks, and GitHub Actions `verify-candidate.yml`). `tests/qualify_endurance.py --ten-hours` remains available only as an optional manual diagnostic tool:
 
 ```bash
 python -B tests/qualify_endurance.py <verified-starter.zip> <SHA256> --ten-hours
 ```
 
-Only when both an independently protected CI verdict and an uninterrupted 10-hour (`3,600` pulse) endurance run succeed without stock drift, wall-clock gaps, or RSS breach is formal v1/v2 qualification (`#16`) eligible for protected `VERIFIED` closure.
+Never claim a 10-hour run executed when it was waived; record honest scope on every closed spec.
