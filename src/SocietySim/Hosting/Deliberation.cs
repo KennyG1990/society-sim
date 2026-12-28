@@ -279,7 +279,7 @@ internal sealed partial class Behavior
         Move? By(Route way,Option o,LevelState[] levels,long[] missing,long at,string place,int depth,long cost,Option? first,string? follow,long prefBps,long danger,bool open,long walked,long since)
         {
             int distance=way.Distance;
-            bool stays=distance==0 && place==here && first is null or { Route.Distance: 0 };
+            bool stays=distance==0 && place==here && walked==0;
             long worst=Math.Max(danger,way.Danger);
             open|=way.Open;
             // The longest stretch from one roof to the next, with what they do on the way.

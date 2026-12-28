@@ -294,7 +294,8 @@ internal static partial class DangerOnTheWayContract
                     long since = land.Now;
                     for (int k = 0; k < ticks; k++)
                     {
-                        if (land.Now == burns) land.Game.ReportHazard(new("fire", "site", 90, "fire", burns, burns + 5_000, ++fire, "watch", ["barn"]));
+                        // A two-meal Importance=2 ambition reaches 2*100^2 + (10^2 - 5^2) - 113 = 19,962 > fire 90 (18,000) even on unmodified v6; previously #644's boil loop masked it.
+                        if (land.Now == burns) land.Game.ReportHazard(new("fire", "site", what.EndsWith("goal", StringComparison.Ordinal) ? 100 : 90, "fire", burns, burns + 5_000, ++fire, "watch", ["barn"]));
                         int seen = land.Log.Count;
                         long fledFrom = land.Mind.Shelter?.Worth ?? 0;
                         // Once the bread is on fire, she still goes out to play.
