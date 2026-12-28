@@ -1003,7 +1003,16 @@ internal sealed partial class Behavior
                 }
                 activeSustainedByActor[report.ActorId] = nextOcc;
                 RememberStay(report.ActorId, rule, gotIn: true);
-                if (minds[report.ActorId] is { Lookout: not null } looking) minds[report.ActorId] = looking with { Lookout = Afresh(looking.Lookout) };
+                if (minds[report.ActorId] is { Lookout: not null } looking)
+                {
+                    bool samePlace = looking.Place == m.Place;
+                    minds[report.ActorId] = looking with
+                    {
+                        Lookout = Afresh(looking.Lookout, fresh: !KnowsReliefAtZero(
+                            looking, actor, identity, rule.EffectsPerInterval,
+                            samePlace ? known : null, samePlace ? routes : null, hazardActive))
+                    };
+                }
                 ScheduleSustainedWake(minds[report.ActorId], nextOcc, rule, identity);
                 break;
             }

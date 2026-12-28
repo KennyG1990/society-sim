@@ -123,6 +123,44 @@ internal sealed partial class Behavior
         FindLiveLinkedRight(identity.ActorId, rule.ActionId, rule.Version, target.TargetId, tick + way.Distance, tick + way.Distance + rule.Duration,
             way.Place, out _, out right, identity);
 
+    private static bool KeepsOptionWay(Option option, Route way) => ReferenceEquals(way, option.Route) || option.InTime?.Invoke(way) != false;
+    private static Option OptionByWay(Option option, Route way) => ReferenceEquals(way, option.Route) ? option : option with { Route = way };
+
+    private long AloneGain(Mind mind, Participant actor, Option option, Route way, bool hazardActive, long hereHazardScore)
+    {
+        long arrival = tick + way.Distance;
+        if (arrival + option.Rule.Duration > MaxTick || !KeepsOptionWay(option, way)) return 0;
+        long gain = Expected(mind, option, Score(actor, option.Rule, arrival, way.Distance, option.FamilyOverride));
+        return gain <= 0 || hazardActive && !HazardAllows(way, gain, hereHazardScore) ? 0 : gain;
+    }
+
+    private long TwoStepGain(Mind mind, Participant actor, Option one, Route way, Option second, Route next, Dictionary<string, Sighting> known, bool hazardActive, long hereHazardScore, out long arriveSecond)
+    {
+        arriveSecond = 0;
+        if (!KeepsOptionWay(one, way)) return 0;
+        var first = OptionByWay(one, way);
+        int distance = next.Distance;
+        long due = tick + way.Distance + first.Rule.Duration + distance + second.Rule.Duration;
+        long joint = Project(actor, first, second, distance);
+        if (joint > 0)
+        {
+            if ((first.FamilyOverride ?? first.Rule.Family) is string f1)
+            {
+                int bps1 = FamilyPreferenceBps(mind.Profile.ActorId, f1, tick);
+                if (bps1 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps1 / 10_000));
+            }
+            if ((second.FamilyOverride ?? second.Rule.Family) is string f2)
+            {
+                int bps2 = FamilyPreferenceBps(mind.Profile.ActorId, f2, tick);
+                if (bps2 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps2 / 10_000));
+            }
+        }
+        long gain = Expected(mind, first, Expected(mind, second, joint));
+        if (gain <= 0 || hazardActive && (!HazardAllows(way, gain, hereHazardScore) || !HazardAllows(distance == 0 || UnderARoof(first.Route.Place, known) ? next : next with { Distance = way.Distance + first.Rule.Duration + distance }, gain, hereHazardScore, way))) return 0;
+        arriveSecond = due - second.Rule.Duration;
+        return gain;
+    }
+
     // Both actions have to be possible with the levels at that time. Their worth is what they give back of what is
     // missing now, as for a single action.
     // No projected state, reward or observation enters the live world.
@@ -175,7 +213,9 @@ internal sealed partial class Behavior
     {
         Plan? best = null;
         string? trip = mind.LastResult is { Kind: "arrived", Step: { Purpose: "seek", NextAction: not null, TargetId: { } aim } } ? aim : null;
-        var found = later == null && trip == null ? null : new List<(Start First, IEnumerable<Start> All)>();
+        bool atZero = actor.Levels.Any(l => Level(l, tick) == 0);
+        var found = later == null && trip == null && !atZero ? null : new List<(Start First, IEnumerable<Start> All)>();
+        Option? bestSecond = null;
         int walk = 0;
         // Of plans worth the same, the one with less to walk wins. A dislike can press several of them down to the lowest value.
         void Consider(IEnumerable<Start> ways)
@@ -183,22 +223,17 @@ internal sealed partial class Behavior
             if (ways.FirstOrDefault() is not { } first) return;
             found?.Add((first, ways));
             if (first.Gain < best?.Value || first.Gain == best?.Value && first.Walk >= walk) return;
-            (best, walk) = (first.Plan, first.Walk);
+            (best, bestSecond, walk) = (first.Plan, first.Second, first.Walk);
         }
         // Every way to do it that's of use to them and worth its danger. The one they like best comes first.
         IEnumerable<Start> Alone(Option option)
         {
             foreach (var way in Ways(option.Route, mind.Place, known, mind.Profile.ActorId, hazardActive))
             {
-                long arrival = tick + way.Distance;
-                if (arrival + option.Rule.Duration > MaxTick) continue;
-                long gain = Expected(mind, option, Score(actor, option.Rule, arrival, way.Distance, option.FamilyOverride));
-                if (gain <= 0 || hazardActive && !HazardAllows(way, gain, hereHazardScore) || !Keeps(option, way)) continue;
-                yield return new(By(option, way), null, arrival, gain, way.Distance);
+                long gain = AloneGain(mind, actor, option, way, hazardActive, hereHazardScore);
+                if (gain > 0) yield return new(OptionByWay(option, way), null, tick + way.Distance, gain, way.Distance);
             }
         }
-        static Option By(Option option, Route way) => ReferenceEquals(way, option.Route) ? option : option with { Route = way };
-        static bool Keeps(Option option, Route way) => ReferenceEquals(way, option.Route) || option.InTime?.Invoke(way) != false;
         // Direct scoring visits every known candidate. Bound only the more expensive pair expansion.
         var beam = new List<Option>(32);
         foreach (var option in options)
@@ -228,33 +263,23 @@ internal sealed partial class Behavior
             foreach (var way in Ways(one.Route, mind.Place, known, mind.Profile.ActorId, hazardActive))
             foreach (var next in Ways(liked, one.Route.Place, known, mind.Profile.ActorId, hazardActive))
             {
-                if (!Keeps(one, way)) continue;
-                var first = By(one, way);
-                int distance = next.Distance;
-                long due = tick + way.Distance + first.Rule.Duration + distance + second.Rule.Duration;
-                long joint = Project(actor, first, second, distance);
-                if (joint > 0)
-                {
-                    if ((first.FamilyOverride ?? first.Rule.Family) is string f1)
-                    {
-                        int bps1 = FamilyPreferenceBps(mind.Profile.ActorId, f1, tick);
-                        if (bps1 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps1 / 10_000));
-                    }
-                    if ((second.FamilyOverride ?? second.Rule.Family) is string f2)
-                    {
-                        int bps2 = FamilyPreferenceBps(mind.Profile.ActorId, f2, tick);
-                        if (bps2 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps2 / 10_000));
-                    }
-                }
-                long gain = Expected(mind, first, Expected(mind, second, joint));
-                if (gain <= 0 || hazardActive && (!HazardAllows(way, gain, hereHazardScore) || !HazardAllows(distance == 0 || UnderARoof(first.Route.Place, known) ? next : next with { Distance = way.Distance + first.Rule.Duration + distance }, gain, hereHazardScore, way))) continue;
-                yield return new(first, second, due - second.Rule.Duration, gain, way.Distance + distance);
+                long gain = TwoStepGain(mind, actor, one, way, second, next, known, hazardActive, hereHazardScore, out long arriveSecond);
+                if (gain > 0) yield return new(OptionByWay(one, way), second, arriveSecond, gain, way.Distance + next.Distance);
             }
         }
         // Whoever is already on the way only turns around for something that brings more for the time it still takes. Otherwise they'd turn back right in front of a small meal for a drink that's far away, each time (#617).
         long Lasts(Start s) => s.Arrival - tick + (s.Second ?? s.First).Rule.Duration;
         // That goes for everything they could do there, also if it's only the first of two steps.
-        var going = found?.Where(f => f.First.First.Target.TargetId == trip).Select(f => f.First).ToArray() ?? [];
+        // If they aren't already on the way to a target and the best option is elsewhere, a quick single step right here for another need at 0 counts the same way (#650).
+        bool BestHelps(string needId) => best!.First.Rule.Effects.Any(e => e.NeedId == needId && e.Delta > 0) ||
+            bestSecond?.Rule.Effects.Any(e => e.NeedId == needId && e.Delta > 0) == true;
+        bool HelpsOtherAtZero(NeedEffect[] effects) =>
+            effects.Any(e => e.Delta > 0 && !BestHelps(e.NeedId) && actor.Levels.Any(l => l.NeedId == e.NeedId && Level(l, tick) == 0));
+        var going = found == null ? []
+            : trip != null ? found.Where(f => f.First.First.Target.TargetId == trip).Select(f => f.First).ToArray()
+            : best != null && best.First.Route.Distance > 0
+                ? found.Where(f => f.First.Second == null && f.First.First.Route.Distance == 0 && HelpsOtherAtZero(f.First.First.Rule.Effects) && !NeverWorked(mind, f.First.First.Rule, f.First.First.Target)).Select(f => f.First).ToArray()
+            : [];
         // But only for what brings at least as much for its time as the best thing overall. A quick bite is no reason to begin a slow meal there.
         var most = going.Length == 0 ? null : found!.Select(f => f.First).OrderByDescending(s => s.Gain).ThenBy(s => s.Walk).First();
         bool WorthIt(Start s) => going.Contains(s, ReferenceEqualityComparer.Instance) ? (Int128)s.Gain * Lasts(most!) >= (Int128)most!.Gain * Lasts(s)
@@ -520,11 +545,17 @@ internal sealed partial class Behavior
         // The one whose turn it is can be far away. If they'd rather do something else than go that far, there may still be a nearer one.
         long expected = Expected(mind.Lookout, worth);
         // If they could do something about another need at 0, they compare what each is worth for each tick of the way. So at home they soon eat, and far from it they look around a bit more
-        // before they go all the way back. Each break makes a long way count half as much, or they'd turn back in front of it each time (#608).
+        // before they go all the way back. When what helps at 0 is elsewhere, each break makes a road count half as much (down to way + 1 if long enough, else down to 1),
+        // or they'd turn back in front of it or stay locked out of nearer places (#608, #650).
         bool WorthIt(Route r)
         {
             if (worth - r.Distance <= rival) return false;
-            return rivalWay is not int way || (Int128)expected * (way + 1) > (Int128)(rivalOwn ?? rival) * Math.Max(1, r.Distance >> (mind.Lookout?.Breaks ?? 0));
+            if (rivalWay is not int way) return true;
+            int breaks = Math.Min(30, mind.Lookout?.Breaks ?? 0);
+            int far = way == 0 ? r.Distance
+                : r.Distance >= way + 1 ? Math.Max(way + 1, r.Distance >> breaks)
+                : Math.Max(1, r.Distance >> breaks);
+            return (Int128)expected * (way + 1) > (Int128)(rivalOwn ?? rival) * far;
         }
         exploreRoute = nothingLeft
             ? NextExplorableRoute(mind, routes, known, hazardActive, r => WorthIt(r) && HazardAllows(r, worth - r.Distance, hereHazardScore), bestNeed)
@@ -540,27 +571,42 @@ internal sealed partial class Behavior
         onward.TryGetValue(second.Route.Place, out var liked) &&
         Ways(liked, first.Route.Place, known, actor.ActorId, hazardActive).Any(way => Project(actor, first, second, way.Distance) > 0);
 
+    private string? headingTo;
+
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
     {
-        var looks = StillLooking(previous, actors[previous.Profile.ActorId]);
         // Before they plan anything else: how did the last trip go? It worked out if they've done something there, under a roof or not. If they come home for any other reason than the storm, it says nothing.
         if (previous.Storm is { Risky: { } goal } felt && previous.LastResult is { } last && last.Tick == tick)
         {
             if (last.SiteId == goal && tick >= felt.Arrives && last.Kind is ("completed" or "collected" or "processed" or "delivered" or "assetReturned")) previous = previous with { Storm = After(felt, won: true) };
             else if (last is { Kind: "arrived", Step.Purpose: "shelter" or "return" } && sites[last.SiteId].Sheltered == true) previous = previous with { Storm = felt with { Risky = null, Arrives = null } };
         }
+        var looks = StillLooking(previous, actors[previous.Profile.ActorId], directory.Resolve(new(ActorId: previous.Profile.ActorId))!);
         outside = previous;
         lookAgain = null;
         waitsFor = default;
         fledFrom = hereNow = 0;
+        headingTo = null;
         risky.Clear();
         var next = Decide(previous.Lookout == null ? previous : previous with { Lookout = looks }, context, directory, memory);
         outside = null;
-        if (DrivenBack(previous, next)) next = next with { Storm = After(next.Storm ?? new(DangersNow().Open, tick, [], 0, 0), won: false) };
+        string? headed = headingTo;
+        headingTo = null;
+        bool drivenBack = DrivenBack(previous, next);
+        if (drivenBack) next = next with { Storm = After(next.Storm ?? new(DangersNow().Open, tick, [], 0, 0), won: false) };
         // What keeps them can also be over just because it has stayed calm for long enough. Then they look again, whatever they wanted to go for.
         if (next is { Step: null, Waiting: false } && lookAgain is long again && again < next.Due) next = next with { Due = again, Priority = Urgency(next.Profile, again) };
-        // If they do anything else now, they've turned back.
-        return looks?.Toward != null && ReferenceEquals(next.Lookout, looks) ? next with { Lookout = TurnBack(looks) } : next;
+        // If they deliberately leave the search for something else (not for shelter, exploration, investigation, or a step headed to the same place), they've turned back.
+        if (looks?.Toward == null || !ReferenceEquals(next.Lookout, looks)) return next;
+        string? dest = headed ?? next.Step?.Destination;
+        string? choiceNow = next.Choice?.Tick == tick ? next.Choice.Reason : null;
+        bool shelterRetreat = drivenBack && next.WaitsAt is { } waits && dest == waits.SiteId &&
+            choiceNow is not ("order" or "sustainedSeek" or "returnAsset");
+        bool turnedBack = next.Step is { Purpose: not ("shelter" or "explore") } &&
+            !shelterRetreat &&
+            dest != looks.Toward &&
+            choiceNow != "investigate";
+        return next with { Lookout = TurnBack(looks, vain: turnedBack) };
     }
 
     private Mind Decide(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
@@ -1163,6 +1209,7 @@ internal sealed partial class Behavior
                         plan,RelevantWalkHazard(hereHazard,hereSeverity,route.Place,known),memory,identity,exploreNeedId,searchGoalId) };
             walk = walk with { Token = TripToken(mind, walk) };
             looksFor ??= exploreNeedId;
+            headingTo = route.Place;
             return mind with { Step = walk, Due = walk.DueTick, Priority = 0, Storm = SetsOff(mind, route), Lookout = looksFor == null ? mind.Lookout : LookFor(mind, actor, looksFor, route) };
         }
         if (plan != null)

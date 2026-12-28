@@ -55,7 +55,7 @@ internal sealed partial class Behavior
 
     // Before they think. They see where they are now, and whether they've found any of what they look for. If somebody gives them a little, they still have to look. Otherwise they'd start
     // with the near places again each time.
-    private Lookout? StillLooking(Mind mind, Participant actor)
+    private Lookout? StillLooking(Mind mind, Participant actor, ActorIdentity identity)
     {
         if (mind.Lookout is not { } looks) return null;
         var left = new List<NeedSearch>();
@@ -73,10 +73,103 @@ internal sealed partial class Behavior
         // If they were stopped on the way, that's as if they had turned back.
         if (looks.Toward == mind.Place) looks = looks with { Toward = null, Way = null, Vain = Math.Min(MaxVain, (looks.Vain ?? 0) + 1), Again = Array.Exists(looks.Places, p => p.SiteId == mind.Place && p.Found == true) ? true : null };
         else if (mind.LastResult?.Kind != "arrived") looks = TurnBack(looks);
-        if (mind.LastResult is { Kind: "completed" } did && did.Tick == tick) looks = Afresh(looks);
+        if (mind.LastResult is { Kind: "completed" } did && did.Tick == tick) looks = Afresh(looks, fresh: !KnowsReliefAtZero(mind, actor, identity));
         // As long as they stay, they've still found it.
         bool stayed = looks.Places[^1] is { Found: true } last && last.SiteId == mind.Place;
         return Put(looks with { Needs = [.. left] }, new(mind.Place, tick) { Found = found || stayed ? true : null });
+    }
+
+    // Whether they still know viable relief for another need at 0, so a break for something else doesn't erase what they learned in vain (#650).
+    private bool KnowsReliefAtZero(
+        Mind mind,
+        Participant actor,
+        ActorIdentity identity,
+        NeedEffect[]? except = null,
+        Dictionary<string, Sighting>? known = null,
+        List<Route>? routes = null,
+        bool? hazardActive = null)
+    {
+        var zeros = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var l in actor.Levels)
+        {
+            if (Level(l, tick) != 0) continue;
+            if (except != null && except.Any(e => e.NeedId == l.NeedId && e.Delta > 0)) continue;
+            zeros.Add(l.NeedId);
+        }
+        if (zeros.Count == 0) return false;
+        var prevOutside = outside;
+        var prevLookAgain = lookAgain;
+        var prevWaitsFor = waitsFor;
+        var prevFledFrom = fledFrom;
+        var prevHereNow = hereNow;
+        lookAgain = null;
+        waitsFor = default;
+        fledFrom = hereNow = 0;
+        risky.Clear();
+        try
+        {
+            if (known == null || routes == null || hazardActive == null)
+            {
+                if (hazards.Count > 0) RefreshHazards();
+                if (known == null) mind = Look(mind);
+                known ??= BuildPlanningKnown(mind);
+                routes ??= Routes(mind.Place, known, identity.ActorId);
+                hazardActive ??= hazards.Count > 0 && AnyActiveHazards();
+            }
+            outside = mind;
+            bool danger = hazardActive.Value;
+            int hereSev = danger ? PerceivedHazardSeverity(mind.Place, known, out _) : 0;
+            long scoreHere = danger ? DangerScore(mind, hereSev) : 0;
+            if (danger && hereSev > 0) (fledFrom, hereNow) = (SetOffAt(mind), HazardScore(hereSev));
+            if (PromisedSoon(mind, actor, identity, known, routes, scoreHere).Overlaps(zeros)) return true;
+            var options = Options(mind, identity, known, routes, includeRights: agreements.Count > 0);
+            var alone = new Dictionary<Option, bool>(ReferenceEqualityComparer.Instance);
+            bool CanAlone(Option opt) => alone.TryGetValue(opt, out bool can) ? can
+                : alone[opt] = Ways(opt.Route, mind.Place, known, identity.ActorId, danger).Any(way => AloneGain(mind, actor, opt, way, danger, scoreHere) > 0);
+            var beam = new List<Option>(32);
+            foreach (var opt in options)
+            {
+                if (tick + opt.Route.Distance + opt.Rule.Duration > MaxTick) continue;
+                if (beam.Count < 32) beam.Add(opt);
+                if (NeverWorked(mind, opt.Rule, opt.Target) || !opt.Rule.Effects.Any(e => e.Delta > 0 && zeros.Contains(e.NeedId))) continue;
+                if (CanAlone(opt)) return true;
+            }
+            foreach (var first in beam)
+            {
+                if (NeverWorked(mind, first.Rule, first.Target)) continue;
+                Dictionary<string, Route>? onward = null;
+                foreach (var second in beam)
+                {
+                    if (NeverWorked(mind, second.Rule, second.Target)) continue;
+                    if (!first.Rule.Effects.Any(e => e.Delta > 0 && zeros.Contains(e.NeedId)) &&
+                        !second.Rule.Effects.Any(e => e.Delta > 0 && zeros.Contains(e.NeedId))) continue;
+                    if (!second.Rule.Effects.Any(b => b.Delta < 0 && first.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))) continue;
+                    if (CanAlone(second)) continue;
+                    onward ??= Routes(first.Route.Place, known, identity.ActorId).ToDictionary(r => r.Place);
+                    if (!onward.TryGetValue(second.Route.Place, out var liked)) continue;
+                    foreach (var way in Ways(first.Route, mind.Place, known, identity.ActorId, danger))
+                    foreach (var next in Ways(liked, first.Route.Place, known, identity.ActorId, danger))
+                        if (TwoStepGain(mind, actor, first, way, second, next, known, danger, scoreHere, out _) > 0)
+                            return true;
+                }
+            }
+            if (sustainedRulesByVersion.Count > 0)
+            {
+                var covered = new HashSet<string>(StringComparer.Ordinal);
+                AddSustainedCoveredNeeds(mind, actor, identity, known, routes, danger, scoreHere, covered);
+                if (covered.Overlaps(zeros)) return true;
+            }
+            return false;
+        }
+        finally
+        {
+            outside = prevOutside;
+            lookAgain = prevLookAgain;
+            waitsFor = prevWaitsFor;
+            fledFrom = prevFledFrom;
+            hereNow = prevHereNow;
+            risky.Clear();
+        }
     }
 
     // Whether they've just done something here that raises the need. If somebody gives them something while they stand at an empty stall, they haven't found it there.
@@ -95,8 +188,8 @@ internal sealed partial class Behavior
     // What they expect of the next place, if they have something else to do. They learn from looking in vain as they do from an action that failed (#608).
     private static long Expected(Lookout? looks, long worth) => looks?.Vain is int vain ? worth * 2 / (vain + 2) : worth;
 
-    // They've done something else in the meantime, so they look with fresh courage. And they dare to go further than last time. Otherwise they'd turn back in front of the same long road each time.
-    private static Lookout Afresh(Lookout looks) => looks with { Vain = null, Breaks = Math.Min(MaxBreaks, (looks.Breaks ?? 0) + 1) };
+    // They've done something else in the meantime, so they look with fresh courage unless another need at 0 still has known relief. And they dare to go further than last time. Otherwise they'd turn back in front of the same long road each time.
+    private static Lookout Afresh(Lookout looks, bool fresh = true) => looks with { Vain = fresh ? null : looks.Vain, Breaks = Math.Min(MaxBreaks, (looks.Breaks ?? 0) + 1) };
 
     // They look for this need, or go on with it.
     private Lookout LookFor(Mind mind, Participant actor, string need, Route route)
@@ -108,8 +201,9 @@ internal sealed partial class Behavior
     }
 
     // Something else is more important, or they can't go on. They'd never look anywhere else if they always tried the same place again. They still know where they've found something, and whose turn it is.
-    private Lookout TurnBack(Lookout looks) => looks.Toward is not { } place ? looks
-        : Put(looks with { Toward = null, Way = null }, new(place, tick) { From = looks.Way, Found = Array.Find(looks.Places, p => p.SiteId == place)?.Found });
+    private Lookout TurnBack(Lookout looks, bool vain = false) => looks.Toward is not { } place ? looks
+        : Put(looks with { Toward = null, Way = null, Vain = vain ? Math.Min(MaxVain, (looks.Vain ?? 0) + 1) : looks.Vain },
+            new(place, tick) { From = looks.Way, Found = Array.Find(looks.Places, p => p.SiteId == place)?.Found });
 
     // Where they were before they started looking no longer matters.
     private static Lookout Put(Lookout looks, SeenPlace place)
