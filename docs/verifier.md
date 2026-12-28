@@ -1,6 +1,6 @@
 # Independent Verifier and Qualification Boundary
 
-This repository separates **builder execution** (local runs, exploratory edits, same-account AI reviews) from **protected verification** in accordance with Universal AI Task Workflow v4 (`F:\DEV_ENV\UNIVERSAL_AI_TASK_WORKFLOW.md`, SHA-256 `6f4f2064f524e55f0c59cfe514fec42ffbee69a41f204b8885dddb33570b6ac4`).
+This repository separates **builder execution** (local runs, exploratory edits, same-account AI reviews) from **protected verification** in accordance with Universal AI Task Workflow v4 (`UNIVERSAL_AI_TASK_WORKFLOW.md`, SHA-256 `6f4f2064f524e55f0c59cfe514fec42ffbee69a41f204b8885dddb33570b6ac4`).
 
 ## Architecture & Policy Files
 
