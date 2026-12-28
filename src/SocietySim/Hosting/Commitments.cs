@@ -655,9 +655,10 @@ internal sealed partial class Behavior
 
     // Every commitment of theirs that opens later and has a place they remember or were told about.
     private List<Appointment> Ahead(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,
-        List<Route> routes,bool hazardActive,long hereHazardScore)
+        List<Route> routes,bool hazardActive,long hereHazardScore,bool observeStorm=false)
     {
         var all=new List<Appointment>();
+        List<(Commitment Rule, Route Route, long Value)>? blockedGoals=observeStorm && hazardActive ? [] : null;
         foreach (var g in m.Goals??[])
         {
             var c=g.Rule;
@@ -670,6 +671,8 @@ internal sealed partial class Behavior
             }
             if (!Fits(g,start,start+rule.Duration,identity) || rule.RequiredTag!=null && !identity.Tags.Contains(rule.RequiredTag)) continue;
             long latest=Math.Min(start+(c.End-c.Start),GoalHorizonEnd(c))-rule.Duration;
+            bool added=false;
+            List<(Route Route, long Value)>? goalBlocked=blockedGoals!=null ? [] : null;
             // Whether they'd be too late on these ways.
             bool Late(List<Route> ways)
             {
@@ -688,9 +691,16 @@ internal sealed partial class Behavior
                         long value=Score(actor,rule,arrival,route.Distance,c.Family)+c.Importance*100L+c.Urgency*100L/(1+latest-arrival)-c.EstimatedCost;
                         // How often it worked before counts just as it will when they decide to do it.
                         value=Serving(m,c,known[route.Place],rule.Units,arrival).Max(t=>Expected(m,new Option(route,t,rule),value));
-                        if (value<=0 || hazardActive && !HazardAllows(route,value,hereHazardScore)) continue;
+                        if (value<=0) continue;
+                        if (hazardActive && !HazardAllows(route,value,hereHazardScore))
+                        {
+                            if (goalBlocked!=null && tick+route.Distance>=start && start+route.Distance>latest)
+                                goalBlocked.Add((route,value));
+                            continue;
+                        }
                         value=Math.Max(value,WorthTheWait(m,actor,rule,arrival+rule.Duration,identity,known,routes));
                         all.Add(new(c,route,start,latest,value,false));
+                        added=true;
                         return false;
                     }
                     // In danger there may be another place that's worth it.
@@ -700,6 +710,9 @@ internal sealed partial class Behavior
             }
             // The road they like best can be too slow.
             if (Late(routes) && Journey(c.ActorId)!=null) Late(WeightedRoutes(m.Place,known,null,c.ActorId));
+            if (!added && goalBlocked!=null)
+                foreach (var (r,v) in goalBlocked)
+                    blockedGoals!.Add((c,r,v));
         }
         // A lead still counts as one after they've been there and seen the target: they go back to be there when it opens.
         var leads=new List<Appointment>();
@@ -713,6 +726,11 @@ internal sealed partial class Behavior
             if (all.All(a=>a.Value<=lead.Value || a.Rule.GoalId==lead.Rule.GoalId ||
                 LeavesTimeFor(a,lead.Route.Place,arrival,known,lead.Value,actions[lead.Rule.ActionId].Duration))) all.Add(lead);
         }
+        if (blockedGoals!=null)
+            foreach (var (c,r,v) in blockedGoals)
+                if (!all.Any(b=>b.Value>v && b.Rule.GoalId!=c.GoalId &&
+                    !LeavesTimeFor(b,r,known,v,actions[c.ActionId].Duration)))
+                    NoteStormBlock(r,v);
         return all;
     }
 
@@ -864,12 +882,13 @@ internal sealed partial class Behavior
 
     private Plan? Arbitrate(ref Mind m,Participant actor,IEnumerable<Option> options,Plan? ordinary,
         Dictionary<string,Sighting> known,bool hazardActive=false,long hereHazardScore=0,ActorIdentity? identity=null,
-        Func<List<Appointment>>? later=null,List<Route>? routes=null)
+        Func<List<Appointment>>? later=null,List<Route>? routes=null,bool observeStorm=false)
     {
         var goals=m.Goals!;
         string id=m.Profile.ActorId;
         Plan? best=ordinary;
         ChoiceReason report=new(tick,ordinary==null?"noFeasibleGoal":"need",Value:ordinary?.Own??ordinary?.Value);
+        List<(Route Route, long Value, long Total)>? arbBlocked=observeStorm && hazardActive ? [] : null;
         foreach (var option in options)
         {
             var rule=option.Rule;
@@ -880,6 +899,8 @@ internal sealed partial class Behavior
                 if (m.Directions?.Any(d=>d.Report.GoalId==c.GoalId && d.Report.Active &&
                     d.Report.SiteId==option.Route.Place && AccessDenied(d.Report))==true) continue;
                 bool late=!Fits(g,tick,tick+option.Route.Distance+rule.Duration,identity);
+                bool pairWon=false;
+                List<(Route Route, long Value, long Total)>? pairBlocked=arbBlocked!=null ? [] : null;
                 foreach (var route in Ways(option.Route,m.Place,known,id,late ? CanHurry(id) : hazardActive))
                 {
                     long finish=tick+route.Distance+rule.Duration;
@@ -889,17 +910,33 @@ internal sealed partial class Behavior
                     long end=Math.Min(Window(c,tick)+(c.End-c.Start),GoalHorizonEnd(c));
                     long bonus=c.Importance*100L+c.Urgency*100L/(1+end-finish);
                     long value=Expected(m,option,Score(actor,rule,arrival,route.Distance,c.Family)+bonus-c.EstimatedCost);
-                    if (hazardActive && !HazardAllows(route,value,hereHazardScore)) continue;
+                    if (hazardActive && !HazardAllows(route,value,hereHazardScore))
+                    {
+                        if (pairBlocked!=null)
+                        {
+                            long total=Math.Max(value,WorthTheWait(m,actor,rule,finish,identity,known,routes));
+                            if (total>(best?.Value??0) && MayStart(later?.Invoke(),total,route.Place,arrival,rule.Duration,rule.Effects,known,actor))
+                                pairBlocked.Add((route,value,total));
+                        }
+                        continue;
+                    }
                     value=Math.Max(value,WorthTheWait(m,actor,rule,finish,identity,known,routes));
                     if (value<=(best?.Value??0)) break;
                     // An open one leaves time for a later one that is worth more, too.
                     if (!MayStart(later?.Invoke(),value,route.Place,arrival,rule.Duration,rule.Effects,known,actor)) continue;
                     best=new(option with { Route=route },value);
                     report=new(tick,"commitment",c.GoalId,end,value);
+                    pairWon=true;
                     break;
                 }
+                if (!pairWon && pairBlocked!=null)
+                    arbBlocked!.AddRange(pairBlocked);
             }
         }
+        if (arbBlocked!=null)
+            foreach (var blk in arbBlocked)
+                if (blk.Total>(best?.Value??0))
+                    NoteStormBlock(blk.Route,blk.Value);
         m=m with { Choice=report };
         return best;
     }

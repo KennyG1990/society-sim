@@ -280,6 +280,8 @@ internal sealed partial class Behavior
     private long? lookAgain;
     // The best thing that they'd go for if it were calm enough: what it's worth, and where it is.
     private (long Worth, string? Place) waitsFor;
+    // The best thing that the storm itself kept them from under a roof in this decision, even if they don't remember the storm yet.
+    private (long Worth, string? Place) keptByStorm;
     /// <summary>How bad it was when whoever is thinking right now set off for a roof, and how bad it is here now. Nothing if they aren't on the way to one.</summary>
     private long fledFrom, hereNow;
     private const int MaxGusts = 16;
@@ -325,7 +327,22 @@ internal sealed partial class Behavior
         // What a trip for a need is worth is written down with it. For everything else it's what they've chosen last.
         if (open == 0 || (trip.Worth ?? before.Choice?.Value) > HazardScore(open)) return false;
         // Whoever waits for an order that they can't go on with goes back there instead.
-        return now.Step?.Purpose == "shelter" || now is { WaitsAt: { } place, Step: { Purpose: "seek", NextAction: null, Work: null, Asset: null } } && sites[place.SiteId].Sheltered == true;
+        if (now.Step?.Purpose == "shelter" || now is { WaitsAt: { } place, Step: { Purpose: "seek", NextAction: null, Work: null, Asset: null } } && sites[place.SiteId].Sheltered == true)
+            return true;
+        // Somebody who arrives under a roof on the way and turns back because a gust stops them from going on has learned about the storm, too (#656).
+        if (keptByStorm is not { Worth: > 0, Place: { } goal } || sites[now.Place].Sheltered != true || now.Step is not { } step) return false;
+        if (step.Purpose != "return" && (step.Worth ?? (now.Choice is { Tick: var ct } && ct == tick ? now.Choice.Value : null) ?? long.MaxValue) >= keptByStorm.Worth) return false;
+        var known = BuildPlanningKnown(now);
+        int needed = trip.NextAction is { } act && actions.TryGetValue(act, out var rule) ? rule.Units : 1;
+        if (trip.TargetId != null &&
+            (Map.HasTarget(now.Place, trip.TargetId) ||
+             before.Sightings.Any(s => s.SiteId == now.Place && s.Targets.Any(t => t.TargetId == trip.TargetId))) &&
+            (!known.TryGetValue(now.Place, out var hereSeen) || !hereSeen.Targets.Any(t => t.TargetId == trip.TargetId && t.Available >= needed)))
+            return false;
+        string id = now.Profile.ActorId;
+        int fromHere = Routes(now.Place, known, id).FirstOrDefault(r => r.Place == goal)?.Distance ?? int.MaxValue;
+        int fromNext = Routes(step.Destination, known, id).FirstOrDefault(r => r.Place == goal)?.Distance ?? int.MaxValue;
+        return fromNext > fromHere;
     }
 
     // Somebody who gives up a trip because of a storm would set off again as soon as it's weaker, and give up again in the next gust, for good (#565). So from under a roof they only set off if it's likely to stay
@@ -391,6 +408,17 @@ internal sealed partial class Behavior
 
     private static bool Repeats(Gust[] wind) => Enumerable.Range(1, wind.Length / 2).Any(every => wind.Skip(every).SequenceEqual(wind.SkipLast(every)));
 
+    private void NoteStormBlock(Route route, long candidateValue, Route? setsOff = null)
+    {
+        if (candidateValue <= keptByStorm.Worth || outside == null || !route.Open) return;
+        long siteDanger = Math.Max(Math.Max(route.SiteDanger, setsOff?.SiteDanger ?? 0), SiteDangerAt(outside.Place));
+        string stormGoal = setsOff is { Open: true } && setsOff.Place != outside.Place ? setsOff.Place : route.Place;
+        if (stormGoal != outside.Place && sites[outside.Place].Sheltered == true &&
+            DangersNow().Open is > 0 and var open && route.Danger <= HazardScore(open) &&
+            candidateValue > siteDanger)
+            keptByStorm = (candidateValue, stormGoal);
+    }
+
     // The way counts like the destination. Otherwise they would set off, find it isn't worth the danger and turn back, again and again (#458).
     // What they do on the spot turns nobody back. So it only has to be worth the danger there is right now, not the one they set off in (DangerScore).
     private bool HazardAllows(Route route, long candidateValue, long hereHazardScore, Route? setsOff = null)
@@ -415,7 +443,7 @@ internal sealed partial class Behavior
     private bool HazardAllows(string dest, long candidateValue, Dictionary<string, Sighting> known, long hereHazardScore, List<Route> routes, string actor) =>
         routes.FirstOrDefault(r => r.Place == dest) is { } liked
             ? Ways(liked, routes[0].Place, known, actor, true).Any(way => HazardAllows(way, candidateValue, hereHazardScore))
-            : HazardAllows(new Route(dest, dest, 1, Danger: DangerAt(dest, known)) { Open = OutInIt(dest, known) }, candidateValue, hereHazardScore);
+            : HazardAllows(new Route(dest, dest, 1, Danger: DangerAt(dest, known)) { Open = OutInIt(dest, known), SiteDanger = SiteDangerAt(dest) }, candidateValue, hereHazardScore);
 
     // The way they prefer can be longer than the fastest one, because of what they remember about roads or because of danger.
     private bool CanHurry(string actor) => Journey(actor) != null || hazards.Count > 0 && AnyActiveHazards();

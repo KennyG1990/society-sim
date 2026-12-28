@@ -52,13 +52,15 @@ internal sealed partial class Behavior
     }
 
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
-        List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null,OrderTimes? times=null,Later? then=null)
+        List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null,OrderTimes? times=null,Later? then=null,
+        List<(Route Way,Route? SetsOff)>? stormBlocked=null)
     {
-        var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares,times,then);
+        List<(Route Way,Route? SetsOff)>? localBlocked=stormBlocked!=null && dares!=null ? [] : null;
+        var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares,times,then,localBlocked);
         if (!finishes && late && CanHurry(state.Holder))
         {
             var quickTimes=times==null ? null : new OrderTimes();
-            var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares,quickTimes,then);
+            var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares,quickTimes,then,localBlocked);
             // In danger, if they can't finish it either way, there's no reason to hurry with the first step.
             if (!(dares!=null && offer!=null && !finishes))
             {
@@ -73,11 +75,14 @@ internal sealed partial class Behavior
         }
         // Only handing it in is left.
         if (times!=null && state.Deposit==null && offer is { Op: null }) times.Done=(offer.Path.Place,(then?.At??tick)+offer.Path.Distance+1);
+        if (offer==null && blocker=="danger" && localBlocked!=null)
+            stormBlocked!.AddRange(localBlocked);
         return offer;
     }
 
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,List<Route> routes,bool fastest,
-        out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares,OrderTimes? times,Later? then)
+        out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares,OrderTimes? times,Later? then,
+        List<(Route Way,Route? SetsOff)>? stormBlocked)
     {
         long now=then?.At??tick;
         // For later, the news has to be good until then.
@@ -95,7 +100,11 @@ internal sealed partial class Behavior
         Offer? pickup=null;
         if (state.Deposit!=null)
         {
-            pickup=FindPickup(m,state,routes,known,fastest,dares,out blocker);
+            List<Route>? pickupBlocked=dares!=null && stormBlocked!=null ? [] : null;
+            Func<Route,bool>? pickupDares=pickupBlocked==null ? dares : w => { if (dares!(w)) return true; pickupBlocked.Add(w); return false; };
+            pickup=FindPickup(m,state,routes,known,fastest,pickupDares,out blocker);
+            if (pickup==null && blocker=="danger" && pickupBlocked!=null)
+                foreach (var w in pickupBlocked) stormBlocked!.Add((w,null));
             if (pickup==null || dares==null) return pickup;
         }
         if (state.ConditionTerminal==true) { blocker="unrecoverable"; return null; }
@@ -142,18 +151,20 @@ internal sealed partial class Behavior
         int deepest=-1;
         bool missedDeadline=false;
         // The way they like best if nothing is against it, otherwise the first of the others. If there's something against all of them, that's the reason.
-        (Route? Way,string? Reason) Choose(string from,List<Route> exits,string to,Func<Route,string?> against)
+        (Route? Way,string? Reason,List<Route>? DangerWays) Choose(string from,List<Route> exits,string to,Func<Route,string?> against)
         {
-            if (exits.FirstOrDefault(r=>r.Place==to) is not {} liked) return (null,"route");
+            if (exits.FirstOrDefault(r=>r.Place==to) is not {} liked) return (null,"route",null);
             string? reason=null;
+            List<Route>? dangerWays=null;
             foreach (var way in fastest && AllWays(from,known,who).TryGetValue(to,out var all) ? all.OrderBy(w=>w.Distance) : Ways(liked,from,known,who,CanHurry(who)))
             {
                 string? no=against(way);
-                if (no==null) return (way,null);
-                if (dares==null && no is not ("deadline" or "expired")) return (null,no);
+                if (no==null) return (way,null,null);
+                if (no=="danger" && stormBlocked!=null) (dangerWays ??= []).Add(way);
+                if (dares==null && no is not ("deadline" or "expired")) return (null,no,dangerWays);
                 if (reason!="danger") reason=no;
             }
-            return (null,reason);
+            return (null,reason,dangerWays);
         }
         void Missing(string reason,int depth)
         {
@@ -189,12 +200,21 @@ internal sealed partial class Behavior
                     if (retiredSites.Contains(ep.SiteId)) { depMiss??="route"; continue; }
                     if (ep.Capacity is {} depCap && RequiredCapacitySlots(depCap,o.Quantity)==int.MaxValue)
                     { depMiss??="capacity"; continue; }
-                    var (last,against)=Choose(node.Place,exits,ep.SiteId,way=>
+                    var (last,against,dWays)=Choose(node.Place,exits,ep.SiteId,way=>
                         node.At+way.Distance+1>effDeadline ? "deadline" : dares?.Invoke(way)==false ? "danger" : null);
                     if (last==null)
                     {
                         if (against=="deadline") depMiss=against; else depMiss??="route";
-                        danger|=against=="danger";
+                        if (against=="danger")
+                        {
+                            danger=true;
+                            bool skipEp=o.Endpoints!=null && activeEndpoints.Length>1 &&
+                                (RegionFacilityBlocked?.Invoke(who,ep.SiteId)==true ||
+                                 reports.TryGetValue((who,ep.SiteId),out var dRep) && dRep.Source==(o.Source??o.Authority) &&
+                                 Fresh(dRep,node.At) && (!dRep.Access || !dRep.Accepting));
+                            if (!skipEp && dWays!=null)
+                                foreach (var w in dWays) stormBlocked?.Add((w,node.First.Path));
+                        }
                         continue;
                     }
                     if (then!=null && reports.TryGetValue((who,ep.SiteId),out var news) && !Fresh(news,node.At+last.Distance)) { depMiss??="observation"; continue; }
@@ -352,7 +372,7 @@ internal sealed partial class Behavior
                     var stepEffects=isResuming ? resumingProg!.View.RemainingEffects : op?.Effects;
                     long finish=0;
                     LevelState[]? levels=null;
-                    var (route,no)=Choose(node.Place,exits,site,way=>
+                    var (route,no,dWays)=Choose(node.Place,exits,site,way=>
                     {
                         long start=node.At+way.Distance;
                         if (start<(op?.Start??0))
@@ -415,7 +435,13 @@ internal sealed partial class Behavior
                     }
                     if (route==null || levels==null)
                     {
-                        if (no=="danger") { nearDanger=true; danger|=!firstWork; }
+                        if (no=="danger")
+                        {
+                            nearDanger=true;
+                            danger|=!firstWork;
+                            if (dWays!=null && stormBlocked!=null && Stock()!=null)
+                                foreach (var w in dWays) stormBlocked.Add((w,node.First?.Path));
+                        }
                         else Missing(no!,depth);
                         continue;
                     }
