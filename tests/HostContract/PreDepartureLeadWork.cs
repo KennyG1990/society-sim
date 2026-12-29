@@ -19,6 +19,7 @@ internal static class PreDepartureLeadWorkContract
         HazardousReturnBlocksLowValueDetour();
         ResumedOperationUsesRemainingDuration();
         OrderVsSustainedPrecedenceAtCallSite1();
+        TheyLieDownInsteadOfExploring();
         HostAndSimReopenParity(directory);
         Console.WriteLine("PASS: #696 pre-departure lead work fits safe return detours and preserves conservative departures");
     }
@@ -618,6 +619,31 @@ internal static class PreDepartureLeadWorkContract
         // orderImportance=30 (value=3000 < 3600, Importance 30 >= 25): order preempts sustained and pauses at awaitDeparture (1+4+2=7>6).
         Require(Run(30) is { Choice.Reason: "awaitDeparture", Step: null },
             "Higher-importance order preempts sustained and pauses at awaitDeparture before departure.");
+    }
+
+    // They have no fun left and don't know what would help. Without an order they go exploring for it. With one that they could work on right here they don't, even if a nap comes first.
+    // Nobody has told them about any place, so it's the same as before.
+    private static void TheyLieDownInsteadOfExploring()
+    {
+        foreach (bool order in new[] { true, false })
+        {
+            using var game = EngineSession.Connect(new(1, "tired", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), null);
+            game.DefineNeed(new("rest", 100, 0)); game.DefineNeed(new("fun", 100, 0));
+            game.DefineResource(new("kite", 10)); game.DefineAction(new("play", 1, "kite", 1, 2, [new("fun", 40)])); game.SupplyTarget(new("kites", "kite", 5, 1));
+            game.SetupAutonomy(new([new("home", ["hill"], []), new("hill", ["home"], ["kites"])], Execution: "host"));
+            game.ReviseHabitat(new(1, "connect", "home", "hill", 5)); game.ReviseHabitat(new(2, "connect", "hill", "home", 5));
+            game.DefineSustainedActivity(new("nap", 1, "home", 1, 1, 10, [new("rest", 20)], Importance: 50));
+            game.BindActor(new("ada", "ada", "person")); game.AddNeed(new("ada", "rest", 20)); game.AddNeed(new("ada", "fun", 0)); game.EnrollActor(new("ada", "home"));
+            if (order)
+            {
+                game.DefineProcedure(new("carve", 1, [new("cut", "wood", "spoon", 4)]));
+                Require(game.OpenOrder(new("spoons", "ada", "spoon", 1, "wood", "carve", 1, "spoon", "home", "guild", 96, Importance: 20)), "The order is there.");
+                Require(game.ReportFacility(new("ada", "home", "guild", 1, 0, true, true, [], [])), "The workshop is open.");
+            }
+            game.AdvanceAutonomy(new(0, 64, 1));
+            var ada = game.ReadAutonomy(new("ada")).Actor!;
+            Require(order ? ada is { Choice.Reason: "sustainedStart", Step: null } : ada.Step is { Purpose: "explore", Destination: "hill" }, $"order {order}: {ada.Choice} {ada.Step}");
+        }
     }
 
     private static void HostAndSimReopenParity(string directory)

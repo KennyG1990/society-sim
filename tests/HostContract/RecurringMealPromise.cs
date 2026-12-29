@@ -19,9 +19,32 @@ internal static class RecurringMealPromiseContract
         TightWindowStillWaits();
         UnreachableTargetSpecificWindowNotKept();
         SinglePromiseStillKept();
+        AFewNutsNow();
         RecurringHelpSeekingSelfRelievesWhenAbundant();
         HostAndReopenParity(directory);
         Console.WriteLine("PASS: #679 recurring meal commitments keep stock and strength without starving abundant worlds");
+    }
+
+    // They've got nothing left. The stew is promised for later, a few nuts help sooner. There are plenty of nuts, so a share of them now and then changes nothing: they eat nuts, and the stew stays kept.
+    // Only if just these nuts are promised for later as well, it's one promise against the other, and the stew gives more for the time it takes.
+    private static void AFewNutsNow()
+    {
+        foreach (var (nuts, eats) in new[] { ("free", "nuts"), ("again and again", "nuts"), ("once", "stew") })
+        {
+            using var game = EngineSession.Connect(new(1, "nuts", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+            game.DefineNeed(new("food", 100, 0));
+            foreach (string what in new[] { "stew", "nuts" })
+            {
+                game.DefineResource(new(what, 1000)); game.SupplyTarget(new("the " + what, what, 900, 1));
+                game.DefineAction(new(what, 1, what, 1, what == "stew" ? 10 : 5, [new("food", what == "stew" ? 60 : 5)]));
+            }
+            game.SetupAutonomy(new([new("home", [], ["the nuts", "the stew"])]));
+            game.BindActor(new("ada", "ada", "person")); game.AddNeed(new("ada", "food", 0)); game.EnrollActor(new("ada", "home"));
+            game.SetCommitment(new("ada", "supper", "guild", 1, "stew", 100, 120, 50));
+            if (nuts != "free") game.SetCommitment(new("ada", "snack", "guild", 1, "nuts", 200, 210, 50, Period: nuts == "once" ? 0 : 200));
+            var act = game.AdvanceAutonomy(new(1, 64, 1)).Events.First(e => e.Kind == "act");
+            Require(act.Step!.ActionId == eats, $"Nuts are promised {nuts}: {act}");
+        }
     }
 
     private static void Require(bool ok, string message)

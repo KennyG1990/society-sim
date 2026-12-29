@@ -812,9 +812,11 @@ internal sealed partial class Behavior
             var known = BuildPlanningKnown(looked);
             var routes = Routes(looked.Place, known, looked.Profile.ActorId);
             bool hazardActive = hazards.Count > 0 && AnyActiveHazards();
-            long hereHazardScore = hazardActive ? HazardScore(PerceivedHazardSeverity(looked.Place, known, out _)) : 0;
+            long hereHazardScore = hazardActive ? DangerScore(looked, PerceivedHazardSeverity(looked.Place, known, out _)) : 0;
             goalId = FindActionableSustainedObligation(looked, actor, identity, known, routes, minImportance, hazardActive, hereHazardScore, ids);
         }
+        // If the one they got up for is over meanwhile, another one that's open now still counts, even if it isn't as important.
+        goalId ??= FindDueSustainedObligation(m, 1, identity);
         string? orderId = carrying.GetValueOrDefault(m.Profile.ActorId);
         string? progToken = m.Progress is { State: "paused" or "ready" } p ? p.Token : null;
         string? assetId = null;
@@ -1445,7 +1447,7 @@ internal sealed partial class Behavior
                 var leadKnown = BuildPlanningKnown(looked);
                 var leadRoutes = Routes(looked.Place, leadKnown, looked.Profile.ActorId);
                 bool leadHazard = hazards.Count > 0 && AnyActiveHazards();
-                long leadHereHazard = leadHazard ? HazardScore(PerceivedHazardSeverity(looked.Place, leadKnown, out _)) : 0;
+                long leadHereHazard = leadHazard ? DangerScore(looked, PerceivedHazardSeverity(looked.Place, leadKnown, out _)) : 0;
                 long nextLead = NextSustainedLeadWake(looked, actors[looked.Profile.ActorId], identity, rule.Importance, leadKnown, leadRoutes, leadHazard, leadHereHazard);
                 if (nextLead > tick) due = Math.Min(due, nextLead);
             }

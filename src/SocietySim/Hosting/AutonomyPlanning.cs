@@ -943,6 +943,12 @@ internal sealed partial class Behavior
                 carryingRoute=choice.Path;
                 plan=null;
             }
+            // They could work on it, so they don't go exploring, even if a long activity comes first.
+            else if (works && choice!=null)
+            {
+                orderScore = value;
+                orderActionable = true;
+            }
             else if (plan!=null && mind.Goals==null && assetOffer==null)
                 mind=mind with { Choice=new(tick,"need",Value:plan.Own??plan.Value) };
             else if (back!=null)

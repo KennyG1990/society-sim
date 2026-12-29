@@ -786,6 +786,24 @@ internal static class SustainedLeadWakeContract
         Require(dNoQuery == dWithQuery, "SustainedActivityStatus during active storm must not perturb simulation state.");
     }
 
+    // They get up for the more important one, but it takes them until that's over. Then they get up for the other one, and nobody has told them about any place.
+    private static void TheOtherCommitmentIsNamed(string directory)
+    {
+        using var s = CreateBaseWorld(Path.Combine(directory, "slw-other.sim"), "slw-other");
+        s.DefineSustainedActivity(new("nap", 1, "home", IntervalTicks: 10, MinDuration: 4, MaxDuration: 90, [new("energy", 5)], StopThreshold: 90, CheckInterval: 1, SafeInterruptInterval: 1, Importance: 50, SafeToInterruptBeforeMin: true));
+        s.SetCommitment(new("a", "big", "ops", 1, "patrol", 10, 20, Importance: 60, TargetId: "post"));
+        s.SetCommitment(new("a", "small", "ops", 1, "patrol", 5, 60, Importance: 10, TargetId: "post"));
+        long batch = 0;
+        s.AdvanceAutonomy(new(0, 16, ++batch));
+        string nap = s.SustainedActivityStatus(new("a")).Active.Single().OccurrenceId;
+        s.ReportSustainedActivity(new("slw-other", "in", "a", nap, "nap", "entered", 0));
+        s.AdvanceAutonomy(new(12, 16, ++batch));
+        var first = s.ReportSustainedActivity(new("slw-other", "asleep", "a", nap, "nap", "occupied", 12, Elapsed: 12, SafeInterrupt: false));
+        s.AdvanceAutonomy(new(22, 16, ++batch));
+        var later = s.SustainedActivityStatus(new("a")).Active.Single();
+        Require(first.Resume.CommitmentGoalId == "big" && later.Resume.CommitmentGoalId == "small", $"First {first}, then {later}.");
+    }
+
     private static void TestUncoveredNeedExplorationSuppressesLeadWake(string directory)
     {
         using var s = EngineSession.Connect(MakeManifest("slw-unmet"), Path.Combine(directory, "slw-unmet.sim"));
@@ -973,6 +991,7 @@ internal static class SustainedLeadWakeContract
         TestAssignedOrderWaitingAndAssetFloorParity(directory);
         TestBorrowedAssetDueNotifiedNullCheckpointPurity(directory);
         TestBuildSustainedResumeMinImportanceAndStormReadOnlyPurity(directory);
+        TheOtherCommitmentIsNamed(directory);
         TestUncoveredNeedExplorationSuppressesLeadWake(directory);
         TestCrossActorFledFromAndHereNowIsolationOutsideThink(directory);
         TestEnteringStateAndDepartPastTickEdgeCases(directory);
