@@ -543,11 +543,44 @@ internal static class GroupWorkContract
         }
     }
 
-    /// <summary>Ada has seen four places in a row, or three of them. Then she gives her word for some things and takes on others, now and later, close and far. In half of the worlds she forgets places after a while, and about some she's told. What she has done of it in the end, how many shares for her group, and what she could know the place of when it was time.</summary>
-    private static (HashSet<string> Done, int Shares, HashSet<string> Knew) Errands(string directory, int seed, int importance)
+    // M0 is at the lake, five ticks from home, and gives their word to do something there. Shares for the group open at home every few ticks, and they're worth more. If M0 couldn't do one and be back in time,
+    // M0 doesn't set off for it. That's the same with free time and without.
+    private static void NotInVain(string directory)
+    {
+        int walks = 0; var wrong = new List<string>();
+        foreach (bool free in new[] { false, true }) foreach (int within in new[] { 7, 9, 11, 13 }) foreach (int start in new[] { 46, 48, 50, 51, 53 }) foreach (int spare in new[] { 0, 3, 6, 9 })
+        {
+            using var camp = new Camp(Path.Combine(directory, $"vain-{free}-{within}-{start}-{spare}.sim"), 0, meals: 6, places: 1) { Watches = true };
+            camp.Road("camp", "lake", 5); camp.Game.DefineNeed(new("fun", 100, 0));
+            foreach (string who in new[] { "m0", "m1" })
+            {
+                camp.Game.BindActor(new(who, who, "person", Affiliations: [North])); camp.Game.AddNeed(new(who, "use", 100)); camp.Game.AddNeed(new(who, "fun", 20));
+                camp.Game.EnrollActor(new(who, "camp") { Discretionary = free ? new(true, SocialWeight: 0, GatheringWeight: 0, SelfMaintenanceWeight: 0) : null });
+            }
+            camp.Game.DefineAction(new("watch", 1, "bed", 1, 3, [new("fun", 10)]) { AgreementOnly = true });
+            foreach (var (target, resource, site) in new[] { ("bed-lake", "bed", "lake"), ("plot-camp", "plot", "camp") }) { camp.Game.SupplyTarget(new(target, resource, 900, 1)); camp.Attach(site, target); }
+            foreach (var (from, to) in new[] { (0, 25), (30, 33), (40, 44) }) Require(camp.Game.SetCommitment(new("m0", $"look-{from}", "guild", 1, "pick", from, to, 100, "wood-lake")), "Setup: M0 has been there, and waits there now.");
+            Require(camp.Game.SetGroupPlan(FoodAndRest(importance: 100)), "Setup: a plan.");
+            camp.To(37); camp.Agree("m0", "m1", new("t", "watch", 1, "bed-lake", start, start + 3 + spare));
+            camp.To(40).Offer("build", 1, "rest", "raise", "plot-camp", within: within);
+            var log = camp.To(start + 12).Log.Where(e => e.ActorId == "m0" && e.Tick > 42).ToArray();
+            // Whoever comes home for a share does one there. Otherwise they've walked for nothing. They also go home when there's nothing to do and time enough.
+            long kept = log.FirstOrDefault(e => e.Kind == "completed" && e.Step?.ActionId == "watch")?.Tick ?? 0;
+            foreach (var home in log.Where(e => e.Kind == "arrived" && e.SiteId == "camp" && e.Step!.Purpose != "return" && (kept == 0 || e.Tick < kept)))
+            {
+                walks++;
+                if (log.FirstOrDefault(e => e.Tick > home.Tick && e.Kind is "completed" or "arrived")?.Step?.ActionId != "raise") wrong.Add($"free time {free}, every {within}, {start} to {start + 3 + spare}: home at {home.Tick} for nothing");
+            }
+            if (kept == 0) wrong.Add($"free time {free}, every {within}, {start} to {start + 3 + spare}: word not kept");
+        }
+        Require(wrong.Count == 0 && walks > 10, $"{walks} walks home. {wrong.Count} wrong: {string.Join("; ", wrong.Take(6))}");
+    }
+
+    /// <summary>Ada has seen four places in a row, or three of them. Then she gives her word for some things and takes on others, now and later, close and far. In half of the worlds she forgets places after a while, and about some she's told. She can have free time as well, and two of the places are nice to be at. What she has done of it in the end, how many shares for her group, and what she could know the place of when it was time.</summary>
+    private static (HashSet<string> Done, int Shares, HashSet<string> Knew) Errands(string directory, int seed, int importance, bool free)
     {
         var dice = new Random(seed * 7919);
-        using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"errands-{seed}-{importance}.sim"));
+        using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"errands-{seed}-{importance}-{free}.sim"));
         string[] places = ["p0", "p1", "p2", "p3"]; string Any() => places[dice.Next(4)];
         var things = new List<(string Name, string Place, int Takes, bool Word)>(); int unseen = dice.Next(8), forgets = dice.Next(2) == 0 ? 1_000 : dice.Next(30, 200);
         for (int i = 0; i < 3; i++) things.Add(($"word{i}", Any(), dice.Next(2, 6), true));
@@ -555,10 +588,10 @@ internal static class GroupWorkContract
         things.Add(("raise", Any(), dice.Next(1, 8), false)); foreach (string p in places) things.Add(($"look-{p}", p, 1, false));
         game.DefineNeed(new("fun", 1_000, 0));
         foreach (var t in things) { game.DefineResource(new(t.Name, 1_000_000)); game.SupplyTarget(new("at-" + t.Name, t.Name, 90_000, 1)); game.DefineAction(new(t.Name, 1, t.Name, 1, t.Takes, [new("fun", 1)]) { AgreementOnly = t.Word ? true : null }); }
-        game.SetupAutonomy(new([.. places.Select((p, i) => new Site(p, [.. new[] { i - 1, i + 1 }.Where(x => x is >= 0 and < 4).Select(x => "p" + x)], [.. things.Where(t => t.Place == p).Select(t => "at-" + t.Name)]) { Attributes = i == 0 ? new() { ["places"] = 0 } : null })], Retention: forgets));
+        game.SetupAutonomy(new([.. places.Select((p, i) => new Site(p, [.. new[] { i - 1, i + 1 }.Where(x => x is >= 0 and < 4).Select(x => "p" + x)], [.. things.Where(t => t.Place == p).Select(t => "at-" + t.Name)]) { Attributes = i == 0 ? new() { ["places"] = 0 } : null, Tags = free && i is 1 or 3 ? ["plaza"] : null })], Retention: forgets));
         int map = 0;
         for (int i = 0; i < 3; i++) { int way = dice.Next(1, 6); foreach (var (from, to) in new[] { (i, i + 1), (i + 1, i) }) game.ReviseHabitat(new(++map, "connect", "p" + from, "p" + to, way)); }
-        foreach (string who in new[] { "ada", "bob" }) { game.BindActor(new(who, who, "person", Affiliations: [North])); game.AddNeed(new(who, "fun", 700)); game.EnrollActor(new(who, Any())); }
+        foreach (string who in new[] { "ada", "bob" }) { game.BindActor(new(who, who, "person", Affiliations: [North])); game.AddNeed(new(who, "fun", 700)); game.EnrollActor(new(who, Any()) { Discretionary = free && who == "ada" ? new(true, Cooldown: 5, DwellTicks: 8, SocialWeight: 0, GatheringWeight: 100, SelfMaintenanceWeight: 0, GatheringTags: ["plaza"]) : null }); }
         foreach (string p in places.Where(p => p != "p" + unseen)) game.SetCommitment(new("ada", "look-" + p, "guild", 1, "look-" + p, 0, 60, 90, "at-look-" + p));
         Require(game.SetGroupPlan(new(North, 1, "p0", [new("rest", "places", 60) { Each = 1 }]) { Importance = Math.Max(1, importance), PressingImportance = Math.Max(1, importance) }), "Setup: a plan.");
         long now = 0, batch = 0; HashSet<string> done = [], knew = []; int shares = 0; var starts = new List<(string Name, string Place, long Start)>();
@@ -600,12 +633,13 @@ internal static class GroupWorkContract
         // In the last ones she has much to do in a short time. ERRANDS=1-3000 tries other ones.
         int[] seeds = [.. Enumerable.Range(1, 30), 711, 1116, 1782, 2438, 2454];
         if (Environment.GetEnvironmentVariable("ERRANDS")?.Split('-') is [var from, var to]) seeds = [.. Enumerable.Range(int.Parse(from), int.Parse(to) - int.Parse(from) + 1)];
-        Parallel.ForEach(seeds, new ParallelOptions { MaxDegreeOfParallelism = 4 }, seed =>
+        Parallel.ForEach(seeds.SelectMany(seed => new[] { (seed, false), (seed, true) }), new ParallelOptions { MaxDegreeOfParallelism = 4 }, one =>
         {
-            var (without, _, _) = Errands(directory, seed, 0);
+            var (seed, free) = one;
+            var (without, _, _) = Errands(directory, seed, 0, free);
             foreach (int importance in new[] { 10, 50, 100 })
             {
-                var (with, did, busy) = Errands(directory, seed, importance);
+                var (with, did, busy) = Errands(directory, seed, importance, free);
                 lock (lost)
                 {
                     words += without.Count(d => d.StartsWith("word", StringComparison.Ordinal)); chores += without.Count(d => d.StartsWith("chore", StringComparison.Ordinal)); shares += did;
@@ -613,7 +647,7 @@ internal static class GroupWorkContract
                     // Sometimes she does one thing and not the other either way. It only counts if she does fewer of them.
                     int Count(HashSet<string> all, string kind) => all.Count(d => d.StartsWith(kind, StringComparison.Ordinal));
                     if (with.Count >= without.Count && Count(with, "word") >= Count(without, "word")) continue;
-                    foreach (string d in without.Where(d => !with.Contains(d) && (importance == 10 || d.StartsWith("word", StringComparison.Ordinal)))) if (!busy.Contains(d)) forgot++; else lost.Add($"{seed} {importance} {d}");
+                    foreach (string d in without.Where(d => !with.Contains(d) && (importance == 10 || d.StartsWith("word", StringComparison.Ordinal)))) if (!busy.Contains(d)) forgot++; else lost.Add($"{seed} {importance} {d}{(free ? ", in free time" : "")}");
                 }
             }
         });
@@ -916,6 +950,7 @@ internal static class GroupWorkContract
         OnTheRoad(directory);
         TheirWordFirst(directory);
         WordFarAway(directory);
+        NotInVain(directory);
         NothingIsLost(directory);
         AllTogether(directory);
         WorkSomewhere(directory);

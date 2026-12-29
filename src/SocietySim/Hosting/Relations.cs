@@ -51,21 +51,7 @@ public sealed partial class EngineSession
         if (network.Rules?.Together == null) throw new InvalidOperationException("The rules for relations don't say yet what time together does.");
         string[] who = report.ActorIds?.ToArray() ?? [];
         if (who.Length is < 2 or > 64 || who.Distinct(StringComparer.Ordinal).Count() != who.Length) throw new ArgumentException("Name 2 to 64 different people.");
-        foreach (string actor in who)
-        {
-            ModuleCatalog.CheckId(actor, "actorIds");
-            if (identities!.Resolve(new(ActorId: actor)) == null) throw new ArgumentException($"'{actor}' isn't bound to anybody.");
-            if (terminalActors.Contains(actor) || lifecycle?.IsInactive(actor) == true || !network.Present(actor)) throw new ArgumentException($"'{actor}' isn't here any more.");
-            if (NetworkInTransit(actor)) throw new ArgumentException($"'{actor}' is on the way with a caravan.");
-        }
-        CheckParkedClock(at);
-        if (at < network.Tick || at > LastTick) throw new ArgumentException($"Tick {at} is before the latest social event, or too large.");
-        foreach (string other in who.Skip(1))
-        {
-            CheckPositionProvider(who[0], other);
-            behavior?.CheckContact(who[0], other, at);
-        }
-        CheckLatestCommitment(at);
+        CheckTogether(who, at, network);
         int counted = 0;
         for (int i = 0; i < who.Length; i++)
             for (int j = i + 1; j < who.Length; j++)
@@ -74,6 +60,29 @@ public sealed partial class EngineSession
         // Those who are at a place have told each other already. This is for people who aren't on the map.
         behavior?.ShareNews(who);
         return RecordMutation(counted, at, "social", "together", actorId: who[0], otherActorId: who[1], amount: counted);
+    }
+
+    // Somebody who can do something with others now.
+    private void CheckHere(string actor, Social network)
+    {
+        ModuleCatalog.CheckId(actor, "actorIds");
+        if (identities!.Resolve(new(ActorId: actor)) == null) throw new ArgumentException($"'{actor}' isn't bound to anybody.");
+        if (terminalActors.Contains(actor) || lifecycle?.IsInactive(actor) == true || !network.Present(actor)) throw new ArgumentException($"'{actor}' isn't here any more.");
+        if (NetworkInTransit(actor)) throw new ArgumentException($"'{actor}' is on the way with a caravan.");
+    }
+
+    // All of them are at the same place at that tick, and nothing later has happened yet.
+    private void CheckTogether(string[] who, long at, Social network)
+    {
+        foreach (string actor in who) CheckHere(actor, network);
+        CheckParkedClock(at);
+        if (at < network.Tick || at > LastTick) throw new ArgumentException($"Tick {at} is before the latest social event, or too large.");
+        foreach (string other in who.Skip(1))
+        {
+            CheckPositionProvider(who[0], other);
+            behavior?.CheckContact(who[0], other, at);
+        }
+        CheckLatestCommitment(at);
     }
 }
 
