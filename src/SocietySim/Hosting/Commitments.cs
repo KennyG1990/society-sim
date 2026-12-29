@@ -288,7 +288,41 @@ internal sealed partial class Behavior
     private bool KeptForPromise(Mind m,Participant actor,ActionRule rule,SeenTarget target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,long? hereHazardScore=null) =>
         Promised(m,rule,target.TargetId) &&
         (MeantForSoon(m,actor,rule,target.TargetId,distance,identity) ||
+         !HelpsAtZero(actor,rule.Effects) && MissesItHere(m,actor,rule,target.TargetId,distance,identity,known,routes,hereHazardScore) ||
          KeptByPromise(m,actor,rule,target,distance,identity) && (!HelpsAtZero(actor,rule.Effects) || OthersHelpAsSoon(m,actor,rule,distance,identity,known,routes,hereHazardScore)));
+
+    // Somewhere else they'd still be in time for the window that's open or comes next. If they do it here now, they come too late for that.
+    private bool MissesItHere(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,long? hereHazardScore)
+    {
+        if (distance==0) return false;
+        long there=tick+distance, done=there+rule.Duration;
+        var own=m.Goals!.Where(g=>Matches(g.Rule,rule.ActionId,target)).ToArray();
+        return !own.Any(g=>Fits(g,there,done,identity)) && own.Any(g=>StillToCome(g) is {} opens && opens<done && !Fits(g,done,done+rule.Duration,identity) &&
+            InTimeSomewhere(m,actor,identity,known,routes,hereHazardScore).Contains(g.Rule.GoalId));
+    }
+
+    // What they've promised and can still keep in the window that's open or comes next, wherever that is.
+    private HashSet<string> InTimeSomewhere(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,long? hereHazardScore)
+    {
+        var seen=Survey(m,identity,known,routes);
+        bool danger=hazards.Count>0 && AnyActiveHazards();
+        long here=hereHazardScore ?? CurrentHereHazardScore(m,known,danger);
+        if (seen.InTime is {} before && before.Here==here) return before.Goals;
+        using var probe=new PureHazardProbe(this);
+        var goals=new HashSet<string>(StringComparer.Ordinal);
+        bool vary=danger || Journey(identity.ActorId)!=null;
+        foreach (var o in seen.All)
+        {
+            if (NeverWorked(m,o.Rule,o.Target)) continue;
+            foreach (var g in m.Goals!)
+                if (!goals.Contains(g.Rule.GoalId) && Matches(g.Rule,o.Rule.ActionId,o.Target.TargetId) && StillToCome(g) is {} opens &&
+                    Ways(o.Route,m.Place,known,identity.ActorId,vary).Any(way=>Math.Max(opens,tick+way.Distance) is var start && Fits(g,start,start+o.Rule.Duration,identity) &&
+                        HasStrengthFor(actor,o.Rule,start+o.Rule.Duration) && (!danger || HazardAllows(way,WorthThen(m,actor,g,o,way),here))))
+                    goals.Add(g.Rule.GoalId);
+        }
+        seen.InTime=(here,goals);
+        return goals;
+    }
 
     private bool Promised(Mind m,ActionRule rule,string target) => m.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && StillToCome(g)!=null)==true;
 
@@ -561,6 +595,7 @@ internal sealed partial class Behavior
         internal readonly Option[] All=all;
         internal (long Here,HashSet<string> Needs)? Soon;
         internal (long Here,Dictionary<string,Help> Helps)? Helps;
+        internal (long Here,HashSet<string> Goals)? InTime;
         internal bool IsFor(Mind m,Dictionary<string,Sighting> now,List<Route> ways,long tick) => ReferenceEquals(goals,m.Goals) && ReferenceEquals(known,now) && ReferenceEquals(routes,ways) && at==tick;
     }
     private Overview? overview;

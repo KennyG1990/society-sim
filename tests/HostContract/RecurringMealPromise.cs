@@ -20,6 +20,7 @@ internal static class RecurringMealPromiseContract
         UnreachableTargetSpecificWindowNotKept();
         SinglePromiseStillKept();
         AFewNutsNow();
+        TheNearTableInTime();
         RecurringHelpSeekingSelfRelievesWhenAbundant();
         HostAndReopenParity(directory);
         Console.WriteLine("PASS: #679 recurring meal commitments keep stock and strength without starving abundant worlds");
@@ -44,6 +45,35 @@ internal static class RecurringMealPromiseContract
             if (nuts != "free") game.SetCommitment(new("ada", "snack", "guild", 1, "nuts", 200, 210, 50, Period: nuts == "once" ? 0 : 200));
             var act = game.AdvanceAutonomy(new(1, 64, 1)).Events.First(e => e.Kind == "act");
             Require(act.Step!.ActionId == eats, $"Nuts are promised {nuts}: {act}");
+        }
+    }
+
+    // They like the far table better, because they've eaten there before. But from there they'd be too late for the meal they've promised, and at the near one they're in time.
+    // If they'd be too late there as well, or if it burns there, nothing keeps them from the far one.
+    private static void TheNearTableInTime()
+    {
+        foreach (var (period, near, fire, table) in new[] { (23, 5, false, "near"), (60, 5, false, "near"), (23, 12, false, "far"), (23, 5, true, "far") })
+        {
+            using var game = EngineSession.Connect(new(1, "tables", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+            game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("bread", 100_000));
+            game.DefineAction(new("eat", 1, "bread", 1, 3, [new("food", 50)]));
+            foreach (string at in new[] { "far", "near" }) game.SupplyTarget(new($"{at} table", "bread", 90_000, 1));
+            game.SetupAutonomy(new([new("far", ["home"], ["far table"]), new("home", ["far", "near"], []), new("near", ["home"], ["near table"])], Retention: 5_000));
+            int map = 0; foreach (var (at, way) in new[] { ("far", 19), ("near", near) }) { game.ReviseHabitat(new(++map, "connect", "home", at, way)); game.ReviseHabitat(new(++map, "connect", at, "home", way)); }
+            game.BindActor(new("ada", "ada", "person")); game.AddNeed(new("ada", "food", 100)); game.EnrollActor(new("ada", "home"));
+            long batch = 0; var acts = new List<string>();
+            void To(long tick) { foreach (var e in game.AdvanceAutonomy(new(tick, 512, ++batch)).Events) if (e.Kind is "act" or "completed") acts.Add($"{e.Tick} {e.Kind} {e.Step?.TargetId}"); }
+            for (int i = 0; i < 3; i++) game.SetCommitment(new("ada", $"far-{i}", "camp", 1, "eat", 1 + 80 * i, 70 + 80 * i, 90, TargetId: "far table"));
+            game.SetCommitment(new("ada", "look", "camp", 1, "eat", 241, 300, 90, TargetId: "near table"));
+            Mind Ada() => game.ReadAutonomy(new("ada")).Actor!;
+            long now = 300; do { To(++now); if (game.ReadBehavior(new("ada")).Levels![0].Level < 90) game.ReportNeedDelta(new("tables", $"full-{now}", "ada", "food", 100 - game.ReadBehavior(new("ada")).Levels![0].Level, now, "camp", "test")); } while (Ada() is not { Place: "home", Step: null });
+            Require(now < 400, $"Setup: she isn't at home. {Ada()}");
+            game.ReportNeedDelta(new("tables", "hungry", "ada", "food", 25 - game.ReadBehavior(new("ada")).Levels![0].Level, now, "camp", "test"));
+            game.SetCommitment(new("ada", "supper", "guild", 1, "eat", now + 11, now + 14, 20, Period: period));
+            if (fire) Require(game.ReportHazard(new("fire", "site", 90, "fire", now, 1, "watch", ["near"])), "Setup: a fire.");
+            acts.Clear(); To(now + 25);
+            var supper = Ada().Goals!.Single(g => g.Rule.GoalId == "supper"); bool first = acts.FirstOrDefault()?.EndsWith($"{table} table", StringComparison.Ordinal) == true;
+            Require(first && supper.Fulfilled == (table == "near" ? now + 11 : null), $"Every {period} ticks, the near table {near} ticks away, fire {fire}: at {now} {string.Join(", ", acts)}, kept {supper.Fulfilled}");
         }
     }
 
