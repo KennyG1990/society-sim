@@ -1159,6 +1159,13 @@ internal sealed partial class Behavior
             if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
             route ??= LeaveForLater();
         }
+        // Somebody is coming along and isn't here yet.
+        if (route is { Distance: > 0 } && !higherPriorityActive && plan == null && searchGoalId == null && exploreNeedId == null && SlowCompany(mind) is var (who, until) && ToLeaveFor() == null)
+        {
+            until = Kept().Select(LeavesAt).Append(depart).Append(until).Min();
+            long wake = Math.Min(until, tick + ComputeSleepDelay(mind, actor, wants: false, blockedForShelter: false, depart, identity, directory));
+            return mind with { Due = wake, Priority = Urgency(mind.Profile, wake), Choice = new(tick, "company", who, until) };
+        }
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
         {
             mind = StopLooking(mind);

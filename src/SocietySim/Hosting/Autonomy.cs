@@ -424,6 +424,7 @@ internal sealed partial class Behavior
         IndexTeacher(mind, true);
         if (mind.Waiting) waiting++;
         else queue.Add(Key(mind));
+        if (previous != null && companions.Count > 0 && mind.Step?.Token != previous.Step?.Token) SeenByCompany(mind);
         if (mind.Step is not { ActionId: null } && (previous == null || previous.Place != mind.Place || previous.Step is { ActionId: null })) ShareNewsWith(mind.Profile.ActorId);
     }
 

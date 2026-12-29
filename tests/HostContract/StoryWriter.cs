@@ -184,7 +184,9 @@ internal sealed partial class StoryWriter
         foreach (string who in people)
         {
             foreach (string need in needs.Where(_ => Often(90))) yield return Step.Of("addNeed", new InitialNeed(who, need, alike ? One([0, 5, 100]) : dice.Next(0, 101)));
-            yield return Step.Of("enrollActor", new Enrollment(who, One(places), dice.Next(30, 101), dice.Next(0, 101), Often(50)));
+            // Whoever has free time gets by with less, otherwise there's always something more urgent.
+            var free = Often(50) ? new DiscretionaryPolicy(true, dice.Next(1, 9), dice.Next(1, 9), AllowExplore: Often(30)) { CompanyWeight = Often(70) ? dice.Next(0, 201) : null } : null;
+            yield return Step.Of("enrollActor", new Enrollment(who, One(places), free == null ? dice.Next(30, 101) : dice.Next(1, 40), dice.Next(0, 101), Often(50)) { Discretionary = free });
         }
         foreach (var step in Founding()) yield return step;
     }

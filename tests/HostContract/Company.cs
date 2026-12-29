@@ -1,0 +1,424 @@
+#nullable enable
+using System.Text.Json;
+using SocietySim.Hosting;
+
+/// <summary>#668: somebody goes along with somebody they like. They set out together, wait for each other and come back together.</summary>
+internal static class CompanyContract
+{
+    private const string Ada = "ada", Ben = "ben";
+
+    internal static void Check(string directory)
+    {
+        foreach (var scene in new[] { ToTheWell, WithWhom, HowLongTheyWait, TheHungryOne, NotSoHungry, TooLate, Cooldown, NoLongerFriends, HowMuchItCounts, BackInTime, FarAway, FromAVisit, SlowCompany, OnlyOneMayPass, AnyStep, FriendsAndStrangers, Lives, BrokenSaves }) scene(directory);
+        Console.WriteLine("PASS: #668 going along with somebody they like");
+    }
+
+    private static void Require(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); }
+    private static string Text(object? value) => JsonSerializer.Serialize(value, new JsonSerializerOptions(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
+
+    /// <summary>Ada and Ben live at home. The well is three ticks away, and only Ada gets thirsty. Ben has nothing to do.</summary>
+    private sealed class Village : IDisposable
+    {
+        internal readonly HostManifest Manifest;
+        internal readonly EngineSession Game;
+        private readonly long[] batch = [0];
+        internal readonly List<string> Seen = [];
+        internal long Now => Game.ReadAutonomy(new()).Tick;
+
+        private readonly bool cleo; private readonly string execution;
+        internal Village(string slot, int? likes = 60, int? likedBack = 0, int? weight = 100, int thirst = 2, int hunger = 0, int dwell = 2, int drink = 3, bool lake = false, int visits = 0, string execution = "sim", int? adaWaits = null, string? encoding = null, bool cleo = false, params string[] more)
+        {
+            this.cleo = cleo; this.execution = execution;
+            Manifest = new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social", .. more]) { CheckpointEncoding = encoding };
+            Game = EngineSession.Connect(Manifest, slot);
+            Game.DefineNeed(new("water", 100, thirst)); Game.DefineNeed(new("food", 100, hunger)); Game.DefineNeed(new("fun", 100, 0));
+            foreach (string what in new[] { "water", "bread" }) Game.DefineResource(new(what, 100_000));
+            Game.DefineAction(new("drink", 1, "water", 1, drink, [new("water", 60)])); Game.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 60)]));
+            Game.SupplyTarget(new("spring", "water", 90_000, 1)); Game.SupplyTarget(new("shelf", "bread", 90_000, 1));
+            Game.DefineResource(new("toy", 100_000)); Game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 1)])); Game.SupplyTarget(new("game", "toy", 90_000, 1));
+            // With a lake the water is there, two ticks behind the well.
+            Game.SetupAutonomy(new([new("home", ["well"], ["shelf", "game"]), new("well", lake ? ["home", "lake"] : ["home"], lake ? [] : ["spring"]), .. lake ? new Site[] { new("lake", ["well"], ["spring"]) } : []], Retention: 5_000, Execution: execution));
+            int map = 0; foreach (var (a, b, ticks) in new[] { ("home", "well", 3), ("well", "home", 3), ("well", "lake", 2), ("lake", "well", 2) }.Take(lake ? 4 : 2)) Game.ReviseHabitat(new(++map, "connect", a, b, ticks));
+            foreach (string who in new[] { Ada, Ben }.Concat(cleo ? ["cleo"] : [])) Game.BindActor(new(who, who, "person"));
+            Game.AddNeed(new(Ada, "water", 70)); Game.AddNeed(new(Ben, hunger > 0 ? "food" : "fun", 100));
+            DiscretionaryPolicy Free(int stays, int visit, int? along) => new(true, SocialWeight: visit, GatheringWeight: 0, SelfMaintenanceWeight: 0, DwellTicks: stays) { CompanyWeight = along };
+            Game.EnrollActor(new(Ada, "home") { Discretionary = adaWaits is { } waits ? Free(waits, 0, null) : null }); Game.EnrollActor(new(Ben, "home") { Discretionary = Free(dwell, visits, weight) });
+            if (cleo) { Game.AddNeed(new("cleo", "fun", 100)); Game.EnrollActor(new("cleo", "home") { Discretionary = Free(dwell, 0, weight) }); Require(Game.RecordSocial(new("cleo", 0, "cleo", "bond", Ben) { Affinity = 40 }), "Setup: Cleo likes Ben."); }
+            if (likes is { } much) Require(Game.RecordSocial(new("likes", 0, Ben, "bond", Ada) { Affinity = much }), "Setup: Ben likes Ada.");
+            if (likedBack is { } back and not 0) Require(Game.RecordSocial(new("back", 0, Ada, "bond", Ben) { Affinity = back }), "Setup: what Ada thinks of Ben.");
+        }
+
+        /// <summary>When somebody has finished something.</summary>
+        internal readonly List<(string Who, string What, long Tick)> Done = [];
+        internal long[] Did(string who, string what) => [.. Done.Where(d => d.Who == who && d.What == what).Select(d => d.Tick)];
+        /// <summary>So many ticks later than planned the game says that Ben has arrived. Only if it moves people itself.</summary>
+        internal int Late;
+        private void Answer()
+        {
+            foreach (string who in new[] { Ada, Ben })
+                if (Game.ReadAutonomy(new(who)).Actor is { Waiting: true, Step: { } step } && Now >= step.DueTick + (who == Ben && step.ActionId == null && step.Destination == "well" ? Late : 0)) Game.RespondAutonomy(new(who, step.Token, true));
+        }
+        internal string At(string who) => Game.ReadAutonomy(new(who)).Actor!.Step is { ActionId: null } step ? $"{Game.ReadAutonomy(new(who)).Actor!.Place}>{step.Destination}@{step.DueTick}" : Game.ReadAutonomy(new(who)).Actor!.Place;
+        internal Village To(long until) { while (Now < until) { long t = Now + 1; for (AdvanceResult step; ;) { step = Game.AdvanceAutonomy(new(t, 512, ++batch[0])); Done.AddRange(step.Events.Where(e => e is { Kind: "completed", Step.ActionId: not null }).Select(e => (e.ActorId, e.Step!.ActionId!, e.Tick))); if (step.CaughtUp || execution == "host") break; } if (execution == "host") Answer(); Seen.Add($"{t} {At(Ada)} {At(Ben)}" + (cleo ? " " + At("cleo") : "")); } return this; }
+        public void Dispose() => Game.Dispose();
+    }
+
+    // They set out in the same tick, Ben waits until Ada has drunk, and they're back at the same time. Then he stays at home until she leaves again.
+    private static void ToTheWell(string directory)
+    {
+        using var v = new Village(Path.Combine(directory, "well.sim"));
+        v.To(18);
+        Require(v.Seen.SequenceEqual(["1 home>well@3 home>well@3", "2 home>well@3 home>well@3", "3 well well", "4 well well", "5 well well", "6 well>home@9 well>home@9", "7 well>home@9 well>home@9", "8 well>home@9 well>home@9",
+            .. Enumerable.Range(9, 10).Select(t => $"{t} home home")]), "Side by side: " + string.Join(", ", v.Seen));
+        var ben = v.Game.DiscretionaryStatus(new(Ben)).Actors.Single();
+        Require(ben is { Active: null, LastDiscretionaryTick: 11 } && ben.Preferences is [{ Kind: "peer", Key: Ada, Wins: 1, Losses: 0 }], $"It's over once she has stayed for as long as a visit: {Text(ben)}");
+        v.To(27); ben = v.Game.DiscretionaryStatus(new(Ben)).Actors.Single();
+        Require(ben.Active is { Kind: "goAlong", TargetSiteId: "home", PeerActorId: Ada, StartedTick: 19, Together: true, DwellUntil: null }, $"With whom, and since when: {Text(ben)}");
+        Require(v.To(200).Seen.All(row => row.Split(' ') is [_, var one, var two] && one == two), "Always side by side: " + string.Join(", ", v.Seen));
+    }
+
+    // Only with somebody they like, only if that one doesn't dislike them, and only if the game wants it.
+    private static void WithWhom(string directory)
+    {
+        var went = new List<string>();
+        foreach (var (name, likes, back, weight) in new (string, int?, int?, int?)[] { ("likes her", 1, null, 10), ("stranger", null, null, 200), ("no feelings", 0, null, 200), ("dislikes her", -5, null, 200), ("she likes him", null, 60, 200), ("she dislikes him", 60, -1, 200), ("both", 60, 60, 100), ("weight 0", 60, null, 0), ("no weight", 60, null, null) })
+        {
+            using var v = new Village(Path.Combine(directory, $"whom-{went.Count}.sim"), likes, back, weight);
+            v.To(100);
+            went.Add($"{name}: {v.Seen.Count(row => row.EndsWith("well", StringComparison.Ordinal) && row.Contains(" well well", StringComparison.Ordinal)) > 0}");
+        }
+        // She doesn't mind him, but he's her rival, or her people have cast him out.
+        foreach (string what in new[] { "nothing", "rival", "outcast" })
+        {
+            using var v = new Village(Path.Combine(directory, $"whom-{what}.sim"), 60, null, 200, more: ["coalitions"]);
+            foreach (string who in new[] { Ada, Ben }) Require(v.Game.BindActor(new(who, who, "person", Capabilities: ["witness"], ExpectedRevision: 1)), "Setup: they may say what they see.");
+            if (what == "rival")
+                foreach (var e in new SocialEvent[] { new("f", 0, Ada, "found", Subject: "club"), new("j", 0, Ben, "join", Subject: "club"), new("c", 0, Ada, "contest", Other: Ben, Subject: "club"), new("r", 0, Ada, "rival", Other: Ben, Subject: "club", Reference: "c") })
+                    Require(v.Game.RecordSocial(e), "Setup: her rival.");
+            if (what == "outcast")
+            {
+                Require(v.Game.RecordSocial(new("saw", 0, Ada, "see", Subject: Ben, Predicate: "conduct", Value: "breach")), "Setup: she has seen it.");
+                v.Game.DefineNorm(new("n", 0, "norm", "conduct", 1, 0, 1, "Nobody does that.")); v.Game.ReportNormBreach(new("b", 0, "norm", Ada, Ben, "saw"));
+            }
+            var her = v.Game.ReadSocial(new(Ada)).Relationships.SingleOrDefault(x => x.Other == Ben);
+            Require((her?.Affinity ?? 0) >= 0, $"Setup: she doesn't dislike him. {Text(her)}");
+            v.To(10); went.Add($"{what}: {v.Seen[0].EndsWith(">well@3", StringComparison.Ordinal)}");
+        }
+        Require(went.SequenceEqual(["likes her: True", "stranger: False", "no feelings: False", "dislikes her: False", "she likes him: False", "she dislikes him: False", "both: True", "weight 0: False", "no weight: False", "nothing: True", "rival: False", "outcast: False"]), string.Join(", ", went));
+    }
+
+    // Ben waits as long as Ada is busy with something short, and then for as long as he'd stay on a visit. If it takes longer, he goes home.
+    private static void HowLongTheyWait(string directory)
+    {
+        var left = new List<string>();
+        foreach (var (drink, dwell) in new[] { (20, 2), (30, 2), (31, 2), (22, 10), (23, 10), (60, 5) })
+        {
+            using var v = new Village(Path.Combine(directory, $"wait-{drink}-{dwell}.sim"), thirst: 1, drink: drink, dwell: dwell);
+            v.To(80);
+            string? Goes(int who) => v.Seen.Select(row => row.Split(' ')).FirstOrDefault(row => row[who].StartsWith("well>home", StringComparison.Ordinal))?[0];
+            left.Add($"{drink}, {dwell}: Ada {Goes(1)}, Ben {Goes(2)}");
+        }
+        Require(left.SequenceEqual(["20, 2: Ada 23, Ben 23", "30, 2: Ada 33, Ben 33", "31, 2: Ada 34, Ben 5", "22, 10: Ada 25, Ben 25", "23, 10: Ada 26, Ben 13", "60, 5: Ada , Ben 8"]), string.Join("; ", left));
+    }
+
+    // Ben gets hungry while he waits for Ada. He goes home to eat, and she comes home alone later.
+    private static void TheHungryOne(string directory)
+    {
+        using var v = new Village(Path.Combine(directory, "hungry.sim"), thirst: 1, hunger: 3, drink: 25);
+        v.To(40);
+        var ben = v.Game.DiscretionaryStatus(new(Ben)).Actors.Single();
+        Require(v.Seen[2] == "3 well well" && v.Seen.Contains("9 well well>home@12") && v.Seen.Contains("28 well>home@31 home") && ben is { Active: null, LastPreemptReason: "need" } && v.Did(Ben, "eat") is [14, ..], $"He leaves alone, and she comes home alone: {string.Join(", ", v.Seen)} {Text(ben)} {string.Join(" ", v.Did(Ben, "eat"))}");
+    }
+
+    // To the well and back it's six ticks, and he'd stay there for two. If he'd be hungry by then, he doesn't go.
+    private static void NotSoHungry(string directory)
+    {
+        var went = new List<string>();
+        foreach (int hunger in new[] { 3, 4 }) { using var v = new Village(Path.Combine(directory, $"nearly-{hunger}.sim"), hunger: hunger); v.To(1); went.Add($"{hunger}: {v.At(Ben)}"); }
+        Require(went.SequenceEqual(["3: home>well@3", "4: home"]), string.Join("; ", went));
+    }
+
+    // He's busy when Ada sets off, and a tick later he isn't. By then he can't catch up any more, so he stays. The same if something begins on the way for which he'd have to look for a place first.
+    private static void TooLate(string directory)
+    {
+        foreach (string what in new[] { "busy", "somewhere" })
+        {
+            using var v = new Village(Path.Combine(directory, $"late-{what}.sim"));
+            Require(v.Game.SetCommitment(what == "busy" ? new(Ben, "watch", "guild", 1, "play", 0, 1, 50, "game") : new(Ben, "fetch", "guild", 1, "drink", 2, 9, 50, "spring")), "Setup: something to do.");
+            v.To(3);
+            Require(what == "busy" ? v.Did(Ben, "play") is [1] && v.Seen.SequenceEqual(["1 home>well@3 home", "2 home>well@3 home", "3 well home"]) : v.Seen[0] == "1 home>well@3 home", $"{what}: {string.Join(", ", v.Seen)}");
+        }
+    }
+
+    // After a walk he wants to be left alone for a while. When she leaves again before that's over, he stays.
+    private static void Cooldown(string directory)
+    {
+        foreach (var (cooldown, goes) in new[] { (4, true), (8, true), (9, false), (60, false) })
+        {
+            using var v = new Village(Path.Combine(directory, $"cooldown-{cooldown}.sim"));
+            Require(v.Game.SetDiscretionaryPolicy(new(Ben, 1, new(true, Cooldown: cooldown, SocialWeight: 0, GatheringWeight: 0, SelfMaintenanceWeight: 0, DwellTicks: 2) { CompanyWeight = 100 })), "Setup: how long.");
+            v.To(20);
+            Require(v.Seen[0] == "1 home>well@3 home>well@3" && v.Seen[^1].Split(' ')[1].StartsWith("home>well", StringComparison.Ordinal) && v.At(Ben).StartsWith("home>well", StringComparison.Ordinal) == goes, $"{cooldown}: {string.Join(", ", v.Seen)}");
+        }
+    }
+
+    // While they're both at the well, he stops liking her. She goes home and is busy there for long. He only waits for as long as he'd stay on a visit.
+    private static void NoLongerFriends(string directory)
+    {
+        using var v = new Village(Path.Combine(directory, "over.sim"), likes: 20);
+        Require(v.Game.SetDiscretionaryPolicy(new(Ben, 1, new(true, SocialWeight: 0, GatheringWeight: 0, SelfMaintenanceWeight: 0, DwellTicks: 10, MinPeerTrust: 0) { CompanyWeight = 100 })), "Setup: he doesn't keep away from her because of that.");
+        v.Game.DefineAction(new("nap", 1, "toy", 1, 12, [new("fun", 1)])); v.Game.AddNeed(new(Ada, "fun", 100));
+        Require(v.Game.SetCommitment(new(Ada, "nap", "guild", 1, "nap", 10, 23, 50, "game")), "Setup: a long nap at home.");
+        v.To(4); Require(v.At(Ben) == "well" && v.Game.RecordSocial(new("lie", 4, Ada, "deception", Other: Ben)) && v.Game.ReadSocial(new(Ben)).Relationships.Single(x => x.Other == Ada).Affinity is < 0 and > -10, "Setup: she deceives him, and he no longer likes her.");
+        v.To(40);
+        string left = v.Seen.First(row => row.Split(' ')[2].StartsWith("well>home", StringComparison.Ordinal)).Split(' ')[0];
+        Require(v.Did(Ada, "nap") is [22] && left == "16", $"He leaves at {left}: {string.Join(", ", v.Seen)}");
+    }
+
+    // How much it's worth to him: more with a higher weight, and more the more he likes her.
+    private static void HowMuchItCounts(string directory)
+    {
+        long Score(int likes, int weight) { using var v = new Village(Path.Combine(directory, $"score-{likes}-{weight}.sim"), likes, weight: weight); v.To(1); return v.Game.DiscretionaryStatus(new(Ben)).Actors.Single().Active!.Score; }
+        long[] scores = [Score(60, 50), Score(60, 100), Score(60, 200), Score(20, 100), Score(90, 100)];
+        Require(scores[0] < scores[1] && scores[1] < scores[2] && scores[3] < scores[1] && scores[1] < scores[4], string.Join(" ", scores));
+    }
+
+    // He's promised to be at home at some point. If he can't be back by then, he stays.
+    private static void BackInTime(string directory)
+    {
+        var went = new List<string>();
+        foreach (int start in new[] { 5, 6, 7, 12 })
+        {
+            using var v = new Village(Path.Combine(directory, $"back-{start}.sim"), drink: 8);
+            Require(v.Game.SetCommitment(new(Ben, "watch", "guild", 1, "play", start, start + 1, 50, "game")), "Setup: a promise.");
+            v.To(30);
+            went.Add($"{start}: {v.Seen.Any(row => row.Contains(" home>well", StringComparison.Ordinal) && row.EndsWith(">well@3", StringComparison.Ordinal))}, {string.Join(" ", v.Did(Ben, "play"))}");
+        }
+        Require(went.SequenceEqual(["5: False, 6", "6: True, 7", "7: True, 8", "12: True, 13"]), string.Join("; ", went));
+    }
+
+    // The way leads over several places, and Ben has never been behind the well.
+    private static void FarAway(string directory)
+    {
+        using var v = new Village(Path.Combine(directory, "far.sim"), thirst: 1, lake: true, cleo: true);
+        Require(v.Game.SetRelationRules(new(1) { Together = new(2, 1) }), "Setup: time together counts.");
+        v.To(60);
+        Require(v.Seen.All(row => row.Split(' ') is [_, var ada, var ben, var cleo] && ada == ben && ben == cleo) && v.Seen.Contains("3 well>lake@5 well>lake@5 well>lake@5") && v.Seen.Count(row => row.Contains(" lake ", StringComparison.Ordinal)) == 6, "Three in a row, all the way: " + string.Join(", ", v.Seen));
+        Require(v.Game.ReadSocial(new(Ben)).Relationships.Single(x => x.Other == Ada).Together is { Times: 2, LastTick: 37 }, "Two ways, however many places there were on them.");
+    }
+
+    // Ben is just visiting Ada when she leaves. He goes with her, and the visit is over.
+    private static void FromAVisit(string directory)
+    {
+        using var v = new Village(Path.Combine(directory, "visit.sim"), visits: 100, dwell: 12, thirst: 1);
+        v.To(27);
+        v.Game.BeginDeltaFeed();
+        int Good() => v.Game.DiscretionaryStatus(new(Ben)).Actors.Single().Preferences.SingleOrDefault(x => x is { Kind: "peer", Key: Ada })?.Wins ?? 0;
+        v.To(31); int before = Good(); v.To(32); int after = Good();
+        v.To(45);
+        string[] told = [.. v.Game.PollDeltas(new(0, 128)).Entries.Where(d => d.Kind.StartsWith("discretionary", StringComparison.Ordinal) && d.Tick <= 32).Select(d => $"{d.Tick} {d.Kind} {d.SubjectId} {d.ReferenceId} {d.SiteId}")];
+        Require(after == before + 1, $"The visit was a good one, even if it ended early: {before}, then {after}.");
+        Require(v.Seen.Contains("32 home>well@35 home>well@35") && told is ["32 discretionaryCompleted socialVisit ada home", "32 discretionaryStarted goAlong ada well"], $"{string.Join(", ", told)}; {string.Join(", ", v.Seen)}");
+    }
+
+    // The game moves them itself, and Ben takes longer. Ada waits for him before she goes back, but not longer than she'd stay on a visit.
+    private static void SlowCompany(string directory)
+    {
+        foreach (var (late, waits, together) in new (int, int?, string)[] { (5, 5, "9 well>home@11 well>home@11"), (9, 5, "11 well>home@14 home>well@3"), (5, null, "7 well>home@9 home>well@3") })
+        {
+            using var v = new Village(Path.Combine(directory, $"slow-{late}-{waits}.sim"), execution: "host", adaWaits: waits, dwell: 6) { Late = late };
+            for (int t = 1; t < 9; t++) { v.To(t); if (t == 7 && waits != null) Require(v.Game.ReadAutonomy(new(Ada)).Actor!.Choice is { Reason: "company", GoalId: Ben, WindowEnd: 11 }, "What she's waiting for."); }
+            v.To(18);
+            string left = v.Seen.First(row => row.Contains(" well>home", StringComparison.Ordinal) && row.Split(' ')[1].StartsWith("well>home", StringComparison.Ordinal));
+            Require(left == together && v.At(Ben) == "home", $"{left} {v.At(Ben)}: Ben {late} ticks late, Ada waits {waits}: {string.Join(", ", v.Seen)}");
+        }
+        // She's promised to be at home at some point. She leaves in time for that, even if he isn't here by then.
+        var leaves = new List<string>();
+        foreach (int start in new[] { 9, 10, 11, 12, 13 })
+        {
+            using var busy = new Village(Path.Combine(directory, $"slow-promise-{start}.sim"), execution: "host", adaWaits: 5, dwell: 6) { Late = 9 };
+            busy.Game.AddNeed(new(Ada, "fun", 100));
+            Require(busy.Game.SetCommitment(new(Ada, "watch", "guild", 1, "play", start, start + 1, 50, "game")), "Setup: a promise.");
+            busy.To(20);
+            leaves.Add($"{start}: {busy.Seen.First(row => row.Split(' ')[1].StartsWith("well>home", StringComparison.Ordinal)).Split(' ')[1]}");
+        }
+        Require(leaves.SequenceEqual(["9: well>home@9", "10: well>home@10", "11: well>home@11", "12: well>home@12", "13: well>home@13"]), string.Join("; ", leaves));
+    }
+
+    // There's a border around the well, and Ben isn't let through.
+    private static void OnlyOneMayPass(string directory)
+    {
+        foreach (string gate in new[] { "all", "road", "next door", "none", "later" })
+        {
+            // All of the land, or only the way in, also if it's right next door, or that only after they've been there once.
+            bool closed = gate is "all" or "road" or "next door";
+            using var v = new Village(Path.Combine(directory, $"border-{gate}.sim"), more: ["coalitions", "regions"]);
+            Require(v.Game.BindActor(new(Ada, Ada, "person", Affiliations: ["guild"], ExpectedRevision: 1)), "Setup: Ada is in the guild.");
+            if (gate == "next door") { v.Game.ReviseHabitat(new(3, "connect", "home", "well", 1)); v.Game.ReviseHabitat(new(4, "connect", "well", "home", 1)); }
+            v.Game.DefineRegion(new("def", 0, "well land", SiteIds: ["well"], AllowedAffiliations: ["guild"]));
+            v.Game.SetRegionPolicy(new("pol", 0, "well land", GateTransit: closed, GateOperations: gate == "all", GateFacilities: gate == "all", AllowNeutralAccess: false));
+            if (gate == "later")
+            {
+                v.To(12);
+                v.Game.SetRegionPolicy(new("shut", 12, "well land", GateTransit: true));
+                v.To(40);
+                Require(v.Seen[0] == "1 home>well@3 home>well@3" && v.Seen[12..].Any(row => row.Split(' ')[1] == "well") && v.Seen[12..].All(row => row.EndsWith(" home", StringComparison.Ordinal)), $"Closed later: {string.Join(", ", v.Seen)}");
+                continue;
+            }
+            v.To(20);
+            Require(v.Seen[0].StartsWith(gate == "next door" ? "1 well " : "1 home>well@3", StringComparison.Ordinal) && v.Seen.Any(row => row.EndsWith(" well", StringComparison.Ordinal)) != closed && (v.Game.DiscretionaryStatus(new(Ben)).Actors.Single() is { Active: null, LastDiscretionaryTick: null } && v.Seen.All(row => row.EndsWith(" home", StringComparison.Ordinal))) == closed, $"Closed {gate}: {string.Join(", ", v.Seen)}");
+        }
+    }
+
+    // The same for every step size and budget, and with saving in the middle, also on the way and while one waits for the other.
+    private static void AnyStep(string directory)
+    {
+        string? expected = null;
+        foreach (var (step, budget, encoding, reopen) in new (int, int, string?, bool)[] { (200, 512, null, false), (1, 512, null, false), (7, 1, "br2", false), (13, 2, "br1", true), (1, 1, null, true) })
+        {
+            string slot = Path.Combine(directory, $"step{step}-{budget}-{encoding}-{reopen}.sim");
+            var v = new Village(slot, visits: 80, dwell: 9, thirst: 1, hunger: 1, lake: true, cleo: true, encoding: encoding);
+            var game = v.Game; long batch = 0; int along = 0;
+            for (long at = 0; at < 200;)
+            {
+                at = Math.Min(at + step, 200);
+                for (bool done = false; !done;)
+                {
+                    done = game.AdvanceAutonomy(new(at, budget, ++batch)).CaughtUp;
+                    if (!reopen) continue;
+                    if (game.DiscretionaryStatus(new(Ben)).Actors.Single().Active?.Kind == "goAlong") along++;
+                    game.Save(); game.Dispose(); game = EngineSession.Connect(v.Manifest, slot);
+                }
+            }
+            string all = string.Join("\n", new[] { Ada, Ben, "cleo" }.Select(who => Text(game.ReadAutonomy(new(who)).Actor) + Text(game.DiscretionaryStatus(new(who))) + Text(game.ReadSocial(new(who)))));
+            expected ??= all;
+            Require(all == expected && all.Contains("\"wins\":", StringComparison.Ordinal) && (!reopen || along > 20), $"Steps of {step}, budget {budget}, {encoding}, saved {reopen}, {along} times on the way: something else came of it.\n{expected}\n{all}");
+            game.Dispose();
+        }
+    }
+
+    // Twelve people in one village, in pairs who like each other. They have to go to the well and to the field, sleep at home, and have free time in between, a little or a lot.
+    // How often is the friend on the same way, in all, and of the times when the friend was at the same place with nothing to do? And how often is each of the others?
+    private static void FriendsAndStrangers(string directory)
+    {
+        foreach (var (name, room, weight) in new (string, int, int?)[] { ("busy", 1, 100), ("busy", 1, null), ("quiet", 4, 100), ("quiet", 4, null) })
+        {
+            long friends = 0, others = 0, trips = 0, could = 0, hungry = 0, strangers = 0;
+            foreach (int seed in new[] { 1, 2, 3 })
+            {
+                var dice = new Random(seed);
+                using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]), Path.Combine(directory, $"pairs-{name}-{weight}-{seed}.sim"));
+                (string Need, string Act, string What, string At, int Gives, int Takes)[] ways = [("water", "drink", "spring", "well", 60, 3), ("food", "eat", "corn", "field", 70, 4), ("rest", "nap", "bed", "home", 80, 12)];
+                foreach (var w in ways) { game.DefineNeed(new(w.Need, 200 * room, 1)); game.DefineResource(new(w.What, 1_000_000)); game.DefineAction(new(w.Act, 1, w.What, 1, w.Takes, [new(w.Need, w.Gives * room)])); game.SupplyTarget(new($"{w.What}-1", w.What, 900_000, 1)); }
+                game.SetupAutonomy(new([.. new[] { "home", "well", "field" }.Select(at => new Site(at, at == "home" ? ["field", "well"] : ["home"], [.. ways.Where(w => w.At == at).Select(w => $"{w.What}-1")]))], Retention: 5_000));
+                int map = 0; foreach (var (to, far) in new[] { ("well", 4), ("field", 6) }) { game.ReviseHabitat(new(++map, "connect", "home", to, far)); game.ReviseHabitat(new(++map, "connect", to, "home", far)); }
+                string[] people = [.. Enumerable.Range(0, 12).Select(i => $"p{i:00}")];
+                foreach (string who in people) { game.BindActor(new(who, who, "person")); foreach (var w in ways) game.AddNeed(new(who, w.Need, dice.Next(120, 200) * room)); game.EnrollActor(new(who, "home") { Discretionary = new(true, SocialWeight: 50, GatheringWeight: 0, SelfMaintenanceWeight: 0, DwellTicks: 6) { CompanyWeight = weight } }); }
+                for (int i = 0; i < 12; i++) game.RecordSocial(new($"b{i}", 0, people[i], "bond", people[i ^ 1]) { Affinity = 40 });
+                long batch = 0; Dictionary<string, Mind> before = [];
+                for (long t = 1; t <= 1_500; t++)
+                {
+                    game.AdvanceAutonomy(new(t, 512, ++batch));
+                    var now = people.ToDictionary(who => who, who => game.ReadAutonomy(new(who)).Actor!, StringComparer.Ordinal);
+                    string? Way(string who) => now[who].Step is { ActionId: null } step ? $"{now[who].Place}>{step.Destination}@{step.DueTick}" : null;
+                    foreach (string who in people)
+                    {
+                        if (now[who].Discretionary?.Active is { Kind: "goAlong" } active && active.PeerActorId != people[Array.IndexOf(people, who) ^ 1]) strangers++;
+                        if (Way(who) is not { } way || before.GetValueOrDefault(who)?.Step?.Token == now[who].Step!.Token) continue;
+                        string friend = people[Array.IndexOf(people, who) ^ 1]; trips++;
+                        bool same = Way(friend) == way; if (same) friends++;
+                        // Whoever is in front was at the same place too, so it doesn't matter who of the two that is.
+                        if (same || now[friend].Place == now[who].Place && now[friend].Step == null) could++;
+                        others += people.Count(o => o != who && o != friend && Way(o) == way);
+                    }
+                    before = now;
+                    hungry += people.Count(who => game.ReadBehavior(new(who)).Levels!.Any(n => n.Level == 0));
+                }
+            }
+            string what = $"{name}, {weight}: {trips} ways, with the friend {friends * 100 / trips} %, of those possible {friends * 100 / Math.Max(1, could)} %, with each of the others {others * 1000 / trips / 10} per thousand, along with others {strangers}, hungry {hungry}";
+            Require(strangers == 0 && hungry == 0 && others * 20 / 10 <= trips && (weight == null ? friends * 20 <= trips : name == "quiet" ? friends * 2 >= trips : friends * 4 >= could), what);
+        }
+    }
+
+    /// <summary>A random village: four to seven people, four places, some who like each other and some who don't, needs, things they've promised, danger that comes and goes, and different ways of dividing up their free time.</summary>
+    private static (string All, int Kept, int Empty, int Along) Life(string slot, int seed, bool company, int step = 50, int budget = 512, string? encoding = null, bool reopen = false)
+    {
+        var dice = new Random(seed);
+        HostManifest manifest = new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]) { CheckpointEncoding = encoding };
+        var game = EngineSession.Connect(manifest, slot);
+        string[] places = ["home", "well", "field", "hill"], people = [.. Enumerable.Range(0, dice.Next(4, 8)).Select(i => $"p{i}")];
+        (string Need, string Act, string What, string At, int Fades, int Gives, int Takes)[] ways = [("water", "drink", "spring", "well", 2, 300, 2), ("food", "eat", "corn", "field", 1, 300, 3), ("rest", "nap", "bed", "home", 1, 350, 9), ("calm", "guard", "post", "hill", 0, 1, dice.Next(1, 6))];
+        foreach (var w in ways) { game.DefineNeed(new(w.Need, 600, w.Fades)); game.DefineResource(new(w.What, 1_000_000)); game.DefineAction(new(w.Act, 1, w.What, 1, w.Takes, [new(w.Need, w.Gives)])); game.SupplyTarget(new($"{w.What}-1", w.What, 900_000, 1)); }
+        // A line, a star or a ring.
+        int shape = dice.Next(3); var roads = shape == 0 ? new[] { (0, 1), (1, 2), (2, 3) } : shape == 1 ? [(0, 1), (0, 2), (0, 3)] : [(0, 1), (1, 2), (2, 3), (3, 0)];
+        string[] Next(int i) => [.. roads.Where(r => r.Item1 == i || r.Item2 == i).Select(r => places[r.Item1 == i ? r.Item2 : r.Item1]).Order(StringComparer.Ordinal)];
+        game.SetupAutonomy(new([.. places.Select((at, i) => new Site(at, Next(i), [.. ways.Where(w => w.At == at).Select(w => $"{w.What}-1")]))], Retention: 5_000));
+        int map = 0; foreach (var (a, b) in roads) { int far = dice.Next(1, 8); game.ReviseHabitat(new(++map, "connect", places[a], places[b], far)); game.ReviseHabitat(new(++map, "connect", places[b], places[a], dice.Next(4) == 0 ? dice.Next(1, 8) : far)); }
+        foreach (string who in people)
+        {
+            game.BindActor(new(who, who, "person")); foreach (var w in ways) game.AddNeed(new(who, w.Need, dice.Next(300, 600)));
+            int? weight = dice.Next(4) == 0 ? null : dice.Next(20, 201);
+            game.EnrollActor(new(who, places[dice.Next(2)], dice.Next(20, 60)) { Discretionary = new(true, dice.Next(1, 12), dice.Next(1, 9), dice.Next(0, 120), 0, 0, AllowExplore: dice.Next(3) == 0) { CompanyWeight = company ? weight : null } });
+            // Everybody has been everywhere once.
+            for (int i = 0; i < places.Length; i++) game.SetCommitment(new(who, $"look-{i}", "camp", 1, ways.Single(w => w.At == places[i]).Act, 1, 120, 100));
+            int start = 150; for (int i = 0; i < 6; i++) { start += dice.Next(5, 90); int act = dice.Next(ways.Length); game.SetCommitment(new(who, $"word-{i}", "camp", 1, ways[act].Act, start, start + ways[act].Takes + dice.Next(0, 25), dice.Next(20, 90))); }
+        }
+        foreach (string who in people) foreach (string other in people.Where(o => o != who && dice.Next(3) > 0)) game.RecordSocial(new($"{who}-{other}", 0, who, "bond", other) { Affinity = dice.Next(-15, 90) });
+        long batch = 0; int kept = 0, empty = 0, along = 0; var all = new System.Text.StringBuilder();
+        for (long at = 0; at < 700;)
+        {
+            at = Math.Min(at + step, 700);
+            for (bool done = false; !done;)
+            {
+                var moved = game.AdvanceAutonomy(new(at, budget, ++batch)); done = moved.CaughtUp;
+                foreach (var ev in moved.Events) all.Append($"{ev.Tick} {ev.ActorId} {ev.Kind} {ev.Step?.ActionId ?? ev.Step?.Destination}\n");
+                if (reopen && batch % 5 == 0) { game.Save(); game.Dispose(); game = EngineSession.Connect(manifest, slot); }
+            }
+            if (step != 1) continue;
+            foreach (string who in people)
+            {
+                empty += game.ReadBehavior(new(who)).Levels!.Count(l => l.Level == 0);
+                if (game.DiscretionaryStatus(new(who)).Actors.Single().Active?.Kind == "goAlong") along++;
+            }
+        }
+        foreach (string who in people)
+        {
+            var mind = game.ReadAutonomy(new(who)).Actor!; kept += mind.Goals!.Count(g => g.Rule.GoalId.StartsWith("word", StringComparison.Ordinal) && g.Fulfilled != null);
+            all.Append(Text(mind with { Turns = 0 })).Append(Text(game.DiscretionaryStatus(new(who)))).Append(Text(game.ReadBehavior(new(who)).Levels!));
+        }
+        game.Dispose();
+        return (all.ToString(), kept, empty, along);
+    }
+
+    // They keep as much of what they've promised as without company, and go without no more often. And it's the same life for every step size, budget and encoding, and with saving in between.
+    private static void Lives(string directory)
+    {
+        var (from, to) = (Environment.GetEnvironmentVariable("COMPANY") ?? "1-6").Split('-') is [var a, var b] ? (int.Parse(a), int.Parse(b)) : (1, 6);
+        int with = 0, without = 0, hungry = 0, alone = 0, along = 0; var worse = new List<string>();
+        for (int seed = from; seed <= to; seed++)
+        {
+            var one = Life(Path.Combine(directory, $"life-{seed}.sim"), seed, true, 1);
+            var plain = Life(Path.Combine(directory, $"plain-{seed}.sim"), seed, false, 1);
+            (with, without, hungry, alone, along) = (with + one.Kept, without + plain.Kept, hungry + one.Empty, alone + plain.Empty, along + one.Along);
+            if (one.Kept < plain.Kept || one.Empty > plain.Empty) worse.Add($"{seed}: {one.Kept} kept instead of {plain.Kept}, {one.Empty} times at nothing instead of {plain.Empty}");
+            foreach (var (step, budget, encoding, reopen) in new (int, int, string?, bool)[] { (50, 512, null, false), (7, 1, "br2", true), (13, 3, "br1", false) })
+                Require(Life(Path.Combine(directory, $"life-{seed}-{step}.sim"), seed, true, step, budget, encoding, reopen).All == one.All, $"Seed {seed}: another life with steps of {step}, budget {budget}, {encoding}, saved {reopen}.");
+        }
+        string all = $"{with} kept with company, {without} without; {hungry} times at nothing, {alone} without; {along} ticks going along. Worse: {string.Join("; ", worse)}";
+        Require(along > 100 && worse.Count == 0 && with >= without && hungry <= alone, all);
+    }
+
+    // Saves that couldn't have come about.
+    private static void BrokenSaves(string directory)
+    {
+        string slot = Path.Combine(directory, "save.sim"); HostManifest manifest;
+        using (var v = new Village(slot)) { v.To(4); manifest = v.Manifest; v.Game.Save(); }
+        static System.Text.Json.Nodes.JsonObject Free(System.Text.Json.Nodes.JsonObject save) => save["behavior"]!["autonomy"]!["minds"]!.AsArray().Single(m => (string?)m!["profile"]!["actorId"] == Ben)!["discretionary"]!.AsObject();
+        foreach (var (_, edit) in new (string What, Action<System.Text.Json.Nodes.JsonObject> Edit)[]
+        {
+            ("nobody", d => d["active"]!["peerActorId"] = null), ("himself", d => d["active"]!["peerActorId"] = Ben), ("somebody unknown", d => d["active"]!["peerActorId"] = "zoe"),
+            ("not together", d => d["active"]!["together"] = false), ("together on a visit", d => d["active"]!["kind"] = "socialVisit"), ("an action", d => d["active"]!["actionId"] = "drink"),
+            ("the weight", d => d["policy"]!["companyWeight"] = 201), ("less than nothing", d => d["policy"]!["companyWeight"] = -1)
+        }) SaveEdits.Refuse(manifest, slot, "Invalid ", save => edit(Free(save)));
+    }
+}

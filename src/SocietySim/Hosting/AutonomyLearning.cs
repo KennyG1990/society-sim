@@ -122,7 +122,7 @@ internal sealed partial class Behavior
             }
             else if (step.Purpose == "discretionary" && mind.Discretionary is { Active: { } missedAct } ds)
             {
-                string prefKind = missedAct.Kind == "socialVisit" ? "peer"
+                string prefKind = missedAct.Kind is "socialVisit" or "goAlong" ? "peer"
                     : missedAct.Kind == "gathering" ? "site" : "action";
                 string prefKey = missedAct.PeerActorId ?? missedAct.ActionId ?? missedAct.TargetSiteId;
                 var nextDisc = transientRejection ? ds : RecordPreference(ds, prefKind, prefKey, win: false, tick);
