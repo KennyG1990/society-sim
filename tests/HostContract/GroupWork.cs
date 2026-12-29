@@ -311,6 +311,40 @@ internal static class GroupWorkContract
         Require(camp.To(8).Project("build").Workers is ["m0", "m1", "new"], $"Somebody new, and M1 has time: {Text(camp.Plan)}");
     }
 
+    // Somebody with a full agenda goes on with the next project, too. It takes the place of the one before, whichever name comes first.
+    private static void FullAgenda(string directory)
+    {
+        foreach (var (first, second) in new[] { ("b", "a"), ("a", "b") })
+        {
+            using var camp = new Camp(Path.Combine(directory, $"agenda-{first}.sim"), 1, meals: 6, places: 0) { Watches = true };
+            for (int i = 0; i < 31; i++) Require(camp.Game.SetCommitment(new("m0", $"job{i}", "guild", 1, "nap", 1_000 + i * 10, 1_005 + i * 10, 1, "bed-camp")), "Setup: a full agenda.");
+            camp.Game.SetGroupPlan(FoodAndRest()); camp.Offer(first, 1, "rest", "raise", "plot-hill", within: 40);
+            camp.To(5);
+            Require(camp.Project(first).Workers is ["m0"], $"Setup: M0 works. {Text(camp.Plan)}");
+            while (camp.Game.ReadAutonomy(new("m0")).Actor!.Step != null || camp.Now < 20) camp.To(camp.Now + 1);
+            camp.Offer(second, 1, "rest", "raise", "plot-hill", within: 40); Require(camp.Game.ReportProject(new(North, first, 1, camp.Now, "done")), "Setup: it's done.");
+            camp.To(camp.Now + 2);
+            Require(camp.Project(second).Workers is ["m0"] && camp.Game.ReadAutonomy(new("m0")).Actor!.Goals!.Length == 32, $"M0 goes on with {second}: {Text(camp.Plan)}");
+            camp.Reopen();
+        }
+    }
+
+    // The work needs a tag. Whoever doesn't have it can't take the place of somebody who does.
+    private static void WithTheTag(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "tag.sim"), 3, meals: 6, places: 0) { Watches = true };
+        camp.Game.DefineAction(new("raise", 2, "plot", 1, 3, [new("use", 1)], RequiredTag: "mason"));
+        void Tag(string who, int revision, params string[] tags) => Require(camp.Game.BindActor(new(who, who, "person", Affiliations: [North], Tags: tags, ExpectedRevision: revision)), "Setup: a tag.");
+        Tag("m1", 1, "mason");
+        camp.Game.SetGroupPlan(FoodAndRest()); camp.Offer("build", 1, "rest", "raise", "plot-hill", within: 12, most: 1);
+        Require(camp.To(20).Project("build").Workers is ["m1"] && camp.Did("raise").Distinct().SequenceEqual(["m1"]), $"Only M1 can: {Text(camp.Plan)}");
+        // M1 no longer has it, and M2 gets it.
+        Tag("m1", 2); Tag("m2", 1, "mason");
+        Require(camp.To(22).Project("build").Workers is ["m2"], $"Now it's M2: {Text(camp.Plan)}");
+        Tag("m2", 2);
+        Require(camp.To(24).Project("build").Workers == null, $"Nobody can: {Text(camp.Plan)}");
+    }
+
     // So many percent, rounded up.
     private static void HowMany(string directory)
     {
@@ -567,7 +601,7 @@ internal static class GroupWorkContract
     // Ada lives at home, five ticks from the hill and the lake. A share must not cost her anything else that she's taken on, all of it together, and wherever it is.
     private static void AllTogether(string directory)
     {
-        string Did(string name, string plot, int takes, int offered, int from, Action<EngineSession, Action<long>, Func<string, long, long, string, string, string>> also, int memory = 5_000, int within = 25, bool lake = false)
+        string Did(string name, string plot, int takes, int offered, int from, Action<EngineSession, Action<long>, Func<string, long, long, string, string, string>> also, int memory = 5_000, int within = 25, bool lake = false, int important = 50)
         {
             using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"together-{name}.sim"));
             foreach (string need in new[] { "rest", "use", "fun" }) game.DefineNeed(new(need, 100, 0));
@@ -593,7 +627,7 @@ internal static class GroupWorkContract
             also(game, To, Agree);
             if (offered > 0) To(offered);
             Require(game.ReadAutonomy(new("ada")).Actor is { Place: "home", Step: null or { ActionId: "nap" } }, $"Setup: {name}, Ada is at home.");
-            Require(game.SetGroupPlan(new(North, 1, "home", [new("rest", "places", 60) { Enough = 9 }]) { Importance = 50 }) && game.OfferProject(new(North, "build", 1, ["rest"]) { ActionId = "raise", TargetId = "plot", Within = within }), $"Setup: {name}, work.");
+            Require(game.SetGroupPlan(new(North, 1, "home", [new("rest", "places", 60) { Enough = 9 }]) { Importance = important }) && game.OfferProject(new(North, "build", 1, ["rest"]) { ActionId = "raise", TargetId = "plot", Within = within }), $"Setup: {name}, work.");
             To(from + 45);
             return string.Join(" ", log.Where(e => e.ActorId == "ada" && e.Kind == "completed" && e.Tick > from).Select(e => $"{e.Step!.ActionId}@{e.Tick}").Take(3));
         }
@@ -639,18 +673,29 @@ internal static class GroupWorkContract
         did.Add("two others: " + Did("others", "home", 8, 39, 39, (game, to, agree) => { Chore(game, 40, 46, 30, "dig", "clay"); Require(game.SetCommitment(new("ada", "late", "guild", 1, "dig", 45, 51, 30, "clay")), "Setup: a second one."); }, within: 15));
         // At home she waits until something opens. So she wouldn't be done on the hill before 80, too late for this share, which is worth more. She sets off at once.
         did.Add("waiting: " + Did("waiting", "lake", 3, 39, 60, (game, to, agree) => { Seen(game, to, "hill"); Chore(game, 62, 77, 40, "dig", "clay"); Chore(game, 72, 80); }));
-        // With so little time for each share, she'd have to leave at 41 for the one that opens at 46. She'd be back too late to do both others, which are worth more.
-        did.Add("short: " + Did("short", "lake", 3, 39, 39, (game, to, agree) => { Seen(game, to, "hill"); Chore(game, 43, 59, 60, "dig", "clay"); Chore(game, 53, 63, 60); }, within: 7));
+        // With so little time for each share, she'd have to leave at 41 for the one that opens at 46. She'd be back too late to keep her word twice.
+        did.Add("short: " + Did("short", "lake", 3, 39, 39, (game, to, agree) => { Seen(game, to, "hill"); agree("guard", 59, 63, "guard", "gate"); to(38); agree("watch", 43, 59, "watch", "post"); }, within: 7, important: 100));
         // The next share opens at 69. If she left for the lake at 64, she'd be back too late to do both others.
         did.Add("leaving: " + Did("leaving", "lake", 3, 39, 60, (game, to, agree) => { Seen(game, to, "hill"); Chore(game, 66, 82, 40, "dig", "clay"); Chore(game, 76, 86); }, within: 30));
+        // Something at home that's worth more to her opens in five ticks. There'd be time for both, but if she left for the lake now, she'd turn back there.
+        did.Add("turning back: " + Did("back", "lake", 3, 39, 39, (game, to, agree) => { Seen(game, to, "hill"); Chore(game, 43, 70, 70, "dig", "clay"); }, within: 35));
         // The next share opens while she'd be on the hill. If there's no time for it after that and it's worth more to her (after the first one, 50 count as 67), she waits for it first. But never if she's given her word.
-        foreach (var (name, within, opens, importance) in new[] { ("no time after", 10, 44, 40), ("worth more", 10, 44, 70), ("her word", 10, 44, 0), ("time after", 14, 48, 40) })
-            did.Add($"later, {name}: " + Did($"later-{name}", "home", 3, 39, 39, (game, to, agree) => { Seen(game, to, "hill"); if (importance == 0) agree("guard", opens, opens + 16, "guard", "gate"); else Chore(game, opens, opens + 16, importance); }, within: within));
+        foreach (var (name, within, opens, end, importance) in new[] { ("no time after", 10, 44, 60, 40), ("worth more", 10, 44, 60, 70), ("her word", 10, 44, 60, 0), ("time after", 14, 48, 63, 40), ("both fit", 14, 48, 64, 40) })
+            did.Add($"later, {name}: " + Did($"later-{name}", "home", 3, 39, 39, (game, to, agree) => { Seen(game, to, "hill"); if (importance == 0) agree("guard", opens, end, "guard", "gate"); else Chore(game, opens, end, importance); }, within: within));
+        // The same if she's only been told where it is, or has to look for it: there's time for the share after it, but not the other way round. In the last one there is, so she doesn't set off just to turn back.
+        foreach (var (name, opens, end) in new[] { ("told", 53, 63), ("not told", 49, 63), ("told, more time", 53, 69) })
+            did.Add($"later, {name}: " + Did($"later-{name}", "home", 3, 39, 48, (game, to, agree) =>
+            {
+                Stays(game, 0, 4, 8, 12, 16, 20, 24, 28, 32, 35, 37, 42, 44, 46); to(35); Chore(game, opens, end);
+                foreach (int at in new[] { 48, 50, 51 }) Require(game.SetCommitment(new("ada", $"small-{at}", "guild", 1, "nap", at, at + 2, 1, "bed-home")), "Setup: small things.");
+                if (name != "not told") Require(game.ReportDirection(new("ada", "chop", 1, 1, 35, 100, "hill", "tree", "guild", "observed")), "Setup: she's told.");
+            }, within: 14));
         Require(did is ["two words, 4: raise@43 watch@48 guard@56", "two words, 5: watch@45 guard@53 raise@63",
             "told True: chop@8 raise@16 raise@28", "forgotten, told True: nap@60 guard@68 raise@76", "told False: chop@8 raise@16 raise@28", "forgotten, told False: nap@60 guard@68 raise@76",
             "unknown from 60, every 0: chop@63 raise@83", "unknown from 64, every 0: raise@59 chop@72 raise@85", "unknown from 60, every 60: chop@63 raise@83", "unknown from 64, every 60: raise@59 chop@72 raise@85",
-            "two places: chop@18 raise@26 raise@33", "many: nap@42 watch@49 guard@57", "two others: raise@47 raise@62 raise@77", "waiting: dig@67 raise@75 raise@97", "short: dig@48 chop@61 raise@74", "leaving: dig@71 chop@84 raise@97",
-            "later, no time after: raise@42 raise@52 chop@60", "later, worth more: raise@42 chop@52 raise@62", "later, her word: raise@42 guard@52 raise@62", "later, time after: raise@42 chop@56 raise@64"], string.Join("\n", did));
+            "two places: chop@18 raise@26 raise@33", "many: nap@42 watch@49 guard@57", "two others: raise@47 raise@62 raise@77", "waiting: dig@67 raise@75 raise@97", "short: watch@48 guard@62 raise@77", "leaving: dig@71 chop@84 raise@97",
+            "turning back: dig@48 raise@56 raise@82", "later, no time after: raise@42 raise@52 chop@60", "later, worth more: raise@42 chop@52 raise@62", "later, her word: raise@42 guard@52 raise@62", "later, time after: raise@42 chop@56 raise@64", "later, both fit: raise@42 raise@56 chop@64",
+            "later, told: chop@56 raise@64 raise@70", "later, not told: nap@50 chop@58 raise@66", "later, told, more time: nap@50 nap@52 raise@56"], string.Join("\n", did));
     }
 
     // Nobody has been where the work is. M0 looks for it after what else they've promised if there's time for the share then, and before if there isn't.
@@ -809,6 +854,8 @@ internal static class GroupWorkContract
         AnotherOffer(directory);
         WrongCalls(directory);
         TooBusy(directory);
+        FullAgenda(directory);
+        WithTheTag(directory);
         MoreImportant(directory);
         WhoCan(directory);
         HowMany(directory);

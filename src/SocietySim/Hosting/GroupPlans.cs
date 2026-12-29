@@ -309,7 +309,9 @@ internal sealed partial class Behavior
     private GroupImage AssignWork(GroupImage g, List<string> members)
     {
         if (g.Projects?.Any(p => p.Offer.ActionId != null || p.Workers != null) != true) return g;
-        return g with { Projects = [.. g.Projects.Select(p => p.Offer.ProjectId == g.Current && p.Offer.ActionId != null ? Employ(g, p, members) : Release(p))] };
+        // First they stop what they no longer work on. Whoever has a full agenda needs that place for the next project.
+        ProjectImage[] left = [.. g.Projects.Select(p => p.Offer.ProjectId == g.Current && p.Offer.ActionId != null ? p : Release(p))];
+        return g with { Projects = [.. left.Select(p => p.Offer.ProjectId == g.Current && p.Offer.ActionId != null ? Employ(g, p, members) : p)] };
     }
 
     private ProjectImage Release(ProjectImage p)
@@ -340,6 +342,7 @@ internal sealed partial class Behavior
         string goal = WorkGoal(o);
         // Who can do it only changes when the game does something, or it would matter how big a step the game takes. Skill and liking do change with time, but they're only looked at when something has.
         bool Able(string who) => minds.ContainsKey(who) && ActorCanWork?.Invoke(who) != false &&
+            (rule.RequiredTag == null || ResolveIdentity?.Invoke(who)?.Tags.Contains(rule.RequiredTag) == true) &&
             rule.Effects.All(e => actors[who].Levels.Any(l => l.NeedId == e.NeedId));
         var here = p.Workers == null ? null : members.ToHashSet(StringComparer.Ordinal);
         var workers = (p.Workers ?? []).Where(w => here!.Contains(w) && Able(w)).ToList();

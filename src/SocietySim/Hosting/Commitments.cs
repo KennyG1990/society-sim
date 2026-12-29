@@ -157,9 +157,9 @@ internal sealed partial class Behavior
     }
 
     // The last tick in which a commitment could still matter. A recurring one goes on until it is revoked.
-    // An older engine didn't save when it was revoked, so that one counts as the oldest.
+    // An older engine didn't save when it was revoked, so that one counts as the oldest. What a group takes back makes room at once, because it may already have something else for them.
     private static long? CommitmentOver(GoalState g) => g.Rule.ProposalId!=null ? null :
-        !g.Rule.Active ? g.RevokedAt??-1 : g.Rule.Period==0 ? g.Rule.End : null;
+        !g.Rule.Active ? (g.RevokedAt??-1)-(g.Rule.ProjectId!=null ? 1 : 0) : g.Rule.Period==0 ? g.Rule.End : null;
 
     // Once its window is over, a commitment can no longer be fulfilled. But if the step that began in it fails,
     // that still counts for its family. Help about a missed duty needs it as well, but can't ask about a revoked one.
@@ -783,10 +783,11 @@ internal sealed partial class Behavior
             arrival+(later.Lead ? back : 0)+Math.Min(stay,1)<=later.Start);
 
     // Two of their commitments get in each other's way. The one that's worth more comes first. But work for a group can wait: a share that only opens later
-    // never comes before their word, and before anything else only if there'd be no time for it afterwards. What has to come before a share is up to MayBegin,
+    // never comes before their word, and before anything else only if there'd be no time for it afterwards, or if they can still do the other one after it. Then they'd
+    // only turn back when it opens. What else has to come before a share is up to MayBegin,
     // which looks at all of it together.
     private bool ComesFirst(Appointment one,Appointment other,Dictionary<string,Sighting> known) => one.Value>other.Value &&
-        (one.Rule.ProjectId==null ? other.Rule.ProjectId==null : other.Rule.ProposalId==null && !InTimeAfter(one,other,known));
+        (one.Rule.ProjectId==null || other.Rule.ProposalId==null && (!InTimeAfter(one,other,known) || InTimeAfter(other,one,known)));
 
     // They can still do the one when they're done with the other.
     private bool InTimeAfter(Appointment one,Appointment other,Dictionary<string,Sighting> known)

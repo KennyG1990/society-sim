@@ -105,7 +105,7 @@ Work for a group can wait. Before somebody begins a share, they think through wh
 * If it would cost them any other commitment, they don't begin it as long as there's still time for the share afterwards. If there isn't, they do what's worth more to them, as with any two commitments.
 * If they'd be in time for everything, they begin with what's worth more to them.
 
-What they've only been told the place of, or still have to look for, counts as well. If something opens later and they don't know where, they want to be at home by then. A share that only opens later never keeps them from an agreement. It keeps them from anything else only if it's worth more to them and there'd be no time for it after that.
+What they've only been told the place of, or still have to look for, counts as well. If something opens later and they don't know where, they want to be at home by then. A share that only opens later never keeps them from an agreement. It keeps them from anything else only if it's worth more to them, and either there'd be no time for the share after that or there's still time for the other thing after the share.
 
 These lines go on with the example above. The camp has a plot now, and the game offers the sleeping places in a new version:
 
@@ -145,7 +145,7 @@ There's enough to eat, so Ada and Bob both build:
 | `importance` | How important a share is to them, from 1 to 100. 50 if you leave it out. |
 | `pressingImportance` | The same as long as the project closes a pressing lack. Without it, it's the `importance`. |
 
-- **Who can work:** members who are enrolled, have the needs that the action changes, and are [old enough](terminal-actors.md). Nobody can who has promised too much else already.
+- **Who can work:** members who are enrolled, have the needs that the action changes and the tag that it requires, and are [old enough](terminal-actors.md). Nobody can who has promised too much else already.
 - **Who's asked first:** the product of skill, talent and liking decides, and then the lower ID. That only sorts. If there are only two, both work, even if neither of them likes it.
 - **They stay on it** until the project waits or is over, or until they can't go on. Then somebody else is asked. If there's nobody, the others go on alone, and nobody is asked again before something changes about who could work.
 - **If fewer are enough,** because the group has shrunk or you say so, those who suit it least stop.
