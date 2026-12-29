@@ -463,23 +463,61 @@ internal static class StandoffsContract
         {
             many.AdvanceAutonomy(new(5, 512, 1) { SessionId = many.ReadExecution(new()).SessionId });
             string[] strong = [.. Enumerable.Range(0, 20).Select(i => $"n{i:00}")];
-            foreach (string who in strong) many.RecordStandoff(new(who, "p1", "won"));
-            var seen = many.DiscretionaryStatus(new("p1")).Actors.Single().SeenPeers;
-            Require(seen.Length == 36 && strong.All(who => seen.Any(p => p.ActorId == who && p.SiteId == "home" && p.Tick == 5)), Text(seen));
+            // P2 only watches. P3 has their own way with all of them.
+            foreach (string who in strong) { many.RecordStandoff(new(who, "p1", "won") { Watching = ["p2"] }); many.RecordStandoff(new("p3", who, "won")); }
+            foreach (string one in new[] { "p1", "p2", "p3" })
+            {
+                var seen = many.DiscretionaryStatus(new(one)).Actors.Single().SeenPeers;
+                Require(seen.Length >= 36 && strong.All(who => seen.Any(p => p.ActorId == who && p.SiteId == "home" && p.Tick == 5)), $"{one}: {Text(seen)}");
+            }
             before = Text(many.DiscretionaryStatus(new("p1"))); many.Save();
         }
         using var opened = Hearth(slot, 200, fresh: false);
         Require(Text(opened.DiscretionaryStatus(new("p1"))) == before, "The same after opening.");
     }
 
+    // Ben has his way with Ada on the square, and she goes home. She remembers that for as long as she remembers anything, or until it has faded and there are enough others around.
+    private static void HowLongTheyRemember(string directory)
+    {
+        const int Retention = 60;
+        foreach (int? fade in new int?[] { null, 1 })
+        {
+            using var game = EngineSession.Connect(new(1, "camp", Provides, ["identity", "social", "behavior"]), Path.Combine(directory, $"long-{fade}.sim"));
+            game.DefineNeed(new("fun", 100, 0)); game.DefineResource(new("toy", 1_000_000)); game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 1)])); game.SupplyTarget(new("ball", "toy", 900_000, 1));
+            game.SetupAutonomy(new([new("home", ["square"], []), new("square", ["home"], ["ball"])], Retention: Retention));
+            string[] crowd = [.. Enumerable.Range(0, 20).Select(i => $"n{i:00}")];
+            foreach (string who in (string[])[Ada, Ben, .. crowd])
+            {
+                game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "fun", 100));
+                game.EnrollActor(new(who, who == Ben ? "square" : "home") { Discretionary = who == Ada ? new(true, SocialWeight: 0, GatheringWeight: 0, SelfMaintenanceWeight: 0) { StandoffWeight = 100 } : null });
+            }
+            Require(game.SetStandoffRules(new(1) { Fade = fade }) && game.SetCommitment(new(Ada, "game", "guild", 1, "play", 5, 9, 50, "ball")), "Setup: a game on the square.");
+            long batch = 0; void To(long t) { while (!game.AdvanceAutonomy(new(t, 512, ++batch)).CaughtUp) { } }
+            To(1); while (game.ReadAutonomy(new(Ada)).Actor!.Place != "square") To(game.ReadAutonomy(new()).Tick + 1);
+            Require(game.RecordStandoff(new(Ben, Ada, "won")), "Setup: Ben has his way.");
+            while (game.ReadAutonomy(new(Ada)).Actor!.Place != "home") To(game.ReadAutonomy(new()).Tick + 1);
+            long met = game.DiscretionaryStatus(new(Ada)).Actors.Single().SeenPeers.Single(p => p.ActorId == Ben).Tick;
+            // Whenever she has it out with somebody at home, she looks around there.
+            bool Knows(long at) { To(at); Require(game.ReadAutonomy(new(Ada)).Actor!.Place == "home" && game.RecordStandoff(new(Ada, "n19", "gaveWay")), "Setup: she looks around."); return game.DiscretionaryStatus(new(Ada)).Actors.Single().SeenPeers.Any(p => p.ActorId == Ben && p.SiteId == "square" && p.Tick == met); }
+            // Half of it is left after one time, and with this rule a point of that goes every tick.
+            Require(Knows(met + 10) && Knows(met + Retention - 1) == (fade == null) && !Knows(met + Retention), $"Fade {fade}: {Text(game.DiscretionaryStatus(new(Ada)))} {Text(game.StandoffStatus(new(Ada)))}");
+        }
+    }
+
     // Whoever dies is forgotten, also if the module is off just then. And nobody can leave for good while it's off and somebody still remembers them.
     private static void WhoeverDies(string directory)
     {
-        foreach (bool off in new[] { false, true })
+        // It's on all the time, off for a while, or the world is saved and opened while it's off.
+        string? expected = null;
+        void Forgotten(EngineSession game, string way)
         {
-            string slot = Path.Combine(directory, $"dies-{off}.sim");
+            string now = Text(game.StandoffStatus(new("p2"))) + Text(game.StandoffStatus(new("p3")));
+            Require(game.StandoffStatus(new("p2")).With.Length == 0 && game.StandoffStatus(new("p3")).With.Single().Other == "p2" && now == (expected ??= now), $"{way}: {now}");
+        }
+        foreach (string way in new[] { "on", "off", "saved" })
+        {
+            bool off = way != "on"; string slot = Path.Combine(directory, $"dies-{way}.sim");
             HostManifest all = new(1, "camp", Provides, ["identity", "social", "behavior"]), less = all with { Enable = ["identity", "behavior"] };
-            string remembers;
             using (var game = Hearth(slot, 200))
             {
                 game.AdvanceAutonomy(new(5, 512, 1) { SessionId = game.ReadExecution(new()).SessionId });
@@ -494,12 +532,12 @@ internal static class StandoffsContract
                     Require(Refused(() => game.RetireActor(new("camp", "gone", "p4", 1, 1, p4.Tick, "left", p4.SessionId))).Contains("Restore social context", StringComparison.Ordinal) && before == Text(game.ReadAutonomy(new("p4"))), "Not while it's off.");
                 }
                 Require(game.RecordLifecycle(new("born", 0, "p1", "seed", Stage: "adult")) && game.RecordLifecycle(new("death", 5, "p1", "death")), "Setup: P1 dies.");
-                if (off) game.Configure(all);
-                Require(game.StandoffStatus(new("p2")).With.Length == 0 && game.StandoffStatus(new("p3")).With.Single().Other == "p2", $"Off {off}: {Text(game.StandoffStatus(new("p2")))} {Text(game.StandoffStatus(new("p3")))}");
-                remembers = Text(game.StandoffStatus(new("p3"))); game.Save();
+                if (way == "off") game.Configure(all);
+                if (way != "saved") Forgotten(game, way);
+                game.Save();
             }
             using var opened = EngineSession.Connect(all, slot);
-            Require(Text(opened.StandoffStatus(new("p3"))) == remembers, "The same after opening.");
+            Forgotten(opened, way + ", opened");
         }
     }
 
@@ -656,6 +694,8 @@ internal static class StandoffsContract
             game.Save();
         }
         static JsonNode Standoffs(JsonObject save) => save["social"]!["standoffs"]!;
+        // They've had it out as often as can be counted. It stays at that.
+        SaveEdits.Open(manifest, slot, save => Standoffs(save)["ways"]![0]!["times"] = int.MaxValue, game => Require(game.RecordStandoff(new(Ada, Ben, "won")) && Way(game, Ada, Ben) is { Times: int.MaxValue }, "It stays at that."));
         SaveEdits.Open(manifest, slot, save => Standoffs(save)["ways"]![0]!["rest"] = 7, game => Require(Way(game, Ada, Ben) is { Way: 50 }, "Setup: it opens."));
         foreach (var edit in new Action<JsonNode>[]
         {
@@ -669,7 +709,7 @@ internal static class StandoffsContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { TheyLearn, ItFades, ToTheTick, EachForThemselves, WhatTheyWouldDo, Characters, AnOrderComesAbout, Newcomers, WhereTheyGo, HowMuchItCounts, RightHere, WhenTheyLeave, InACrowd, WhoeverDies, AnyStep, WithoutRules, WrongCalls, AroundIt, BrokenSaves }) scene(directory);
+        foreach (var scene in new[] { TheyLearn, ItFades, ToTheTick, EachForThemselves, WhatTheyWouldDo, Characters, AnOrderComesAbout, Newcomers, WhereTheyGo, HowMuchItCounts, RightHere, WhenTheyLeave, InACrowd, HowLongTheyRemember, WhoeverDies, AnyStep, WithoutRules, WrongCalls, AroundIt, BrokenSaves }) scene(directory);
         Console.WriteLine("PASS: #667 who gives way to whom");
     }
 }

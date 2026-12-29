@@ -293,13 +293,14 @@ internal sealed partial class Behavior
         string actorId = mind.Profile.ActorId;
         var current = mind.Discretionary!;
         var local = occupants?.GetValueOrDefault(mind.Place);
-        // Where they've last seen those they give way to, they never forget because of others. Otherwise it would depend on names who's still remembered in a crowd.
-        var wary = current.Policy.StandoffWeight > 0 ? society?.GivesWayTo(actorId, tick) : null;
+        // Where they've last seen those with whom it's settled who gives way, they never forget because of others. Otherwise it would depend on names who's still remembered in a crowd.
+        var settled = current.Policy.StandoffWeight > 0 ? society?.SettledWith(actorId, tick) : null;
+        var before = settled == null ? null : current.SeenPeers?.ToDictionary(s => s.ActorId, StringComparer.Ordinal);
         Mind Seen(IEnumerable<PeerSighting> others)
         {
             PeerSighting? Where(string peer) => local?.Contains(peer) == true && IsVisiblePeer(actorId, peer) ? new(peer, mind.Place, tick)
-                : current.SeenPeers?.FirstOrDefault(s => s.ActorId == peer && s.SiteId != mind.Place && tick - s.Tick < World.Retention);
-            PeerSighting[] all = [.. others.Concat((wary ?? []).Select(Where).OfType<PeerSighting>()).OrderBy(x => x.ActorId, StringComparer.Ordinal)];
+                : before?.GetValueOrDefault(peer) is { } s && s.SiteId != mind.Place && tick - s.Tick < World.Retention ? s : null;
+            PeerSighting[] all = [.. others.Concat((settled ?? []).Select(Where).OfType<PeerSighting>()).OrderBy(x => x.ActorId, StringComparer.Ordinal)];
             return mind with { Discretionary = current with { SeenPeers = all.Length == 0 ? null : all } };
         }
         if (local?.Count > MaxSeenPeers && current.SeenPeers?.Any(p => p.Tick >= tick && p.SiteId != mind.Place) != true)
@@ -308,7 +309,7 @@ internal sealed partial class Behavior
             var first = new List<PeerSighting>(MaxSeenPeers);
             foreach (string peerId in local)
             {
-                if (!IsVisiblePeer(actorId, peerId) || wary?.Contains(peerId) == true) continue;
+                if (!IsVisiblePeer(actorId, peerId) || settled?.Contains(peerId) == true) continue;
                 first.Add(new(peerId, mind.Place, tick));
                 if (first.Count == MaxSeenPeers) return Seen(first);
             }
@@ -328,13 +329,13 @@ internal sealed partial class Behavior
                 if (IsVisiblePeer(actorId, peerId)) byPeer[peerId] = new(peerId, mind.Place, tick);
         }
         return Seen(byPeer.Values
-            .Where(x => wary?.Contains(x.ActorId) != true)
+            .Where(x => settled?.Contains(x.ActorId) != true)
             .OrderByDescending(x => x.Tick)
             .ThenBy(x => x.ActorId, StringComparer.Ordinal)
             .Take(MaxSeenPeers));
     }
 
-    // They've just had it out, or have watched. Whoever gives way to one of the others from now on knows where that was.
+    // They've just had it out, or have watched. If it's settled now with one of the others, they know where that was.
     internal void SeesTheOthers(string[] people)
     {
         foreach (string who in people)

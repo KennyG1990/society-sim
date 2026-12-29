@@ -299,8 +299,8 @@ public sealed partial class EngineSession : IDisposable
             ? behavior ?? (image.Behavior == null ? new Behavior(world) : Behavior.Restore(world, image.Behavior, nextIds!)) : null;
         var nextSocial = selected.Contains("social")
             ? social ?? (image.Social == null ? new Social() : Social.Restore(image.Social, nextIds!)) : null;
-        // Who has died while this module was off.
-        if (social == null) foreach (string gone in terminalActors) nextSocial?.ForgetStandoffs(gone);
+        // Somebody can have died while this module was off, also in a save.
+        nextSocial?.ForgetStandoffs(terminalActors);
         if (nextSocial != null && nextBehavior != null && nextSocial.Tick > nextBehavior.Now)
             throw new NotYetException("Social history is ahead of behavior. Align clocks before activation.");
         if (commerce?.Funded == true && (!selected.Contains("commerce") || nextEconomy == null))

@@ -170,9 +170,9 @@ internal sealed partial class Social
     /// <summary>How it goes between two, in points.</summary>
     internal int WayWith(string who, string other, long at) => StandoffRules == null ? 0 : WayAt(who, other, at) / 100;
 
-    /// <summary>All those they give way to, by at least a point.</summary>
-    internal HashSet<string>? GivesWayTo(string who, long at) => StandoffRules != null && ways.TryGetValue(who, out var map)
-        ? map.Values.Where(w => w.Value <= -100 && UpTo(w, at).Value <= -100).Select(w => w.Other).ToHashSet(StringComparer.Ordinal) : null;
+    /// <summary>All those with whom it's settled who gives way, by at least a point.</summary>
+    internal HashSet<string>? SettledWith(string who, long at) => StandoffRules != null && ways.TryGetValue(who, out var map)
+        ? map.Values.Where(w => Math.Abs(w.Value) >= 100 && Math.Abs(UpTo(w, at).Value) >= 100).Select(w => w.Other).ToHashSet(StringComparer.Ordinal) : null;
 
     internal void HadItOut(StandoffReport r, long at)
     {
@@ -201,6 +201,15 @@ internal sealed partial class Social
     {
         ways.Remove(who); bold.Remove(who);
         foreach (var map in ways.Values) map.Remove(who);
+    }
+
+    // All at once. There can be very many of them, and most of them have nothing to forget.
+    internal void ForgetStandoffs(IReadOnlySet<string> gone)
+    {
+        if (gone.Count == 0) return;
+        foreach (string who in ways.Keys.Concat(bold.Keys).Where(gone.Contains).ToArray()) { ways.Remove(who); bold.Remove(who); }
+        foreach (var map in ways.Values)
+            foreach (string who in map.Keys.Where(gone.Contains).ToArray()) map.Remove(who);
     }
 
     // Each time so much of what's still missing, in ten-thousandths.
