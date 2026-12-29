@@ -1049,8 +1049,9 @@ internal sealed partial class Behavior
             }
         }
         // The later commitment it's time to leave for. One that starts sooner must not make them miss one worth more.
-        Appointment? ToLeaveFor() => Later().OrderByDescending(a => a.Value).FirstOrDefault(a => LeavesAt(a) <= tick && InTimeForOrder(a) &&
-            !Later().Any(b => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId && !LeavesTimeFor(b, a.Route, known, a.Value, actions[a.Rule.ActionId].Duration)));
+        bool GivesWay(Appointment a) => Later().Any(b => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId && 
+            !LeavesTimeFor(b, a.Route.Place, Math.Max(tick, LeavesAt(a)) + a.Route.Distance, known, a.Value, actions[a.Rule.ActionId].Duration));
+        Appointment? ToLeaveFor() => Later().OrderByDescending(a => a.Value).FirstOrDefault(a => LeavesAt(a) <= tick && InTimeForOrder(a) && !GivesWay(a));
         Route? LeaveForLater()
         {
             if (ToLeaveFor() is { } a)
@@ -1122,11 +1123,22 @@ internal sealed partial class Behavior
         }
         else if (route == null && plan == null && !thinking && IsDiscretionaryEnabled(mind))
         {
-            var (discRoute, discPlan, dwellingMind) = TryPlanDiscretionary(
-                mind, actor, identity, known, memory, hazardActive, depart, out mind, out discretionaryWalk, directory);
-            if (dwellingMind != null) return dwellingMind;
-            if (discPlan != null) { plan = discPlan; route = discPlan.First.Route; }
-            else if (discRoute != null) route = discRoute;
+            // Free time ends when they have to leave for something they've promised, and nobody goes where they couldn't get away from in time. What they can't keep anyway is no reason to stay.
+            var kept = Later().Where(a => !GivesWay(a)).ToList();
+            bool InTime(Route way, long stay) => kept.All(a => known.ContainsKey(way.Place)
+                ? Between(way.Place, a, known, 0).Any(back => tick + way.Distance + stay <= LeaveAt(a, way.Place, back, mind.Profile.Home))
+                // They don't know what's there, so they reckon with coming back the same way.
+                : tick + 2L * way.Distance <= LeavesAt(a));
+            if (ToLeaveFor() != null) mind = ClearDiscretionaryForPreemption(mind, "commitment");
+            else
+            {
+                long leave = kept.Select(LeavesAt).Append(depart).Min();
+                var (discRoute, discPlan, dwellingMind) = TryPlanDiscretionary(
+                    mind, actor, identity, known, memory, hazardActive, leave, InTime, out mind, out discretionaryWalk, directory);
+                if (dwellingMind != null) return dwellingMind;
+                if (discPlan != null) { plan = discPlan; route = discPlan.First.Route; }
+                else if (discRoute != null) route = discRoute;
+            }
         }
         else if (mind.Discretionary?.Active != null)
         {

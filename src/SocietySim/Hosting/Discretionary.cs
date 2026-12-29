@@ -805,6 +805,7 @@ internal sealed partial class Behavior
         PersonalMemory? memory,
         bool hazardActive,
         long depart,
+        Func<Route, long, bool> inTime,
         out Mind updatedMind,
         out bool discretionaryWalk,
         ActorIdentities? directory = null)
@@ -912,7 +913,7 @@ internal sealed partial class Behavior
                 }
 
                 if (routeMap.TryGetValue(active.TargetSiteId, out var walkRoute) &&
-                    tick + Travel(known[mind.Place], walkRoute.First) <= departCap)
+                    tick + Travel(known[mind.Place], walkRoute.First) <= departCap && inTime(walkRoute, 0))
                 {
                     updatedMind = mind with { Choice = new(tick, "discretionary", "socialVisit", null, active.Score) };
                     discretionaryWalk = true;
@@ -1001,7 +1002,7 @@ internal sealed partial class Behavior
                 }
 
                 if (routeMap.TryGetValue(active.TargetSiteId, out var gatherWalk) &&
-                    tick + Travel(known[mind.Place], gatherWalk.First) <= departCap)
+                    tick + Travel(known[mind.Place], gatherWalk.First) <= departCap && inTime(gatherWalk, 0))
                 {
                     updatedMind = mind with { Choice = new(tick, "discretionary", "gathering", null, active.Score) };
                     discretionaryWalk = true;
@@ -1030,7 +1031,7 @@ internal sealed partial class Behavior
                         updatedMind = mind with { Choice = new(tick, "discretionary", active.ActionId, tick + opt.Rule.Duration, active.Score) };
                         return (null, new(opt, active.Score), null);
                     }
-                    if (tick + Travel(known[mind.Place], opt.Route.First) <= departCap)
+                    if (tick + Travel(known[mind.Place], opt.Route.First) <= departCap && inTime(opt.Route, opt.Rule.Duration))
                     {
                         updatedMind = mind with { Choice = new(tick, "discretionary", active.ActionId, null, active.Score) };
                         discretionaryWalk = true;
@@ -1156,7 +1157,7 @@ internal sealed partial class Behavior
                 if (IsExcludedPeer(id, peerId, loc.SiteId, policy)) continue;
                 if (IsSiteExcludedForDiscretionary(id, loc.SiteId, known, policy, hazardActive, loc.SiteId == mind.Place)) continue;
                 int minNeedFinish = loc.SiteId == mind.Place ? 1 : Travel(known[mind.Place], route.First);
-                if (tick + minNeedFinish > departCap) continue;
+                if (tick + minNeedFinish > departCap || !inTime(route, 1)) continue;
                 if (actor.Levels.Any(l => needs[l.NeedId].Decay > 0 &&
                     Level(l, tick + route.Distance + policy.DwellTicks) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
                     continue;
@@ -1192,7 +1193,7 @@ internal sealed partial class Behavior
                 if (siteTags == null || !siteTags.Any(t => gTags.Contains(t, StringComparer.Ordinal))) continue;
                 if (IsSiteExcludedForDiscretionary(id, siteId, known, policy, hazardActive, siteId == mind.Place)) continue;
                 int minStep = siteId == mind.Place ? 1 : Travel(known[mind.Place], route.First);
-                if (tick + minStep > departCap) continue;
+                if (tick + minStep > departCap || !inTime(route, 1)) continue;
                 if (actor.Levels.Any(l => needs[l.NeedId].Decay > 0 &&
                     Level(l, tick + route.Distance + policy.DwellTicks) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
                     continue;
@@ -1235,7 +1236,7 @@ internal sealed partial class Behavior
                     rpd.ActionId == option.Rule.ActionId && rpd.TargetId == option.Target.TargetId))
                     continue;
                 int firstCost = option.Route.Distance == 0 ? option.Rule.Duration : Travel(known[mind.Place], option.Route.First);
-                if (tick + firstCost > departCap) continue;
+                if (tick + firstCost > departCap || !inTime(option.Route, option.Rule.Duration)) continue;
                 long needRelief = 0;
                 foreach (var e in option.Rule.Effects)
                 {
@@ -1309,7 +1310,7 @@ internal sealed partial class Behavior
             var frontier = routes.FirstOrDefault(r => r.Distance > 0 && !known.ContainsKey(r.Place) &&
                 !retiredSites.Contains(r.Place) &&
                 !IsSiteExcludedForDiscretionary(id, r.Place, known, policy, hazardActive, isOrigin: false) &&
-                tick + Travel(known[mind.Place], r.First) <= departCap);
+                tick + Travel(known[mind.Place], r.First) <= departCap && inTime(r, 0));
             if (frontier != null)
             {
                 updatedMind = mind with
