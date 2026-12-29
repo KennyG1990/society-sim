@@ -43,7 +43,10 @@ internal sealed partial class Behavior
         if (tick + way != step.DueTick || tick + way > departCap || !inTime(next, 0)) return null;
         if (IsExcludedPeer(id, front, to, policy) ||
             IsSiteExcludedForDiscretionary(id, to, known, policy, hazardActive, isOrigin: false)) return null;
-        long back = Math.Min(MaxTick, tick + 2L * way + policy.DwellTicks);
+        if (actor.Levels.All(l => needs[l.NeedId].Decay == 0)) return next;
+        // The road back can be longer than the road there, as far as they know.
+        if (!WaysTo(mind.Place, known, id).TryGetValue(to, out var ways)) return null;
+        long back = Math.Min(MaxTick, tick + (long)way + policy.DwellTicks + ways.Min(w => w.Distance));
         return actor.Levels.Any(l => needs[l.NeedId].Decay > 0 && Level(l, back) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold) ? null : next;
     }
 

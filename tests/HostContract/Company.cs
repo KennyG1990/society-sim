@@ -135,7 +135,17 @@ internal static class CompanyContract
     {
         var went = new List<string>();
         foreach (int hunger in new[] { 3, 4 }) { using var v = new Village(Path.Combine(directory, $"nearly-{hunger}.sim"), hunger: hunger); v.To(1); went.Add($"{hunger}: {v.At(Ben)}"); }
-        Require(went.SequenceEqual(["3: home>well@3", "4: home"]), string.Join("; ", went));
+        // The road back takes nine. By the second time he's been there, so he knows that.
+        foreach (int snack in new[] { 14, 5 })
+        {
+            using var v = new Village(Path.Combine(directory, $"nearly-back-{snack}.sim"), hunger: 1);
+            v.Game.ReviseHabitat(new(3, "connect", "well", "home", 9));
+            Require(v.Game.SetDiscretionaryPolicy(new(Ben, 1, new(true, Cooldown: 1, SocialWeight: 0, GatheringWeight: 0, SelfMaintenanceWeight: 0, DwellTicks: 2) { CompanyWeight = 100 })), "Setup: he's soon ready again.");
+            v.To(18);
+            Require(v.Game.ReportNeedDelta(new("camp", "snack", Ben, "food", snack, 18, "host", "snack")), "Setup: a snack.");
+            v.To(19); went.Add($"{v.Game.ReadBehavior(new(Ben)).Levels!.Single(l => l.NeedId == "food").Level} and nine back: {v.At(Ben)}");
+        }
+        Require(went.SequenceEqual(["3: home>well@3", "4: home", "95 and nine back: home>well@22", "86 and nine back: home"]), string.Join("; ", went));
     }
 
     // He's busy when Ada sets off, and a tick later he isn't. By then he can't catch up any more, so he stays. The same if something begins on the way for which he'd have to look for a place first.
