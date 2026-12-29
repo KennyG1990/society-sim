@@ -417,7 +417,7 @@ internal sealed partial class Behavior
         {
             var helped = o.Rule.Effects.Where(e => HelpsAtZero(actor, [e])).Select(e => e.NeedId).ToArray();
             if (helped.Length == 0 || NeverWorked(mind, o.Rule, o.Target)) continue;
-            var goals = SoonFor(mind, actor, o.Rule, o.Target.TargetId, o.Route.Distance, identity, known, routes, leaving: true).ToArray();
+            var goals = SoonFor(mind, actor, o.Rule, o.Target.TargetId, o.Route.Distance, identity, leaving: true).ToArray();
             if (goals.Length == 0) continue;
             // If they won't go there when the time comes, because of the danger, there's nothing to wait for.
             if (Score(actor, o.Rule, tick + o.Route.Distance, o.Route.Distance, o.FamilyOverride) > 0 && (!danger || Ways(o.Route, mind.Place, known, identity.ActorId, true)
