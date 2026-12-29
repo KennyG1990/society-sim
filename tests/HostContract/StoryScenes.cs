@@ -298,6 +298,13 @@ internal sealed partial class StoryWriter
             if (Often(4)) return Say(new(id, 0, who, "bond", other) { Trust = Often(50) ? dice.Next(0, 101) : null, Affinity = dice.Next(-100, 101) });
             if (Often(2)) return Step.Of("setRelationRules", Fading(++relationRules));
         }
+        if (standoffRules > 0)
+        {
+            string[] others = [.. people.Where(p => p != who && (p == other || Often(20)))];
+            if (Often(20)) return At("recordStandoff", new StandoffReport(who, other, One(["gaveWay", "won", "lost"])) { Watching = Often(50) ? [.. others.Where(p => p != other)] : null });
+            if (Often(5)) return Step.Of("weighStandoff", new StandoffQuery(who, [.. others.Select(p => new Opponent(p, dice.Next(-100, 101)))]));
+            if (Often(2)) return Step.Of("setStandoffRules", Learning(++standoffRules));
+        }
         int kind = dice.Next(10);
         if (kind < 3) return Say(new(id, 0, who, "see", Subject: about, Predicate: One(["state", "stock"]), Value: One(["low", "full", "open"]), Private: Often(35), Confidence: dice.Next(1, 101)));
         if (kind == 3) return Say(new(id, 0, who, "personality") { Personality = new(Honesty: dice.Next(0, 101)) });
@@ -314,7 +321,13 @@ internal sealed partial class StoryWriter
         });
     }
 
-    private int relationRules;
+    private int relationRules, standoffRules;
+
+    private StandoffRules Learning(int revision) => new(revision)
+    {
+        Nerve = Often(50) ? "lively" : null, Learn = Often(50) ? dice.Next(1, 101) : null, Step = Often(50) ? dice.Next(0, 101) : null, Most = Often(50) ? dice.Next(0, 101) : null,
+        Watch = Often(50) ? dice.Next(0, 101) : null, Fade = Often(80) ? dice.Next(1, 12) : null, FadeBoldness = Often(50) ? dice.Next(1, 12) : null
+    };
 
     private RelationRules Fading(int revision) => new(revision)
     {

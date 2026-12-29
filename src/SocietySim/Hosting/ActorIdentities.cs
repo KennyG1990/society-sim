@@ -23,6 +23,13 @@ internal sealed class ActorIdentities
     internal int Count => actors.Count;
     internal long DisplayNameVersion => displayNameVersion;
     internal bool Known(string actor) => actors.ContainsKey(actor);
+    private string[] inOrder = [];
+    /// <summary>The how-manieth somebody is in the order of the IDs. It says nothing else about the name.</summary>
+    internal int NumberOf(string actor)
+    {
+        if (inOrder.Length != actors.Count) inOrder = [.. actors.Keys.Order(StringComparer.Ordinal)];
+        return Array.BinarySearch(inOrder, actor, StringComparer.Ordinal);
+    }
     internal ActorIdentity? FindUnsafe(string actorId) => actors.TryGetValue(actorId, out var value) ? value : null;
     internal string? DisplayNameOf(string actorId) => actors.TryGetValue(actorId, out var value) ? value.DisplayName : null;
     internal string? SafeUniqueDisplayNameOf(string actorId)
