@@ -352,6 +352,12 @@ internal sealed partial class Behavior
             return true;
         if (!minds.TryGetValue(peerId, out var pm) || pm.RetiredAt != null)
             return true;
+        return Avoids(actorId, peerId, siteId, policy);
+    }
+
+    // Whether they want nothing to do with them, wherever the other one is now. Somebody who's only gone doesn't close the place they were last seen at (#716).
+    private bool Avoids(string actorId, string peerId, string? siteId, DiscretionaryPolicy policy)
+    {
         if (SocialBlocked?.Invoke(actorId, peerId, siteId, tick) == true)
             return true;
         if (society != null)
@@ -388,7 +394,7 @@ internal sealed partial class Behavior
                 foreach (var ps in dState.SeenPeers)
                 {
                     if (ps.SiteId == siteId && tick - ps.Tick < World.Retention &&
-                        IsExcludedPeer(actorId, ps.ActorId, siteId, policy))
+                        Avoids(actorId, ps.ActorId, siteId, policy))
                         return true;
                 }
             }
