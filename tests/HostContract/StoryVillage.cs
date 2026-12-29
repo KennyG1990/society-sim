@@ -6,7 +6,7 @@ using SocietySim.Hosting;
 
 /// <summary>
 /// A village in which everybody lives off something (#727). Farmers and fishers earn their money with what they bring to the shop on the square, and everybody buys their food there, at the price of the day.
-/// In some villages the field stops giving halfway through. The game does what a game does here: it brings goods to the shelf, watches the price and says who was with whom.
+/// In some villages the field stops giving after a third of the time. The game does what a game does here: it brings goods to the shelf, watches the price and says who was with whom.
 /// It does so by what happens in this world, so it's another story as soon as people do something else.
 /// </summary>
 internal sealed class StoryVillage

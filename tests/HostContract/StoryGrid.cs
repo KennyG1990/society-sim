@@ -25,7 +25,7 @@ internal static class StoryGrid
     internal static string Draw(string[] modules, int from, int to, Func<StoryRule>? also = null) =>
         Draw(modules, Everywhere, _ => true, from, to, (seed, module, before, gone) => StoryTable.Both(seed, module, gone, toldWith: seed % 2 == 0, also, before));
 
-    /// <summary>The same for villages in which everybody lives off something. In all of them the field stops giving halfway through, or in none. Each village is played once with the same modules.</summary>
+    /// <summary>The same for villages in which everybody lives off something. In all of them the field stops giving after a third of the time, or in none. Each village is played once with the same modules.</summary>
     internal static string DrawVillages(string[] modules, int from, int to, bool fails)
     {
         var played = new ConcurrentDictionary<(int, string), StoryTable.Played>();
