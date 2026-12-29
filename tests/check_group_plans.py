@@ -18,7 +18,7 @@ def check_example(root, client, guide):
     """Every line of the example, and exactly the answers that the guide prints. Asking changes nothing, and opened again it's the same."""
     config = root / "example.json"
     config.write_text(json.dumps({"version": 1, "world": "example", "provides": ["actorIds", "opportunities", "actionOutcomes"], "enable": ["identity", "behavior"]}))
-    [lines], answers = blocks(guide, "jsonl"), [answer for [answer] in blocks(guide, "json")]
+    [lines, later], [*answers, working] = blocks(guide, "jsonl"), [answer for [answer] in blocks(guide, "json")]
     assert len(answers) == 2, answers
     ask, slot = lines[-1]["data"], root / "example.sim"
     with client(config, slot) as game:
@@ -29,6 +29,16 @@ def check_example(root, client, guide):
         assert game.call("groupPlanStatus", **ask) == answers[-1]
         game.call("save")
         assert slot.read_bytes() == saved, "A question changed the save"
+    # The second half of the example goes on with a copy: they do the work by themselves.
+    copy = root / "working.sim"
+    copy.write_bytes(slot.read_bytes())
+    with client(config, copy) as game:
+        given = {line["op"]: game.call(line["op"], **line["data"]) for line in later}
+        assert given["groupPlanStatus"] == working, given["groupPlanStatus"]
+        shares = [e["actorId"] for e in given["advanceAutonomy"]["events"] if e["kind"] == "completed" and e["step"].get("actionId") == "raise"]
+        assert set(shares) == {"ada", "bob"} and len(shares) == 4, shares
+        goals = game.call("autonomyStatus", actorId="ada")["actor"]["goals"]
+        assert [g["rule"]["projectId"] for g in goals] == ["more-places"], goals
     with client(config, slot) as game:
         assert game.call("groupPlanStatus", **ask) == answers[-1], "Opening changed the plan"
         # Two meals are safe, but not enough yet.
@@ -52,7 +62,7 @@ def main():
         from client import CLI, GameConnection
 
         behavior = next(m for m in json.loads(subprocess.check_output([dotnet, CLI, "modules"], text=True, encoding="utf-8"))["modules"] if m["id"] == "behavior")
-        assert behavior["groupPlanVersion"] == 1 and all(op in behavior["operations"] for op in OPS)
+        assert behavior["groupPlanVersion"] == 2 and all(op in behavior["operations"] for op in OPS)
         check_example(root, GameConnection, (root / "starter/group-plans.md").read_text(encoding="utf-8"))
     print("PASS: what a group lacks (#309)")
 

@@ -728,6 +728,7 @@ internal sealed class SkillsBook
     }
 
     internal int LevelAt(string actorId, string domain, long tick) => DecayedLevel(actorId, domain, tick);
+    internal int TalentOf(string actorId, string domain) => skills.TryGetValue((actorId, domain), out var st) ? st.CurrentTalentBps : DefaultTalentBps;
 
     private int DecayedLevel(string actorId, string domain, long tick)
     {

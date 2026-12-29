@@ -338,8 +338,10 @@ internal sealed partial class Behavior
         return true;
     }
 
+    // Work for a group leaves time for everything else: it's one share in so many ticks, whenever it fits. So it doesn't stand in the way of an agreement, and the other way round.
     private bool CommitmentsOverlap(Commitment a, Commitment b, long fromTick)
     {
+        if (a.ProjectId != null || b.ProjectId != null) return false;
         long uA = GoalHorizonEnd(a);
         long uB = GoalHorizonEnd(b);
         return RecurringOverlap(a.Start, a.End, a.Period, uA, b.Start, b.End, b.Period, uB, fromTick);
