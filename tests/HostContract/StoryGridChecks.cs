@@ -16,7 +16,9 @@ internal static class StoryGridContract
         WhichWay();
         MadeUpInBoth();
         AFoundLink();
+        ByItself();
         BothWays();
+        InTheVillages();
         Console.WriteLine("PASS: #727 the grid shows what a module changes");
     }
 
@@ -77,12 +79,13 @@ internal static class StoryGridContract
             }
     }
 
-    private static string[] Row(string grid, string module) => [.. grid.Split('\n').Single(r => r.StartsWith($"| `{module}`", StringComparison.Ordinal)).Split('|').Select(f => f.Trim())];
+    private static string[] Row(string grid, string module) => [.. grid.Split('\n').Single(r => r.StartsWith($"| {(module.Contains(' ') ? module : $"`{module}`")}", StringComparison.Ordinal) && r.Contains(" by itself", StringComparison.Ordinal) == module.Contains(' ')).Split('|').Select(f => f.Trim())];
     private static string Field(string grid, string module, string head) => Row(grid, module)[Array.IndexOf([.. grid.Split('\n').Single(r => r.StartsWith("| Switched off", StringComparison.Ordinal)).Split('|').Select(f => f.Trim())], head)];
 
     private static void WhatCantBeMeasured()
     {
         string grid = StoryGrid.Draw(["social", "memory", "identity"], 0, 12);
+        if (!grid.Contains("`social` by itself", StringComparison.Ordinal) || StoryGrid.Draw(["sensors"], 0, 1).Contains("by itself", StringComparison.Ordinal)) throw new Exception($"Only what takes others with it has a second line:\n{grid}");
         foreach (string head in new[] { "News heard", "Trust", "Affinity" })
             if (Field(grid, "social", head) != "" || Field(grid, "memory", head) == "") throw new Exception($"{head} can only be measured with social:\n{grid}");
         if (Field(grid, "social", "Deaths") == "" || Field(grid, "identity", "Deaths") != "") throw new Exception($"Nobody is known to have died without identity:\n{grid}");
@@ -117,18 +120,54 @@ internal static class StoryGridContract
     // Whoever plays these worlds makes everybody needier whenever there's a chronicle. Nothing in the engine does that. So only that row may show it, and only in what follows from it.
     private static void AFoundLink()
     {
-        string rows = StoryGrid.Draw(["chronicle", "sensors"], 0, 40, () => new Needier()), plain = StoryGrid.Draw(["chronicle", "sensors"], 0, 40);
+        string rows = StoryGrid.Draw(["chronicle", "sensors"], 0, 40, () => new Needier("chronicle")), plain = StoryGrid.Draw(["chronicle", "sensors"], 0, 40);
         if (Field(rows, "chronicle", "Empty needs") != "less" || Field(rows, "chronicle", "Low needs") == "more") throw new Exception($"The link isn't found:\n{rows}");
         foreach (var (grid, module) in new[] { (rows, "sensors"), (plain, "sensors"), (plain, "chronicle") })
             if (Row(grid, module).Any(f => f is "more" or "less")) throw new Exception($"There's nothing to find for {module}:\n{grid}");
-        if (StoryGrid.Draw(["chronicle"], 0, 40, () => new Needier()) != StoryGrid.Draw(["chronicle"], 0, 40, () => new Needier())) throw new Exception("The same worlds give another grid.");
+        if (StoryGrid.Draw(["chronicle"], 0, 40, () => new Needier("chronicle")) != StoryGrid.Draw(["chronicle"], 0, 40, () => new Needier("chronicle"))) throw new Exception("The same worlds give another grid.");
+    }
+
+    // Without memory there's no retrieval either. If retrieval is what matters, only the line in which it's gone from both worlds can show that it isn't memory.
+    private static void ByItself()
+    {
+        string grid = StoryGrid.Draw(["memory"], 0, 250, () => new Needier("retrieval"));
+        if (Field(grid, "memory", "Empty needs") != "less" || Row(grid, "`memory` by itself").Any(f => f is "more" or "less")) throw new Exception($"It's retrieval and not memory:\n{grid}");
+        grid = StoryGrid.Draw(["memory"], 0, 60, () => new Needier("memory"));
+        if (Field(grid, "memory", "Empty needs") != "less" || Field(grid, "`memory` by itself", "Empty needs") != "less") throw new Exception($"It's memory:\n{grid}");
     }
 
     // The same, but in every other world they get less needy from it. That makes a difference in most worlds, and still says nothing about where it leads.
     private static void BothWays()
     {
-        string grid = StoryGrid.Draw(["chronicle"], 0, 60, () => new Needier(bothWays: true));
+        string grid = StoryGrid.Draw(["chronicle"], 0, 60, () => new Needier("chronicle", bothWays: true));
         if (Row(grid, "chronicle").Any(f => f is "more" or "less") || int.Parse(Field(grid, "chronicle", "Act differently")) < 20) throw new Exception($"It goes both ways:\n{grid}");
+    }
+
+    // In a village everybody lives off what they do. There's enough for everybody until the field is gone, and with fish alone there isn't. The same village lives the same life every time, and it goes on without any of its modules.
+    // Two lives count as the same if everybody does the same, whatever the sums say.
+    private static void InTheVillages()
+    {
+        var hungry = new long[2]; var wrong = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        StoryTable.Played Lives(int seed, bool fails, params string[] gone)
+        {
+            var acts = new List<string>();
+            var life = StoryTable.Village(seed, fails, [.. gone.SelectMany(StoryTable.Gone)], (step, answer) =>
+            {
+                // A price can't change while somebody is eating, and nobody buys from somebody they have nothing to do with. The game takes both as they come. Everything else has to be right.
+                if (!answer.Accepted && !answer.Text.Contains("Action has pending intents.", StringComparison.Ordinal) && !answer.Text.Contains("Active boycott or ostracism blocks market trade.", StringComparison.Ordinal)) wrong.Enqueue($"{step.Op}: {answer.Text}");
+                if (answer.Accepted && step.Op == "advanceAutonomy") acts.AddRange(answer.Result!["events"]!.AsArray().Where(e => (string?)e!["kind"] is not ("idle" or "awaiting")).Select(e => StoryTable.Act(e!.AsObject())));
+            });
+            if (life.Acts != StoryTable.All(acts)) throw new Exception($"Village {seed}: it doesn't go by what people do.");
+            return life;
+        }
+        Parallel.For(0, 16, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i => Interlocked.Add(ref hungry[i % 2], Lives(i / 2, i % 2 == 1).Sums.GetValueOrDefault("times food was at 0")));
+        if (hungry[1] < 500 || hungry[0] * 10 > hungry[1]) throw new Exception($"Nothing left to eat {hungry[0]} times in the quiet villages, {hungry[1]} times in the others.");
+        Parallel.ForEach(StoryVillage.Modules.Where(m => m is not ("identity" or "behavior")).Append(""), new ParallelOptions { MaxDegreeOfParallelism = 4 }, module =>
+        {
+            var life = module == "" ? Lives(3, true) : Lives(3, true, module);
+            if (module == "" ? life.Acts != StoryTable.Village(3, true, []).Acts : life.Sums["people: completed"] < 100) throw new Exception($"Village 3 without {module}: {string.Join(", ", life.Sums)}");
+        });
+        if (!wrong.IsEmpty) throw new Exception($"{wrong.Count} calls are wrong, such as {wrong.First()}");
     }
 
     private sealed class Deceit(string module) : StoryRule
@@ -147,7 +186,7 @@ internal static class StoryGridContract
         }
     }
 
-    private sealed class Needier(bool bothWays = false) : StoryRule
+    private sealed class Needier(string module, bool bothWays = false) : StoryRule
     {
         private HostManifest world = null!;
         private int times;
@@ -155,7 +194,7 @@ internal static class StoryGridContract
         internal override void Begin(HostManifest manifest) => world = manifest;
         internal override void After(Step step, Answer answer, StoryGame game)
         {
-            if (!world.Enable.Contains("chronicle") || !game.Lives || ++times % 5 != 0) return;
+            if (!world.Enable.Contains(module) || !game.Lives || ++times % 5 != 0) return;
             bool fill = bothWays && world.World.Sum(c => c) % 2 == 0;
             var most = game.Session.DescribeBehavior().Needs.ToDictionary(n => n.NeedId, n => n.Capacity);
             foreach (var who in StoryGame.Peek(() => game.Session.ReadAutonomyStatuses())?.Actors ?? [])

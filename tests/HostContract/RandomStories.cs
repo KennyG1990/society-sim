@@ -13,6 +13,7 @@ using SocietySim.Hosting;
 /// </summary>
 internal static partial class RandomStoriesContract
 {
+    private static readonly string? Villages = Environment.GetEnvironmentVariable("STORYVILLAGES") is not { Length: > 0 } kind ? null : kind is "quiet" or "failing" ? kind : throw new ArgumentException("STORYVILLAGES is quiet or failing.");
     private static readonly bool Circles = Environment.GetEnvironmentVariable("STORYCIRCLES") == "1";
 
     private static StoryRule[] Rules() => [new RefusedChangesNothing(), new SavingChangesNothing(), new StepSizeChangesNothing(), new NamesDontMatter(), new NothingFromNowhere(), new NewsComesFromSomewhere(), new DamagedSavesAreRefused(),
@@ -31,13 +32,13 @@ internal static partial class RandomStoriesContract
         int from = range.Length > 1 ? int.Parse(range[0]) : 0, to = int.Parse(range[^1]);
         if (Environment.GetEnvironmentVariable("STORYWITHOUT") is { Length: > 0 } module)
         {
-            StoryTable.Print(module, from, to);
+            StoryTable.Print(module, from, to, Villages == null ? null : Villages == "failing");
             return;
         }
         if (Environment.GetEnvironmentVariable("STORYGRID") is { Length: > 0 } rows)
         {
             string[] modules = rows == "1" ? [.. ModuleCatalog.Describe().Select(m => m.Id)] : rows.Split(',');
-            Console.WriteLine(Environment.GetEnvironmentVariable("STORYVILLAGES") is { Length: > 0 } kind ? StoryGrid.DrawVillages(modules, from, to, kind == "failing") : StoryGrid.Draw(modules, from, to));
+            Console.WriteLine(Villages != null ? StoryGrid.DrawVillages(modules, from, to, Villages == "failing") : StoryGrid.Draw(modules, from, to));
             return;
         }
         var counts = new ConcurrentDictionary<string, (int Yes, int No)>(StringComparer.Ordinal);

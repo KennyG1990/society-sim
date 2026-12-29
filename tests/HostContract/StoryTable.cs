@@ -8,14 +8,15 @@ using SocietySim.Hosting;
 /// </summary>
 internal static class StoryTable
 {
-    internal static void Print(string module, int from, int to)
+    /// <param name="fails">Null for the random worlds. Otherwise it's villages, and says whether the field stops giving.</param>
+    internal static void Print(string module, int from, int to, bool? fails = null)
     {
         var gone = Gone(module);
         var sums = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
         int worlds = 0, differ = 0;
         for (int seed = from; seed < to; seed++)
         {
-            var (with, without) = Both(seed, module, gone, toldWith: true);
+            var (with, without) = fails is { } f ? (Village(seed, f, []), Village(seed, f, gone)) : Both(seed, module, gone, toldWith: true);
             worlds++;
             if (with.Acts != without.Acts) differ++;
             foreach (string what in with.Sums.Keys.Union(without.Sums.Keys))
@@ -47,23 +48,23 @@ internal static class StoryTable
     /// <summary>
     /// The same world with a module and without it. The story is made up while one of the two goes on, and then told again to the other. So its calls fit the first one a bit better.
     /// </summary>
-    internal static (Played With, Played Without) Both(int seed, string module, HashSet<string> gone, bool toldWith, Func<StoryRule>? also = null)
+    /// <param name="before">What's gone in both of them.</param>
+    internal static (Played With, Played Without) Both(int seed, string module, HashSet<string> gone, bool toldWith, Func<StoryRule>? also = null, HashSet<string>? before = null)
     {
         var writer = new StoryWriter(seed, with: module);
         var steps = new List<Step>();
-        HostManifest with = writer.Manifest, without = Without(with, gone);
+        HostManifest with = Without(writer.Manifest, before ?? []), without = Without(writer.Manifest, gone);
         var first = Play(toldWith ? with : without, writer.People, game => writer.Tell(game).Select(s => { steps.Add(s); return s; }), also);
         var second = Play(toldWith ? without : with, writer.People, _ => steps, also);
         return toldWith ? (first, second) : (second, first);
     }
 
-    /// <summary>The same village with a module and without it. The game goes by what happens in each of them.</summary>
-    internal static (Played With, Played Without) Villages(int seed, bool fails, HashSet<string> gone, Action<Step, Answer>? told = null)
+    /// <summary>A village without these modules. The game goes by what happens in it.</summary>
+    internal static Played Village(int seed, bool fails, HashSet<string> gone, Action<Step, Answer>? told = null)
     {
         var village = new StoryVillage(seed, fails);
-        var without = Without(village.Manifest, gone);
-        return (Play(village.Manifest, village.People, game => village.Live(game, village.Manifest.Enable), null, told),
-            Play(without, village.People, game => village.Live(game, without.Enable), null, told));
+        var manifest = Without(village.Manifest, gone);
+        return Play(manifest, village.People, game => village.Live(game, manifest.Enable), null, told);
     }
 
     /// <summary>What the modules did that are gone, the game is responsible for then.</summary>
@@ -73,6 +74,7 @@ internal static class StoryTable
         return manifest with { Enable = left, Provides = StoryWriter.Provides(left) };
     }
 
+    /// <param name="Acts">The same if everybody does the same thing at the same time and place.</param>
     /// <param name="Worked">The commands that worked at least once.</param>
     internal sealed record Played(Dictionary<string, long> Sums, string Acts, HashSet<string> Worked);
 
@@ -88,10 +90,10 @@ internal static class StoryTable
     private static Played Play(HostManifest manifest, string[] people, Func<StoryGame, IEnumerable<Step>> steps, Func<StoryRule>? also, Action<Step, Answer>? told = null)
     {
         var sums = new Dictionary<string, long>(StringComparer.Ordinal);
-        var acts = new System.Text.StringBuilder();
+        var acts = new List<string>();
         var worked = new HashSet<string>(StringComparer.Ordinal);
         void Add(string what, long much) => sums[what] = sums.GetValueOrDefault(what) + much;
-        StoryTeller.Tell(manifest, steps, [.. also == null ? new StoryRule[0] : [also()], new Hungry(people, () => Add("times a need was at 0", 1)), new AtTheEnd(game =>
+        StoryTeller.Tell(manifest, steps, [.. also == null ? new StoryRule[0] : [also()], new Hungry(people, need => { Add("times a need was at 0", 1); Add($"times {need} was at 0", 1); }), new AtTheEnd(game =>
         {
             var most = game.Lives ? StoryGame.Peek(() => game.Session.DescribeBehavior())?.Needs.ToDictionary(n => n.NeedId, n => n.Capacity) : null;
             foreach (string who in people)
@@ -126,26 +128,28 @@ internal static class StoryTable
                 string kind = (string)e!["kind"]!;
                 if (kind is "idle" or "awaiting") continue;
                 Add("people: " + kind, 1);
-                acts.Append(Act(e.AsObject())).Append(' ');
+                acts.Add(Act(e.AsObject()));
             }
         });
-        return new(sums, acts.ToString(), worked);
+        return new(sums, All(acts), worked);
     }
 
     // Once for each tick, however many calls it takes to get there.
-    private sealed class Hungry(string[] people, Action count) : StoryRule
+    private sealed class Hungry(string[] people, Action<string> count) : StoryRule
     {
         internal override string Name => "none";
         internal override void After(Step step, Answer answer, StoryGame game)
         {
             if (step.Op != "advanceAutonomy" || !answer.Accepted || !(bool)answer.Result!["caughtUp"]!) return;
             foreach (string who in people)
-                foreach (var level in StoryGame.Peek(() => game.Session.ReadBehavior(new(who)))?.Levels ?? []) if (level.Level == 0) count();
+                foreach (var level in StoryGame.Peek(() => game.Session.ReadBehavior(new(who)))?.Levels ?? []) if (level.Level == 0) count(level.NeedId);
         }
     }
 
     /// <summary>An order only counts once it has arrived.</summary>
     internal static bool IsTrade(Step step) => step.Op == "marketTrade" || step.Op == "trade" && (string?)step.Data["kind"] is "barter" or "deliver";
+
+    internal static string All(IEnumerable<string> acts) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join(' ', acts))));
 
     /// <summary>Who does what, when and where, and where they're heading. Tokens and other names for the same thing don't count.</summary>
     internal static string Act(System.Text.Json.Nodes.JsonObject life) =>

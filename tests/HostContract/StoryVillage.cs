@@ -12,7 +12,7 @@ using SocietySim.Hosting;
 internal sealed class StoryVillage
 {
     internal const int Length = 600;
-    private const int Meal = 250, Usual = 10;
+    private const int Meal = 1_250, Usual = 10;
     internal static readonly string[] Modules = ["affect", "behavior", "coalitions", "commerce", "cooperation", "deliberation", "economy", "identity", "institutions", "markets", "memory", "social"];
 
     private readonly int seed;
@@ -45,21 +45,21 @@ internal sealed class StoryVillage
 
         foreach (var p in all) yield return Step.Of("bindActor", new ActorBinding("host-" + p.Name, p.Name, "person", Affiliations: ["village"], Tags: [p.Work + "er"], Capabilities: ["witness", "paidWork", "shopMeals"]));
         if (Has("economy")) foreach (string who in People) yield return Step.Of("openAccount", new OpeningBalance(who, "coin", who == shop ? 100_000 : 100));
-        yield return Step.Of("defineNeed", new NeedRule("food", 600, 4, 2));
-        yield return Step.Of("defineNeed", new NeedRule("rest", 600, 1));
-        yield return Step.Of("defineNeed", new NeedRule("purse", 300, 0));
+        yield return Step.Of("defineNeed", new NeedRule("food", 3_000, 20, 2));
+        yield return Step.Of("defineNeed", new NeedRule("rest", 3_000, 5));
+        yield return Step.Of("defineNeed", new NeedRule("purse", 3_000, 1));
         foreach (string good in new[] { "bread", "fish", "soil", "water", "counter", "bed" }) yield return Step.Of("defineResource", new ResourceRule(good, 1_000_000));
-        yield return Step.Of("defineAction", new ActionRule("nap", 1, "bed", 1, 9, [new("rest", 350)]));
-        yield return Step.Of("defineAction", new ActionRule("farm", 1, "soil", 1, 8, [new("purse", 30), new("rest", -25)], RequiredTag: "farmer"));
-        yield return Step.Of("defineAction", new ActionRule("fish", 1, "water", 1, 6, [new("purse", 25), new("rest", -20)], RequiredTag: "fisher"));
-        yield return Step.Of("defineAction", new ActionRule("keep", 1, "counter", 1, 8, [new("purse", 25), new("rest", -20)], RequiredTag: "keeper"));
+        yield return Step.Of("defineAction", new ActionRule("nap", 1, "bed", 1, 9, [new("rest", 1_750)]));
+        yield return Step.Of("defineAction", new ActionRule("farm", 1, "soil", 1, 8, [new("purse", 300), new("rest", -125)], RequiredTag: "farmer"));
+        yield return Step.Of("defineAction", new ActionRule("fish", 1, "water", 1, 6, [new("purse", 250), new("rest", -100)], RequiredTag: "fisher"));
+        yield return Step.Of("defineAction", new ActionRule("keep", 1, "counter", 1, 8, [new("purse", 250), new("rest", -100)], RequiredTag: "keeper"));
         yield return Eat("bread", 1, Usual);
         yield return Eat("fish", 1, Usual);
         var stock = new Dictionary<string, (int Revision, string Good)>(StringComparer.Ordinal) { ["shelf-bread"] = (1, "bread"), ["shelf-fish"] = (1, "fish"), ["soil"] = (1, "soil"), ["water"] = (1, "water") };
         yield return Step.Of("supplyTarget", new Supply("shelf-bread", "bread", all.Length, 1));
         yield return Step.Of("supplyTarget", new Supply("shelf-fish", "fish", all.Length / 2, 1));
-        yield return Step.Of("supplyTarget", new Supply("soil", "soil", all.Length / 2, 1));
-        yield return Step.Of("supplyTarget", new Supply("water", "water", all.Length / 2, 1));
+        yield return Step.Of("supplyTarget", new Supply("soil", "soil", 1_000_000, 1));
+        yield return Step.Of("supplyTarget", new Supply("water", "water", 1_000_000, 1));
         yield return Step.Of("supplyTarget", new Supply("counter", "counter", 1_000_000, 1));
         foreach (string home in homes) yield return Step.Of("supplyTarget", new Supply("bed-" + home, "bed", 1_000_000, 1));
         yield return Step.Of("setupAutonomy", new Habitat([new("field", ["square"], ["soil"]), .. homes.Select(h => new Site(h, ["square"], ["bed-" + h])), new("pond", ["square"], ["water"]),
@@ -73,7 +73,7 @@ internal sealed class StoryVillage
         }
         foreach (var p in all)
         {
-            foreach (string need in new[] { "food", "rest", "purse" }) yield return Step.Of("addNeed", new InitialNeed(p.Name, need, need == "purse" ? 60 : Pick($"{need} {p.Name}", 250, 550)));
+            foreach (string need in new[] { "food", "rest", "purse" }) yield return Step.Of("addNeed", new InitialNeed(p.Name, need, need == "purse" ? Pick($"purse {p.Name}", 1_500, 2_100) : 5 * Pick($"{need} {p.Name}", 250, 550)));
             yield return Step.Of("enrollActor", new Enrollment(p.Name, p.Home, 60) { Discretionary = new(true, Cooldown: 20, DwellTicks: 8) });
         }
         if (Has("social"))
@@ -117,11 +117,7 @@ internal sealed class StoryVillage
                 }
                 if (sold) yield return Bring("shelf-" + good, units);
             }
-            if (at % 50 == 0)
-            {
-                if (!fails || at < Length / 2) yield return Bring("soil", all.Length / 3 + 1);
-                yield return Bring("water", all.Length / 4 + 1);
-            }
+            if (fails && at == Length / 3) yield return Step.Of("reviseHabitat", new HabitatChange(++map, "detach", "field", "soil"));
             if (at % 25 == 0)
                 foreach (string good in new[] { "bread", "fish" })
                 {
@@ -150,8 +146,8 @@ internal sealed class StoryVillage
                     yield return Now("recordTogether", new TogetherReport([.. here.Select(m => m.Name)]));
             foreach (var p in all)
             {
-                int food = StoryGame.Peek(() => game.Session.ReadBehavior(new(p.Name)))?.Levels?.FirstOrDefault(l => l.NeedId == "food")?.Level ?? 600;
-                if (food > 100) hungry.Remove(p.Name);
+                int food = StoryGame.Peek(() => game.Session.ReadBehavior(new(p.Name)))?.Levels?.FirstOrDefault(l => l.NeedId == "food")?.Level ?? 3_000;
+                if (food > 500) hungry.Remove(p.Name);
                 else if (food == 0 && hungry.Add(p.Name) && Has("memory"))
                 {
                     string seen = Id("hunger");
@@ -181,7 +177,7 @@ internal sealed class StoryVillage
             }
         }
 
-        Step Eat(string good, int version, long coins) => Step.Of("defineAction", new ActionRule("eat-" + good, version, good, 1, 3, [new("food", Meal), new("purse", -(int)coins)]));
+        Step Eat(string good, int version, long coins) => Step.Of("defineAction", new ActionRule("eat-" + good, version, good, 1, 3, [new("food", Meal), new("purse", -10 * (int)coins)]));
         Step Bring(string target, int units)
         {
             stock[target] = (stock[target].Revision + 1, stock[target].Good);

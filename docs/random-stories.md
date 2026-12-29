@@ -22,6 +22,7 @@ Without `-- stories` all contract tests run, and these are among them.
 | `STORYMODULE=deliberation` | every world has this module |
 | `STORYWITHOUT=social` | plays the same worlds with and without a module, and prints what's different |
 | `STORYGRID=1` | does that for every module in turn, and only shows what's more than chance. `STORYGRID=social,affect` does it for these |
+| `STORYVILLAGES=quiet` or `failing` | with one of the last two: in villages where everybody lives off something, instead of the made-up worlds |
 
 The same number always gives the same story, on every system. The last line has a digest of all of them, to compare two systems or two runs. It also says in how many stories somebody went without something for long and nothing kept them from looking for it. Only those can show whether people starve beside food.
 
@@ -99,10 +100,27 @@ A small change shifts nearly everything a little, one way or the other. So a fie
 
 A story is made up while its world goes on, so its calls fit that world a bit better than the other one. That alone would show up with some hundreds of worlds. So every other story is made up in the world without the module, and both halves have to go the same way.
 
+Some modules can't go alone, because others build on them. Then the difference could come from one of the others. So there's a second line for these, "by itself": what builds on the module is gone from both worlds, and only the module itself makes the difference.
+
 Two columns are plain counts, without a test for chance. "Used in" says in how many worlds a command of the module worked at least once. If that's only a few, a dot says little. "Act differently" says in how many worlds somebody did something else, or at another time or place.
 
 **What it can't show:**
 - A field is empty if what it counts goes along with the module.
 - The same calls are made with the module and without it. If a game would act differently without the module, that isn't in the table.
-- These worlds are thrown together to find mistakes. Hardly anybody in them lives off something. A dot means that nothing showed up here, not that there's no link.
+- The made-up worlds are thrown together to find mistakes. Hardly anybody in them lives off something. A dot means that nothing showed up here, not that there's no link. The villages below are better for that.
 - If two modules can stand in for each other, switching off one of them shows nothing.
+
+### In villages where everybody lives off something
+
+```bash
+STORYGRID=1 STORYVILLAGES=failing STORIES=100 dotnet run --project tests/HostContract -c Release -- stories
+```
+
+Eight to fourteen people live in a few houses around a square. One of them keeps the shop there, about two thirds of the others farm, and the rest fish. Whatever they bring in goes to the shop, and everybody buys their food there. The game does what a game does: it fills the shelf, sets the price of the day, says who was with whom, and tells people what they've seen. One of them falls out with the shopkeeper after a quarter of the time.
+
+- **`quiet`**: there's enough. Hardly anybody ever has nothing left to eat.
+- **`failing`**: after 200 of the 600 ticks the field is gone. Nobody tells the farmers. The bread runs out, fish gets dear, and from tick 400 on many people have nothing left to eat much of the time.
+
+A part that hardly matters while there's enough can matter a lot when there isn't. So it's worth looking at both.
+
+Here the game goes by what happens in the village, unlike in the made-up worlds. If a module is gone, it does without: with no market it hands the goods over at a fixed price. So there are no calls that only fit one of the two worlds. Only the twelve modules that a village has get a line. `StoryVillage.cs` is the village.
