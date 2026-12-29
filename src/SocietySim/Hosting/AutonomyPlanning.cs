@@ -76,7 +76,9 @@ internal sealed partial class Behavior
     private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, bool includeGoals=false, bool includeRights=false)
     {
         var actor = actors[identity.ActorId];
-        bool careful = includeRights && !includeGoals && hazards.Count > 0 && AnyActiveHazards();
+        bool danger = hazards.Count > 0 && AnyActiveHazards();
+        bool careful = includeRights && !includeGoals && danger;
+        long here = !includeGoals && danger ? CurrentHereHazardScore(mind, known, true) : 0;
         foreach (var liked in routes)
         {
             var route = liked;
@@ -106,16 +108,40 @@ internal sealed partial class Behavior
                         if (p.State!="ready" || p.Version!=rule.Version) continue;
                         rule=Remaining(rule,p.Completed);
                     }
-                    if (!includeGoals && liveRight==null && (KeptForPromise(mind,actor,rule,target,route.Distance,identity,known,routes) || PromiseHelpsSooner(mind,actor,rule,route.Distance,identity,known,routes))) continue;
                     if (target.Available < rule.Units || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
                     if (actor.Avoid is { } avoid && avoid.Until > tick && avoid.TargetId == target.TargetId &&
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
                     if (IsSuppressed(mind, rule.ActionId, rule.Version, target.TargetId)) continue;
                     if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
+                    if (!includeGoals && liveRight==null && mind.Goals != null)
+                    {
+                        int effDist = danger && HelpsAtZero(actor, rule.Effects)
+                            ? FirstAllowedDistance(mind, actor, identity, known, route, target, rule, danger, here)
+                            : route.Distance;
+                        if (KeptForPromise(mind, actor, rule, target, effDist, identity, known, routes, here) ||
+                            PromiseHelpsSooner(mind, actor, rule, effDist, identity, known, routes, here)) continue;
+                    }
                     yield return new(route, target, rule, liveRight?.Family) { InTime = liveRight == null ? null : way => InTimeForRight(identity, rule, target, way, out _) };
                 }
             }
         }
+    }
+
+    private int FirstAllowedDistance(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
+        Route route, SeenTarget target, ActionRule rule, bool danger, long hereHazardScore)
+    {
+        Option? probe = null;
+        using var stormProbe = new PureHazardProbe(this);
+        foreach (var way in Ways(route, mind.Place, known, identity.ActorId, true))
+        {
+            long arrival = tick + way.Distance;
+            if (arrival + rule.Duration > MaxTick) continue;
+            probe ??= new(route, target, rule);
+            long gain = Expected(mind, probe, Score(actor, rule, arrival, way.Distance));
+            if (gain <= 0 || danger && !HazardAllows(way, gain, hereHazardScore)) continue;
+            return way.Distance;
+        }
+        return route.Distance;
     }
 
     // Whether they have a right to the action when they get there this way.
@@ -203,7 +229,7 @@ internal sealed partial class Behavior
         var beam = new List<Option>(32);
         foreach (var option in options)
         {
-            if (tick + option.Route.Distance + option.Rule.Duration > MaxTick) continue;
+            if (!hazardActive && tick + option.Route.Distance + option.Rule.Duration > MaxTick) continue;
             if (beam.Count < 32) beam.Add(option);
             Consider(Alone(option));
         }
@@ -411,17 +437,30 @@ internal sealed partial class Behavior
         if (mind.Goals == null || !actor.Levels.Any(l => Level(l, tick) == 0)) return [];
         var seen = Survey(mind, identity, known, routes);
         if (seen.Soon is { } before && before.Here == hereHazardScore) return before.Needs;
+        using var stormProbe = new PureHazardProbe(this);
         var soon = new HashSet<string>(StringComparer.Ordinal);
         bool danger = hazards.Count > 0 && AnyActiveHazards();
+        bool vary = danger || Journey(identity.ActorId) != null;
         foreach (var o in seen.All)
         {
             var helped = o.Rule.Effects.Where(e => HelpsAtZero(actor, [e])).Select(e => e.NeedId).ToArray();
             if (helped.Length == 0 || NeverWorked(mind, o.Rule, o.Target)) continue;
-            var goals = SoonFor(mind, actor, o.Rule, o.Target.TargetId, o.Route.Distance, identity, leaving: true).ToArray();
-            if (goals.Length == 0) continue;
-            // If they won't go there when the time comes, because of the danger, there's nothing to wait for.
-            if (Score(actor, o.Rule, tick + o.Route.Distance, o.Route.Distance, o.FamilyOverride) > 0 && (!danger || Ways(o.Route, mind.Place, known, identity.ActorId, true)
-                .Any(way => goals.Any(g => HazardAllows(way, WorthThen(mind, actor, g, o, way), hereHazardScore))))) soon.UnionWith(helped);
+            bool ok = false;
+            foreach (var way in Ways(o.Route, mind.Place, known, identity.ActorId, vary))
+            {
+                long there = tick + way.Distance;
+                if (there + o.Rule.Duration > MaxTick ||
+                    Expected(mind, o, Score(actor, o.Rule, there, way.Distance, o.FamilyOverride)) <= 0) continue;
+                if (SoonFor(mind, actor, o.Rule, o.Target.TargetId, way.Distance, identity, leaving: true)
+                    .Any(g => StillToCome(g) is { } opens && Math.Max(opens, there) is var start &&
+                        Fits(g, start, start + o.Rule.Duration, identity) &&
+                        (!danger || HazardAllows(way, WorthThen(mind, actor, g, o, way), hereHazardScore))))
+                {
+                    ok = true;
+                    break;
+                }
+            }
+            if (ok) soon.UnionWith(helped);
         }
         seen.Soon = (hereHazardScore, soon);
         return soon;
@@ -643,7 +682,7 @@ internal sealed partial class Behavior
         var bigger = waitsFor;
         // The best thing for a need can wait for a commitment. Whatever doesn't leave time for that itself still has to be worth more than what waits.
         long waitingNeed = ReferenceEquals(bestForNeeds, plan) ? 0 : bestForNeeds!.Value;
-        var lunch = WaitsFor(mind, actor, identity, known, routes, Later);
+        var lunch = WaitsFor(mind, actor, identity, known, routes, Later, hereHazardScore);
         long waiting = Math.Max(waitingNeed, lunch?.Value ?? 0), all = waiting;
         // A loan that they can bring back in time doesn't have to wait for lunch.
         long HoldsBack(AssetReturnOffer? offer) => offer != null && !KeepsFrom(lunch, offer.Score, offer.Path, (offer.SiteId, tick + offer.Path.Distance + 1), known) ? waitingNeed : all;
@@ -1152,11 +1191,12 @@ internal sealed partial class Behavior
         }
         if (route == null && plan == null && !blockedForShelter)
         {
+            var upcoming = Later();
             // Whoever only waits here until it's calm for long enough stays, unless home isn't any farther from that.
             if (mind.Place != mind.Profile.Home && !staysPut && !soon && !thinking && (waitsFor.Worth == 0 || !StepBack(mind.Profile.Home, waitsFor.Place)))
                 route = routes.Where(r => r.Place == mind.Profile.Home).SelectMany(r => Ways(r, mind.Place, known, id, hazardActive)).FirstOrDefault(r => r.Danger == 0);
             // They can be far from home, or close to where they have to be next. Going home first could make them late.
-            if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
+            if (route != null && upcoming.Any(a => !CanGoHome(a, route, known))) route = null;
             route ??= LeaveForLater();
         }
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
