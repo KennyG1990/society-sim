@@ -57,7 +57,7 @@ internal sealed partial class StoryWriter
         encoding ??= dice.Next(3) switch { 0 => null, 1 => "br1", _ => "br2" };
         string world = Name("world");
         var specs = ModuleCatalog.Describe();
-        Manifest = new(1, world, [.. specs.Where(s => modules.Contains(s.Id)).SelectMany(s => s.Requires).Distinct().Where(r => !specs.Any(s => modules.Contains(s.Id) && s.Owns.Contains(r)))], modules)
+        Manifest = new(1, world, Provides(modules), modules)
         {
             CheckpointEncoding = encoding,
             Compaction = encoding == "br2" ? Policy(modules) : null
@@ -73,6 +73,13 @@ internal sealed partial class StoryWriter
         goods = Several("good", 1, 3);
         actions = Several("action", 2, 5);
         Scenes();
+    }
+
+    /// <summary>What the game has to look after itself, because none of these modules does.</summary>
+    internal static string[] Provides(string[] modules)
+    {
+        var here = ModuleCatalog.Describe().Where(s => modules.Contains(s.Id)).ToArray();
+        return [.. here.SelectMany(s => s.Requires).Distinct().Where(r => !here.Any(s => s.Owns.Contains(r)))];
     }
 
     // A few modules, with everything they build on.
@@ -120,8 +127,10 @@ internal sealed partial class StoryWriter
         {
             Step? step;
             int kind = dice.Next(100);
-            now = game.Lives ? null : clock += dice.Next(0, 3);
-            if (game.Lives && kind < 25) step = Step.Of("advanceAutonomy", new { until = "@now+" + (Often(70) ? 1 : dice.Next(2, 25)), budget = Often(90) ? 512 : dice.Next(1, 5), batch = "@batch", sessionId = execution == "mixed" ? "@session" : null });
+            // Time goes on if it does in the story, even if this is the world without it (#727).
+            bool lives = Manifest.Enable.Contains("behavior");
+            now = lives ? null : clock += dice.Next(0, 3);
+            if (lives && kind < 25) step = Step.Of("advanceAutonomy", new { until = "@now+" + (Often(70) ? 1 : dice.Next(2, 25)), budget = Often(90) ? 512 : dice.Next(1, 5), batch = "@batch", sessionId = execution == "mixed" ? "@session" : null });
             else if (game.Lives && execution != "sim" && kind < 45 && people.FirstOrDefault(p => Waits(game, p)) is { } who) step = execution == "host" ? Step.Of("respondAutonomy", new { actorId = who, token = "@token", success = Often(85), work = Work(MindOf(game, who)) })
                     : Step.Of("respondExecution", new { sessionId = "@session", actorId = who, revision = MindOf(game, who)?.Owner?.Revision ?? 0, token = "@token", success = Often(85), work = Work(MindOf(game, who)) });
             else step = kind < 75 && scenes.Length > 0 ? Scene(game) : null;
