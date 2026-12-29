@@ -755,6 +755,8 @@ internal sealed partial class Behavior
         var times=new OrderTimes();
         Func<Route,bool>? worthTheWay=null;
         int? staying=null;
+        // In their free time they've already decided what to leave for.
+        Appointment? leavesFor = null;
         Dictionary<Appointment,bool>? inTime=null;
         if (assigned)
         {
@@ -1049,9 +1051,9 @@ internal sealed partial class Behavior
             }
         }
         // The later commitment it's time to leave for. One that starts sooner must not make them miss one worth more.
-        bool GivesWay(Appointment a) => Later().Any(b => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId && 
-            !LeavesTimeFor(b, a.Route.Place, Math.Max(tick, LeavesAt(a)) + a.Route.Distance, known, a.Value, actions[a.Rule.ActionId].Duration));
-        Appointment? ToLeaveFor() => Later().OrderByDescending(a => a.Value).FirstOrDefault(a => LeavesAt(a) <= tick && InTimeForOrder(a) && !GivesWay(a));
+        bool ComesBefore(Appointment b, Appointment a) => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId &&
+            !LeavesTimeFor(b, a.Route.Place, Math.Max(tick, LeavesAt(a)) + a.Route.Distance, known, a.Value, actions[a.Rule.ActionId].Duration);
+        Appointment? ToLeaveFor() => leavesFor ?? Later().OrderByDescending(a => a.Value).FirstOrDefault(a => LeavesAt(a) <= tick && InTimeForOrder(a) && !Later().Any(b => ComesBefore(b, a)));
         Route? LeaveForLater()
         {
             if (ToLeaveFor() is { } a)
@@ -1123,13 +1125,14 @@ internal sealed partial class Behavior
         }
         else if (route == null && plan == null && !thinking && IsDiscretionaryEnabled(mind))
         {
-            // Free time ends when they have to leave for something they've promised, and nobody goes where they couldn't get away from in time. What they can't keep anyway is no reason to stay.
-            var kept = Later().Where(a => !GivesWay(a)).ToList();
-            bool InTime(Route way, long stay) => kept.All(a => known.ContainsKey(way.Place)
-                ? Between(way.Place, a, known, 0).Any(back => tick + way.Distance + stay <= LeaveAt(a, way.Place, back, mind.Profile.Home))
-                // They don't know what's there, so they reckon with coming back the same way.
-                : tick + 2L * way.Distance <= LeavesAt(a));
-            if (ToLeaveFor() != null) mind = ClearDiscretionaryForPreemption(mind, "commitment");
+            // Free time ends when they have to leave for something they've promised, and nobody goes where they couldn't get away from in time.
+            // What they give up for something else is no reason to stay. What they give up themselves is no reason to give up something else.
+            var kept = new List<Appointment>();
+            foreach (var a in Later().OrderByDescending(a => a.Value)) if (!kept.Any(b => ComesBefore(b, a))) kept.Add(a);
+            // From a place they don't know yet, they reckon with the road they came on and go on from there on the ways they know.
+            bool InTime(Route way, long stay) => kept.All(a => Between(way.Place, a, known, 0).Any(back => tick + way.Distance + stay <= LeaveAt(a, way.Place, back, mind.Profile.Home)));
+            leavesFor = kept.Find(a => LeavesAt(a) <= tick && InTimeForOrder(a));
+            if (leavesFor != null) mind = ClearDiscretionaryForPreemption(mind, "commitment");
             else
             {
                 long leave = kept.Select(LeavesAt).Append(depart).Min();
