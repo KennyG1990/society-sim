@@ -228,7 +228,8 @@ internal sealed partial class Behavior
             c.Family==old.Rule.Family &&
             c.Start==old.Rule.Start && c.Period==old.Rule.Period && c.End==old.Rule.End),
             "Wrong owner, definition or revision.");
-        if (old==null) goals=MakeRoom(m,goals,1) ?? throw new ArgumentException(CommitmentLimit.Reached(c.ActorId));
+        // A share that comes back while they're still finishing it takes up a place again, like a new one.
+        if (old==null || OnlyFinished(old)) goals=MakeRoom(m,goals,1) ?? throw new ArgumentException(CommitmentLimit.Reached(c.ActorId));
         var next=goals.Where(g=>g!=old).Append(new GoalState(c,old?.Fulfilled,c.ProjectId!=null && old!=null ? old.IssuedTurn : m.Turns)
             {
                 FulfilledAt=old?.FulfilledAt,
@@ -794,14 +795,15 @@ internal sealed partial class Behavior
     private Appointment Open(Commitment c,Route route,long value) => new(c,route,tick,Math.Min(Window(c,tick)+(c.End-c.Start),GoalHorizonEnd(c))-actions[c.ActionId].Duration,value,false);
 
     // Everything somebody has taken on besides work for a group: what they could do now, what they've only been told about or have to look for first, and what comes later.
-    private sealed class Promises(string place,string home,Func<IEnumerable<Appointment>> everything)
+    private sealed class Promises(string place,string home,Func<IEnumerable<Appointment>> everything,Func<Commitment,bool> knowsPlace)
     {
         internal readonly string Place=place;
         internal readonly string Home=home;
+        internal bool KnowsPlace(Commitment rule) => knowsPlace(rule);
         private Appointment[]? all;
         internal Appointment[] All => all??=[.. everything().Where(a=>a.Rule.ProjectId==null)];
-        // Whether they'd begin a share that opens later.
-        internal readonly Dictionary<Appointment,bool> Later=new(ReferenceEqualityComparer.Instance);
+        // Whether they'd begin a share that opens later: as things are now, and whether they still might once it opens.
+        internal readonly Dictionary<Appointment,(bool Now,bool Then)> Later=new(ReferenceEqualityComparer.Instance);
     }
 
     // Only for those who have work for a group. Everybody else decides without it.
@@ -835,7 +837,7 @@ internal sealed partial class Behavior
                         yield return new(g.Rule,home,start,start,Score(actor,rule,start,0,g.Rule.Family)+g.Rule.Importance*100L-g.Rule.EstimatedCost,false);
                 }
         }
-        return new(m.Place,m.Profile.Home,Everything);
+        return new(m.Place,m.Profile.Home,Everything,rule=>KnowsPlaceFor(m,rule,known,routes));
     }
 
     // They won't follow a lead either if a share for their group comes first. Then it doesn't keep them from anything.
@@ -873,14 +875,22 @@ internal sealed partial class Behavior
     private bool MayBegin(Appointment share,Promises? promised,Dictionary<string,Sighting> known)
     {
         if (share.Rule.ProjectId==null || promised==null) return true;
-        if (share.Start<=tick) return Begins(share,promised,known);
-        if (!promised.Later.TryGetValue(share,out bool begins)) promised.Later.Add(share,begins=Begins(share,promised,known));
+        return share.Start<=tick ? Begins(share,promised,known).Now : BeginsLater(share,promised,known).Now;
+    }
+
+    // If it would only cost them something that they'd have to look for first, they may still begin it once it opens, because nobody knows how that turns out.
+    private bool MayBeginThen(Appointment share,Promises? promised,Dictionary<string,Sighting> known) =>
+        share.Rule.ProjectId==null || promised==null || (share.Start<=tick ? Begins(share,promised,known) : BeginsLater(share,promised,known)).Then;
+
+    private (bool Now,bool Then) BeginsLater(Appointment share,Promises promised,Dictionary<string,Sighting> known)
+    {
+        if (!promised.Later.TryGetValue(share,out var begins)) promised.Later.Add(share,begins=Begins(share,promised,known));
         return begins;
     }
 
-    private bool Begins(Appointment share,Promises promised,Dictionary<string,Sighting> known)
+    private (bool Now,bool Then) Begins(Appointment share,Promises promised,Dictionary<string,Sighting> known)
     {
-        if (promised.All.Length==0) return true;
+        if (promised.All.Length==0) return (true,true);
         long done=Math.Max(share.Start,Math.Max(tick,LeaveAt(share,promised.Place,share.Route.Distance,promised.Home))+share.Route.Distance)+actions[share.Rule.ActionId].Duration;
         // Only the next ones matter, and nothing small must hide an agreement. What they could do without the share has to work out after it as well, even if they'd rather do something else by then.
         var next=promised.All.GroupBy(a=>a.Rule.GoalId,StringComparer.Ordinal).OrderBy(g=>g.Min(a=>a.Latest)).ThenBy(g=>g.Key,StringComparer.Ordinal)
@@ -890,8 +900,9 @@ internal sealed partial class Behavior
         foreach (string? less in next.Select(g=>(string?)g.Key).Append(null))
             still.IntersectWith(GetsDone(promised,all,share.Route.Place,done,known,less).Select(a=>a.What.Rule.GoalId));
         var lost=GetsDone(promised,all,promised.Place,tick,known).Where(a=>!still.Contains(a.What.Rule.GoalId)).ToArray();
-        return lost.Length==0 || lost.All(a=>a.What.Rule.ProposalId==null && a.What.Value<share.Value) &&
+        bool now=lost.Length==0 || lost.All(a=>a.What.Rule.ProposalId==null && a.What.Value<share.Value) &&
             !Between(lost[^1].What.Route.Place,share,known,share.Value).Any(back=>lost[^1].Done+back<=share.Latest);
+        return (now,now || lost.All(a=>!promised.KnowsPlace(a.What.Rule)));
     }
 
     // They won't miss any later one that comes first.

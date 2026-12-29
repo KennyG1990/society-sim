@@ -343,6 +343,81 @@ internal static class GroupWorkContract
         }
     }
 
+    // The south no longer needs M0, who's still in the middle of a share for it, and the north takes them on. Then the south wants them back. If that would be one too many, it has to wait. Otherwise the world couldn't be saved and opened again.
+    private static void WantedBack(string directory)
+    {
+        foreach (string execution in new[] { "sim", "host" }) foreach (int own in new[] { 30, 31 }) foreach (int wait in new[] { 1, 2, 6 })
+        {
+            string name = $"{execution}, {own} of the game's own, back after {wait}";
+            using var camp = new Camp(Path.Combine(directory, $"back-{execution}-{own}-{wait}.sim"), 1, meals: 9, places: 0, execution: execution) { Watches = true };
+            Require(camp.Game.BindActor(new("m0", "m0", "person", Affiliations: [North, "south"], ExpectedRevision: 1)), "Setup: two groups.");
+            foreach (var (target, resource) in new[] { ("plot-camp", "plot"), ("wood-camp", "wood") }) { camp.Game.SupplyTarget(new(target, resource, 900, 1)); camp.Attach("camp", target); }
+            camp.Game.DefineAction(new("build", 1, "plot", 1, 12, [new("use", 1)]));
+            for (int i = 0; i < own; i++) Require(camp.Game.SetCommitment(new("m0", $"job{i}", "guild", 1, "nap", 1_000 + i * 10, 1_005 + i * 10, 1, "bed-camp")), "Setup: a full agenda.");
+            foreach (var (group, lack, what, action, target) in new[] { ("south", "rest", "places", "build", "plot-camp"), (North, "food", "meals", "pick", "wood-camp") })
+                Require(camp.Game.SetGroupPlan(new(group, 1, "camp", [new(lack, what, 60) { Enough = 9 }]) { Stay = 0 }) && camp.Game.OfferProject(new(group, "work", 1, [lack]) { ActionId = action, TargetId = target, Within = 20 }), "Setup: work for both.");
+            string[] Active() => [.. camp.Game.ReadAutonomy(new("m0")).Actor!.Goals!.Where(g => g.Rule.ProjectId != null && g.Rule.Active).Select(g => g.Rule.Authority).Order(StringComparer.Ordinal)];
+            camp.To(5); while (camp.Game.ReadAutonomy(new("m0")).Actor!.Step?.ActionId != "build") camp.To(camp.Now + 1);
+            Require(Active() is ["south"], $"Setup: M0 builds. {name}: {string.Join(", ", Active())}");
+            camp.Count("places", 9); camp.Count("meals", 0); camp.To(camp.Now + wait);
+            Require(Active() is [North] && camp.Game.ReadAutonomy(new("m0")).Actor!.Step?.ActionId == "build", $"Setup: M0 finishes it, and then works for the north. {name}: {string.Join(", ", Active())}");
+            camp.Count("places", 0);
+            for (int i = 0; i < 30; i++)
+            {
+                camp.To(camp.Now + 1).Reopen();
+                Require(own == 30 ? Active() is [North, "south"] : Active() is [North], $"{name}, {camp.Now}: {string.Join(", ", Active())}");
+            }
+            // As soon as the north has enough, there's room for the south.
+            camp.Count("meals", 9); for (int i = 0; i < 20; i++) camp.To(camp.Now + 1).Reopen();
+            Require(Active() is ["south"], $"{name}, at last: {string.Join(", ", Active())}");
+        }
+    }
+
+    // M0 is at the lake, where they like to be, and has given their word to do something there later. A share for the group at home would keep them too long for that. So they don't go home for it only to find that they may not begin.
+    private static void StaysAtTheLake(string directory)
+    {
+        foreach (int start in new[] { 168, 170 })
+        {
+            using var camp = new Camp(Path.Combine(directory, $"stays-{start}.sim"), 0, meals: 6, places: 0) { Watches = true };
+            camp.Road("camp", "lake", 3); camp.Tag("lake", "plaza"); camp.Game.DefineNeed(new("fun", 100, 0));
+            foreach (string who in new[] { "m0", "m1" })
+            {
+                camp.Game.BindActor(new(who, who, "person", Affiliations: [North])); camp.Game.AddNeed(new(who, "use", 100)); camp.Game.AddNeed(new(who, "fun", 90));
+                camp.Game.EnrollActor(new(who, "camp") { Discretionary = who == "m0" ? new(true, Cooldown: 1, DwellTicks: 9, SocialWeight: 0, GatheringWeight: 100, SelfMaintenanceWeight: 0, GatheringTags: ["plaza"]) : null });
+            }
+            camp.Game.DefineAction(new("watch", 1, "bed", 1, 3, [new("fun", 10)]) { AgreementOnly = true }); camp.Game.DefineAction(new("build", 1, "plot", 1, 13, [new("use", 1)]));
+            foreach (var (target, resource, site) in new[] { ("bed-lake", "bed", "lake"), ("plot-camp", "plot", "camp") }) { camp.Game.SupplyTarget(new(target, resource, 900, 1)); camp.Attach(site, target); }
+            Require(camp.Game.SetCommitment(new("m0", "look", "guild", 1, "pick", 0, 25, 100, "wood-lake")) && camp.Game.SetGroupPlan(FoodAndRest(importance: 80)), "Setup: M0 has been at the lake.");
+            camp.To(60).Offer("build", 1, "rest", "build", "plot-camp", within: 36);
+            string goal = "";
+            while (goal == "") { camp.To(camp.Now + 1); if (camp.Now > start - 40 && camp.Game.ReadAutonomy(new("m0")).Actor!.Step == null) goal = camp.Agree("m0", "m1", new("t", "watch", 1, "bed-lake", start, start + 13)); }
+            while (camp.Now < start + 10) { camp.To(camp.Now + 1); using var saved = EngineSession.OpenFromBytes(camp.Manifest, camp.Game.ExportCheckpointBytes()); }
+            var log = camp.Log.Where(e => e.ActorId == "m0" && e.Kind is "arrived" or "completed" && e.Tick > 140).Select(e => (e.Tick, What: e.Kind == "arrived" ? e.SiteId : e.Step!.ActionId!)).ToArray();
+            Require(log.Take(5).Select(e => e.What).SequenceEqual(["build", "lake", "camp", "lake", "watch"]) && log[4].Tick <= start + 5, $"From {start}: {string.Join(" ", log)}");
+        }
+    }
+
+    // M0 is at the lake in their free time. There's something to do later at a place that they'd have to look for, so they don't know whether they may begin the next share at home. They leave the lake for it all the same, and their time there is over then. In every moment the world can be saved and opened again.
+    private static void LeavesTheLake(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "leaves.sim"), 0, meals: 6, places: 0) { Watches = true };
+        camp.Road("camp", "lake", 3); camp.Road("camp", "hill", 5); camp.Tag("lake", "plaza");
+        camp.Game.BindActor(new("m0", "m0", "person", Affiliations: [North])); camp.Game.AddNeed(new("m0", "use", 100));
+        camp.Game.EnrollActor(new("m0", "camp") { Discretionary = new(true, Cooldown: 1, DwellTicks: 9, SocialWeight: 0, GatheringWeight: 100, SelfMaintenanceWeight: 0, GatheringTags: ["plaza"]) });
+        camp.Game.DefineResource(new("tree", 1_000)); camp.Game.DefineAction(new("chop", 1, "tree", 1, 3, [new("use", 1)])); camp.Game.DefineAction(new("build", 1, "plot", 1, 13, [new("use", 1)]));
+        foreach (var (target, resource, site) in new[] { ("tree-hill", "tree", "hill"), ("plot-camp", "plot", "camp") }) { camp.Game.SupplyTarget(new(target, resource, 900, 1)); camp.Attach(site, target); }
+        Require(camp.Game.SetCommitment(new("m0", "look", "guild", 1, "pick", 0, 25, 100, "wood-lake")) && camp.Game.SetGroupPlan(FoodAndRest(importance: 80)) && camp.Game.SetCommitment(new("m0", "tree", "guild", 1, "chop", 100, 112, 50, "tree-hill")), "Setup: a tree somewhere.");
+        camp.To(44).Offer("build", 1, "rest", "build", "plot-camp", within: 24);
+        int leaves = 0;
+        while (camp.Now < 130)
+        {
+            bool visits = camp.Game.ReadAutonomy(new("m0")).Actor is { Place: "lake", Step: null, Discretionary.Active: not null };
+            camp.To(camp.Now + 1); using var saved = EngineSession.OpenFromBytes(camp.Manifest, camp.Game.ExportCheckpointBytes());
+            if (visits && camp.Game.ReadAutonomy(new("m0")).Actor is { Step.Destination: "camp" } m0) { leaves++; Require(m0.Discretionary!.Active == null, $"{camp.Now}: M0's visit goes on while they walk home. {Text(m0)}"); }
+        }
+        Require(leaves > 0, "M0 leaves the lake.");
+    }
+
     // Whoever worked on the last project has room for the next one at once, although their agenda was full. So it's the first of the two who gets it, and not whoever happened to have room.
     private static void WhoHasRoom(string directory)
     {
@@ -617,7 +692,9 @@ internal static class GroupWorkContract
             if (busy) Require(camp.Game.SetCommitment(new("m0", "sew", "guild", 1, "sew", 50, 56, 100, "bed-camp")), "Setup: busy until then.");
             Require(camp.Game.SetGroupPlan(FoodAndRest(importance: 80)), "Setup: a plan.");
             camp.To(busy ? 40 : 59).Offer("build", 1, "rest", "raise", "plot-camp", within: within);
-            var log = camp.To(end + 20).Log.Where(e => e.Kind == "completed" && e.Step?.ActionId != null).ToArray();
+            // They can be saved and opened again in every moment, also when they leave their free time for something that they may not begin yet.
+            while (camp.Now < end + 20) { camp.To(camp.Now + 1); using var saved = EngineSession.OpenFromBytes(camp.Manifest, camp.Game.ExportCheckpointBytes()); }
+            var log = camp.Log.Where(e => e.Kind == "completed" && e.Step?.ActionId != null).ToArray();
             int shares = log.Count(e => e.Step!.ActionId == "raise"), all = (int)((end + 20 - (busy ? 40 : 59)) / within);
             if (!log.Any(e => e.Step!.ActionId == "chop") || shares < all) wrong.Add($"free time {free}, {far} away, {start} to {end}, the lake {lake}: {shares} of {all} shares, {string.Join(", ", log.Select(e => $"{e.Tick} {e.Step!.ActionId}"))}");
         }
@@ -989,7 +1066,7 @@ internal static class GroupWorkContract
         AnotherOffer(directory);
         WrongCalls(directory);
         TooBusy(directory);
-        FullAgenda(directory); WhoHasRoom(directory); TheOtherGroupAsks(directory);
+        FullAgenda(directory); WantedBack(directory); WhoHasRoom(directory); TheOtherGroupAsks(directory);
         WithTheTag(directory);
         MoreImportant(directory);
         WhoCan(directory);
@@ -999,7 +1076,7 @@ internal static class GroupWorkContract
         TheirWordFirst(directory);
         WordFarAway(directory);
         NotInVain(directory);
-        LooksFirst(directory);
+        LooksFirst(directory); StaysAtTheLake(directory); LeavesTheLake(directory);
         NothingIsLost(directory);
         AllTogether(directory);
         WorkSomewhere(directory);
