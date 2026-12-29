@@ -390,7 +390,7 @@ internal static class StandoffsContract
     }
 
     /// <summary>One fire close to where they live, and another one further away. Five go to a fire in their free time. Ben sits at the one close by.</summary>
-    private static EngineSession Hearth(string slot, int? weight, string? encoding = null, bool fresh = true)
+    private static EngineSession Hearth(string slot, int? weight, string? encoding = null, bool fresh = true, string boss = Ben, int crowd = 0)
     {
         var game = EngineSession.Connect(new(1, "camp", Provides, ["identity", "social", "behavior"]) { CheckpointEncoding = encoding }, slot);
         if (!fresh) return game;
@@ -398,20 +398,22 @@ internal static class StandoffsContract
         game.DefineResource(new("wood", 1_000_000)); game.DefineAction(new("fetch", 1, "wood", 1, 3, [new("calm", 1)])); game.SupplyTarget(new("logs", "wood", 900_000, 1));
         game.DefineNeed(new("sleep", 1_500, 1)); game.DefineResource(new("bed", 1_000_000)); game.DefineAction(new("sleep", 1, "bed", 1, 400, [new("sleep", 1_400)])); game.SupplyTarget(new("beds", "bed", 900_000, 1));
         game.SetupAutonomy(new([new("home", ["hearth", "path"], ["beds"]), new("hearth", ["home"], []) { Tags = ["fire"] }, new("path", ["home", "wood"], []), new("wood", ["path", "far"], []), new("far", ["wood", "gate"], ["logs"]) { Tags = ["fire"] }, new("gate", ["far"], ["gate"])], Execution: "mixed", Retention: 3 * 1_440));
-        foreach (string who in new[] { Ben, "p1", "p2", "p3", "p4", "p5" })
+        // The crowd only sleeps in the same house.
+        for (int i = 0; i < crowd; i++) { game.BindActor(new($"n{i:00}", $"n{i:00}", "person")); game.AddNeed(new($"n{i:00}", "calm", 90)); game.EnrollActor(new($"n{i:00}", "home", 25)); }
+        foreach (string who in new[] { boss, "p1", "p2", "p3", "p4", "p5" })
         {
             game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "calm", 90));
-            game.EnrollActor(new(who, who == Ben ? "hearth" : "home", 25) { Discretionary = new(who != Ben, Cooldown: 30, DwellTicks: 30, SocialWeight: 0, GatheringWeight: 100, SelfMaintenanceWeight: 0, AllowExplore: true, GatheringTags: ["fire"]) { StandoffWeight = weight } });
-            if (who != Ben) game.AddNeed(new(who, "sleep", 1_400));
+            game.EnrollActor(new(who, who == boss ? "hearth" : "home", 25) { Discretionary = new(who != boss, Cooldown: 30, DwellTicks: 30, SocialWeight: 0, GatheringWeight: 100, SelfMaintenanceWeight: 0, AllowExplore: true, GatheringTags: ["fire"]) { StandoffWeight = weight } });
+            if (who != boss) game.AddNeed(new(who, "sleep", 1_400));
             // They have something to do at the other one once, so they know it.
-            if (who != Ben) Require(game.SetCommitment(new(who, "wood", "camp", 1, "fetch", 1_000, 1_300, 90, "logs")), "Setup: something to do there.");
+            if (who != boss) Require(game.SetCommitment(new(who, "wood", "camp", 1, "fetch", 1_000, 1_300, 90, "logs")), "Setup: something to do there.");
         }
         Require(game.SetStandoffRules(new(1) { Fade = 144 }), "Setup: rules.");
         return game;
     }
 
     /// <summary>How long they're at each fire until then, all five together.</summary>
-    private static (int Hearth, int Far) Fire(EngineSession game, long until, bool scared = false)
+    private static (int Hearth, int Far) Fire(EngineSession game, long until, bool scared = false, string boss = Ben)
     {
         int hearth = 0, far = 0; string session = game.ReadExecution(new()).SessionId;
         for (var view = game.ReadAutonomy(new()); view.Tick < until; view = game.ReadAutonomy(new()))
@@ -422,7 +424,7 @@ internal static class StandoffsContract
                 var one = game.ReadAutonomy(new($"p{i}")).Actor!;
                 if (one.Step is { ActionId: null }) continue;
                 hearth += one.Place == "hearth" ? 1 : 0; far += one.Place == "far" ? 1 : 0;
-                if (scared && one.Place == "hearth" && view.Tick % 100 == 0) game.RecordStandoff(new(Ben, $"p{i}", "won"));
+                if (scared && one.Place == "hearth" && view.Tick % 100 == 0) game.RecordStandoff(new(boss, $"p{i}", "won"));
             }
         }
         return (hearth, far);
@@ -432,21 +434,72 @@ internal static class StandoffsContract
     private static void WhenTheyLeave(string directory)
     {
         const int Day = 1_440;
-        foreach (string how in new[] { "gone", "elsewhere", "stays", "off" })
+        foreach (string how in new[] { "elsewhere", "stays", "off" })
         {
             using var game = Hearth(Path.Combine(directory, $"leave-{how}.sim"), how == "off" ? null : 200);
             var calm = Fire(game, 2 * Day); Fire(game, 3 * Day, scared: true); var wary = Fire(game, 4 * Day);
-            if (how == "gone")
-            {
-                var ben = game.ReadExecution(new(Ben));
-                Require(game.SetExecutor(new(ben.SessionId, Ben, "host", 1, ben.Batch, ben.Turns!.Value)) && game.RetireActor(new("camp", "gone", Ben, 1, 1, ben.Tick, "left", ben.SessionId)), "Setup: Ben leaves.");
-            }
             if (how == "elsewhere") Require(game.SetCommitment(new(Ben, "guard", "camp", 1, "guard", 4 * Day, 12 * Day, 90, "gate")), "Setup: Ben goes to the gate.");
             var after = Enumerable.Range(5, 4).Select(d => Fire(game, d * Day)).ToArray();
             string all = $"{how}: {calm}, then {wary}, and after that {string.Join(" ", after)}";
             Require(calm is { Hearth: > 300, Far: 0 } && (how == "off" ? wary is { Hearth: > 200, Far: 0 } : wary is { Hearth: 0, Far: > 200 }), all);
             // They don't know at once that he isn't there any more. By the third day they're back.
             Require(how switch { "stays" => after.All(d => d is { Hearth: 0, Far: > 200 }), "off" => after.All(d => d is { Hearth: > 200, Far: 0 }), _ => after[0].Hearth < after[0].Far && after[2..].All(d => d is { Hearth: > 200, Far: 0 }) }, all);
+        }
+    }
+
+    // However many others there are around, and whatever anybody is called, they don't forget where they've last seen the one who always has his way.
+    private static void InACrowd(string directory)
+    {
+        const int Day = 1_440;
+        foreach (var (boss, crowd) in new[] { ("ben", 0), ("ben", 16), ("ben", 30), ("a", 30), ("zed", 30) })
+        {
+            using var game = Hearth(Path.Combine(directory, $"crowd-{boss}-{crowd}.sim"), 200, boss: boss, crowd: crowd);
+            Fire(game, 2 * Day, boss: boss); Fire(game, 3 * Day, scared: true, boss); var wary = Fire(game, 5 * Day, boss: boss);
+            Require(wary is { Hearth: 0, Far: > 400 }, $"{boss}, {crowd} others in the house: {wary}");
+        }
+        // More than 16 are where they are now, and each of them has his way there. They remember all of them, and nobody else is crowded out.
+        string before; string slot = Path.Combine(directory, "crowd-many.sim");
+        using (var many = Hearth(slot, 200, crowd: 40))
+        {
+            many.AdvanceAutonomy(new(5, 512, 1) { SessionId = many.ReadExecution(new()).SessionId });
+            string[] strong = [.. Enumerable.Range(0, 20).Select(i => $"n{i:00}")];
+            foreach (string who in strong) many.RecordStandoff(new(who, "p1", "won"));
+            var seen = many.DiscretionaryStatus(new("p1")).Actors.Single().SeenPeers;
+            Require(seen.Length == 36 && strong.All(who => seen.Any(p => p.ActorId == who && p.SiteId == "home" && p.Tick == 5)), Text(seen));
+            before = Text(many.DiscretionaryStatus(new("p1"))); many.Save();
+        }
+        using var opened = Hearth(slot, 200, fresh: false);
+        Require(Text(opened.DiscretionaryStatus(new("p1"))) == before, "The same after opening.");
+    }
+
+    // Whoever dies is forgotten, also if the module is off just then. And nobody can leave for good while it's off and somebody still remembers them.
+    private static void WhoeverDies(string directory)
+    {
+        foreach (bool off in new[] { false, true })
+        {
+            string slot = Path.Combine(directory, $"dies-{off}.sim");
+            HostManifest all = new(1, "camp", Provides, ["identity", "social", "behavior"]), less = all with { Enable = ["identity", "behavior"] };
+            string remembers;
+            using (var game = Hearth(slot, 200))
+            {
+                game.AdvanceAutonomy(new(5, 512, 1) { SessionId = game.ReadExecution(new()).SessionId });
+                Require(game.RecordStandoff(new("p1", "p2", "won") { Watching = ["p3"] }) && game.RecordStandoff(new("p3", "p1", "lost")), "Setup: they have it out.");
+                Require(game.StandoffStatus(new("p2")).With.Any(w => w.Other == "p1") && game.StandoffStatus(new("p3")).With.Length == 2, "Setup: they remember.");
+                if (off)
+                {
+                    game.Configure(less);
+                    var p4 = game.ReadExecution(new("p4"));
+                    Require(game.SetExecutor(new(p4.SessionId, "p4", "host", 1, p4.Batch, p4.Turns!.Value)), "Setup: the game moves P4.");
+                    string before = Text(game.ReadAutonomy(new("p4")));
+                    Require(Refused(() => game.RetireActor(new("camp", "gone", "p4", 1, 1, p4.Tick, "left", p4.SessionId))).Contains("Restore social context", StringComparison.Ordinal) && before == Text(game.ReadAutonomy(new("p4"))), "Not while it's off.");
+                }
+                Require(game.RecordLifecycle(new("born", 0, "p1", "seed", Stage: "adult")) && game.RecordLifecycle(new("death", 5, "p1", "death")), "Setup: P1 dies.");
+                if (off) game.Configure(all);
+                Require(game.StandoffStatus(new("p2")).With.Length == 0 && game.StandoffStatus(new("p3")).With.Single().Other == "p2", $"Off {off}: {Text(game.StandoffStatus(new("p2")))} {Text(game.StandoffStatus(new("p3")))}");
+                remembers = Text(game.StandoffStatus(new("p3"))); game.Save();
+            }
+            using var opened = EngineSession.Connect(all, slot);
+            Require(Text(opened.StandoffStatus(new("p3"))) == remembers, "The same after opening.");
         }
     }
 
@@ -616,7 +669,7 @@ internal static class StandoffsContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { TheyLearn, ItFades, ToTheTick, EachForThemselves, WhatTheyWouldDo, Characters, AnOrderComesAbout, Newcomers, WhereTheyGo, HowMuchItCounts, RightHere, WhenTheyLeave, AnyStep, WithoutRules, WrongCalls, AroundIt, BrokenSaves }) scene(directory);
+        foreach (var scene in new[] { TheyLearn, ItFades, ToTheTick, EachForThemselves, WhatTheyWouldDo, Characters, AnOrderComesAbout, Newcomers, WhereTheyGo, HowMuchItCounts, RightHere, WhenTheyLeave, InACrowd, WhoeverDies, AnyStep, WithoutRules, WrongCalls, AroundIt, BrokenSaves }) scene(directory);
         Console.WriteLine("PASS: #667 who gives way to whom");
     }
 }

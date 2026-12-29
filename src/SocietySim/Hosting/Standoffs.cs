@@ -71,6 +71,7 @@ public sealed partial class EngineSession
         if (report.Outcome is not ("gaveWay" or "won" or "lost")) throw new ArgumentException("outcome is gaveWay, won or lost.");
         CheckTogether(who, at, network);
         network.HadItOut(report, at);
+        behavior?.SeesTheOthers(who);
         behavior?.ShareNews(who);
         return RecordApplied(true, at, "social", "standoff", actorId: report.ActorId, otherActorId: report.Other, referenceId: report.Outcome);
     }
@@ -169,6 +170,10 @@ internal sealed partial class Social
     /// <summary>How it goes between two, in points.</summary>
     internal int WayWith(string who, string other, long at) => StandoffRules == null ? 0 : WayAt(who, other, at) / 100;
 
+    /// <summary>All those they give way to, by at least a point.</summary>
+    internal HashSet<string>? GivesWayTo(string who, long at) => StandoffRules != null && ways.TryGetValue(who, out var map)
+        ? map.Values.Where(w => w.Value <= -100 && UpTo(w, at).Value <= -100).Select(w => w.Other).ToHashSet(StringComparer.Ordinal) : null;
+
     internal void HadItOut(StandoffReport r, long at)
     {
         var rules = StandoffRules!;
@@ -191,8 +196,8 @@ internal sealed partial class Social
         Tick = lastStandoff = Math.Max(Tick, at);
     }
 
-    // Whoever has left doesn't come back.
-    private void ForgetStandoffs(string who)
+    // Whoever has left or died doesn't come back.
+    internal void ForgetStandoffs(string who)
     {
         ways.Remove(who); bold.Remove(who);
         foreach (var map in ways.Values) map.Remove(who);
@@ -204,7 +209,7 @@ internal sealed partial class Social
         var old = WayOf(who, other) is { } w ? UpTo(w, at) : new(who, other, 0, 0, 0, at);
         int value = old.Value + (int)((long)(to - old.Value) * part / Full);
         if (!ways.TryGetValue(who, out var map)) ways.Add(who, map = new(StringComparer.Ordinal));
-        map[other] = old with { Value = value, Rest = value == 0 ? 0 : old.Rest, Times = old.Times + (met ? 1 : 0) };
+        map[other] = old with { Value = value, Rest = value == 0 ? 0 : old.Rest, Times = met && old.Times < int.MaxValue ? old.Times + 1 : old.Times };
     }
 
     private void Bolder(string who, int by, int most, long at)

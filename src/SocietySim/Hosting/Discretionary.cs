@@ -293,15 +293,24 @@ internal sealed partial class Behavior
         string actorId = mind.Profile.ActorId;
         var current = mind.Discretionary!;
         var local = occupants?.GetValueOrDefault(mind.Place);
+        // Where they've last seen those they give way to, they never forget because of others. Otherwise it would depend on names who's still remembered in a crowd.
+        var wary = current.Policy.StandoffWeight > 0 ? society?.GivesWayTo(actorId, tick) : null;
+        Mind Seen(IEnumerable<PeerSighting> others)
+        {
+            PeerSighting? Where(string peer) => local?.Contains(peer) == true && IsVisiblePeer(actorId, peer) ? new(peer, mind.Place, tick)
+                : current.SeenPeers?.FirstOrDefault(s => s.ActorId == peer && s.SiteId != mind.Place && tick - s.Tick < World.Retention);
+            PeerSighting[] all = [.. others.Concat((wary ?? []).Select(Where).OfType<PeerSighting>()).OrderBy(x => x.ActorId, StringComparer.Ordinal)];
+            return mind with { Discretionary = current with { SeenPeers = all.Length == 0 ? null : all } };
+        }
         if (local?.Count > MaxSeenPeers && current.SeenPeers?.Any(p => p.Tick >= tick && p.SiteId != mind.Place) != true)
         {
             // Those here are seen now, which beats every older sighting. So the first of them in ID order fill the list.
             var first = new List<PeerSighting>(MaxSeenPeers);
             foreach (string peerId in local)
             {
-                if (!IsVisiblePeer(actorId, peerId)) continue;
+                if (!IsVisiblePeer(actorId, peerId) || wary?.Contains(peerId) == true) continue;
                 first.Add(new(peerId, mind.Place, tick));
-                if (first.Count == MaxSeenPeers) return mind with { Discretionary = current with { SeenPeers = [.. first] } };
+                if (first.Count == MaxSeenPeers) return Seen(first);
             }
         }
         var byPeer = new Dictionary<string, PeerSighting>(StringComparer.Ordinal);
@@ -318,14 +327,18 @@ internal sealed partial class Behavior
             foreach (string peerId in local)
                 if (IsVisiblePeer(actorId, peerId)) byPeer[peerId] = new(peerId, mind.Place, tick);
         }
-        var nextSeen = byPeer.Values
+        return Seen(byPeer.Values
+            .Where(x => wary?.Contains(x.ActorId) != true)
             .OrderByDescending(x => x.Tick)
             .ThenBy(x => x.ActorId, StringComparer.Ordinal)
-            .Take(MaxSeenPeers)
-            .OrderBy(x => x.ActorId, StringComparer.Ordinal)
-            .ToArray();
-        var nextState = current with { SeenPeers = nextSeen.Length == 0 ? null : nextSeen };
-        return mind with { Discretionary = nextState };
+            .Take(MaxSeenPeers));
+    }
+
+    // They've just had it out, or have watched. Whoever gives way to one of the others from now on knows where that was.
+    internal void SeesTheOthers(string[] people)
+    {
+        foreach (string who in people)
+            if (minds.TryGetValue(who, out var m) && m.RetiredAt == null && m.Discretionary?.Policy.StandoffWeight > 0) minds[who] = UpdateSeenPeers(m);
     }
 
     private bool IsVisiblePeer(string actorId, string peerId) =>
@@ -1343,10 +1356,8 @@ internal sealed partial class Behavior
     // Those they give way to, where they see them now or have seen them last.
     private List<(string Peer, string Site, int Way)> WaryOf(string id, Mind mind, DiscretionaryState state)
     {
-        // What they've seen has just been brought up to date. It has room for some of those here only, so they look around for them.
-        var here = (occupants?.GetValueOrDefault(mind.Place) ?? []).Where(peer => IsVisiblePeer(id, peer)).Select(peer => (Peer: peer, Site: mind.Place));
-        return [.. (state.SeenPeers ?? []).Where(s => s.SiteId != mind.Place).Select(s => (Peer: s.ActorId, Site: s.SiteId)).Concat(here)
-            .Select(p => (p.Peer, p.Site, Way: society!.WayWith(id, p.Peer, tick))).Where(p => p.Way < 0)];
+        // What they've seen has just been brought up to date.
+        return [.. (state.SeenPeers ?? []).Select(s => (Peer: s.ActorId, Site: s.SiteId, Way: society!.WayWith(id, s.ActorId, tick))).Where(p => p.Way < 0)];
     }
 
     private IEnumerable<Option> DiscretionaryOptions(
@@ -1500,7 +1511,8 @@ internal sealed partial class Behavior
             ModuleCatalog.CheckId(d.LastPreemptReason, "reason");
         if (d.SeenPeers != null)
         {
-            Require(d.SeenPeers.Length is > 0 and <= MaxSeenPeers, "Invalid saved seenPeers length.");
+            // Those they give way to come on top of the others, so there's no fixed limit. Nobody is in it twice.
+            Require(d.SeenPeers.Length > 0, "Invalid saved seenPeers length.");
             string? prev = null;
             foreach (var ps in d.SeenPeers)
             {

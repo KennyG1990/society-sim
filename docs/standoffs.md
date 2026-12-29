@@ -91,7 +91,11 @@ Somebody insists as often as not if `nerve` and two fifths of `way` make 75 toge
 
 In [their free time](autonomy-rules.md) people can take it into account, if you set `standoffWeight` in their policy. It says how many percent of `way` count, from 0 to 1000, and it's 0 if left out. Then they'd rather visit somebody who gives way to them, and keep away from places where they've last seen somebody to whom they give way.
 
-They go by what they know. In our test village five people went to the fire close to their homes. Then somebody there always had his way, and with a weight of 200 they went to another one further away. When he had left, they still did for two days. On the third day all of them were back.
+They go by what they know. However many others there are around, they don't forget where they've last seen somebody to whom they give way. How long they remember that is up to `retention` in `setupAutonomy`, and it should be longer than they stay away from the place in between. With the 100 ticks that it is if left out, somebody who sleeps through the night no longer knows in the morning who was at the fire.
+
+In our test village a day has 1,440 ticks, and they remember for three days. Five people went to the fire close to their homes. Then somebody there always had his way, and with a weight of 200 they went to another one further away. When he had something to do elsewhere, they still did for two days. On the third day all of them were back.
+
+Whoever leaves for good or dies is forgotten by all.
 
 ## Does an order come about?
 
