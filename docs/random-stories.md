@@ -21,6 +21,7 @@ Without `-- stories` all contract tests run, and these are among them.
 | `STORYCIRCLES=1` | also looks for people who walk back and forth for good (see below) |
 | `STORYMODULE=deliberation` | every world has this module |
 | `STORYWITHOUT=social` | plays the same worlds with and without a module, and prints what's different |
+| `STORYGRID=1` | does that for every module in turn, and only shows what's more than chance. `STORYGRID=social,affect` does it for these |
 
 The same number always gives the same story, on every system. The last line has a digest of all of them, to compare two systems or two runs. It also says in how many stories somebody went without something for long and nothing kept them from looking for it. Only those can show whether people starve beside food.
 
@@ -79,3 +80,29 @@ STORYWITHOUT=social STORIES=100 dotnet run --project tests/HostContract -c Relea
 ```
 
 This plays each world twice, with the module and without it and everything that builds on it. Then it prints the sums side by side: what people did, how full their needs are, how many reports they've heard, how many died. It also says in how many worlds people act differently at all. That's for judging whether a feature makes a difference, not whether it's good.
+
+The other modules stay as they are. If one of them builds on what the module did, the game is responsible for that then. The stories don't make up for it. But a call that was refused before, because the module did it, can work now. Without `witnessReports`, for example, `fire` gets no reports from witnesses any more, but it takes some from the game that it refused before.
+
+All the stories are made up while the world with the module goes on, so its calls fit that world a bit better, and the sums lean a little. The table below doesn't have that problem.
+
+A promise that comes again and again counts by the last time that's over, or by the one that's going on if it has already been kept. The world only remembers the last time it was kept. Trust and morale count from 50, where everybody starts. An order counts as a trade once it has arrived.
+
+### All of them in turn
+
+```bash
+STORYGRID=1 STORIES=100 dotnet run --project tests/HostContract -c Release -- stories
+```
+
+This prints a table with a line for each module that was switched off, and a column for each thing that's counted: empty needs, deaths, things done, promises, news, trust, trades, prices and so on. "more" and "less" say what there is without the module, compared with the same worlds with it. Low needs are those below 30 %, with the empty ones among them.
+
+A small change shifts nearly everything a little, one way or the other. So a field only says "more" or "less" if so many worlds went the same way that a coin would do it less than once in a thousand times. Worlds in which nothing changed don't count. It takes at least 11 worlds that differ, so with few worlds the table shows only dots.
+
+A story is made up while its world goes on, so its calls fit that world a bit better than the other one. That alone would show up with some hundreds of worlds. So every other story is made up in the world without the module, and both halves have to go the same way.
+
+Two columns are plain counts, without a test for chance. "Used in" says in how many worlds a command of the module worked at least once. If that's only a few, a dot says little. "Act differently" says in how many worlds somebody did something else, or at another time or place.
+
+**What it can't show:**
+- A field is empty if what it counts goes along with the module.
+- The same calls are made with the module and without it. If a game would act differently without the module, that isn't in the table.
+- These worlds are thrown together to find mistakes. Hardly anybody in them lives off something. A dot means that nothing showed up here, not that there's no link.
+- If two modules can stand in for each other, switching off one of them shows nothing.
