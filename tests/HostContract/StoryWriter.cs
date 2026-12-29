@@ -167,7 +167,7 @@ internal sealed partial class StoryWriter
             // Some things people only do because they've agreed on it.
             bool agreed = Often(25);
             string good = One(goods);
-            if (agreed) duties.Add((action, good));
+            (agreed ? duties : works).Add((action, good));
             yield return Step.Of("defineAction", new ActionRule(action, 1, good, dice.Next(1, 4), dice.Next(1, 4), [new(One(needs), dice.Next(1, 60))], Cost: dice.Next(0, 3)) { AgreementOnly = agreed ? true : null });
         }
         var ways = places.ToDictionary(p => p, _ => new HashSet<string>(StringComparer.Ordinal));

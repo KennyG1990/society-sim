@@ -641,7 +641,10 @@ internal sealed partial class Behavior
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * probe.Profile.Threshold)
             || HasActiveNeedWatchBelow(probe, actor, tick);
         List<Appointment>? later = null;
-        List<Appointment> Later() => later ??= Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore);
+        List<Appointment>? ahead = null;
+        List<Appointment> All() => ahead ??= Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore);
+        var promised = PromisesOf(m, actor, identity, known, routes, All, hazardActive, hereHazardScore);
+        List<Appointment> Later() => later ??= Followed(All(), promised, known);
         var (bestForNeeds, plan) = wants ? PlanForNeeds(probe, actor, identity, known, routes, Later, hazardActive, hereHazardScore) : default;
         var bigger = waitsFor;
         // If the best thing for a need waits for a later commitment, there is something to wait for. That's no reason to get up.
@@ -664,7 +667,7 @@ internal sealed partial class Behavior
         if (plan is { First.Route: { Distance: > 0 } first } && probe.Place != probe.Profile.Home &&
             bigger.Worth > Leaves(plan) && StepBack(first.Place, bigger.Place))
             plan = null;
-        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later, routes);
+        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later, routes, promised);
         if (plan != null && probe.Choice?.Reason == "commitment" &&
             probe.Choice.GoalId is string cgId &&
             probe.Goals?.FirstOrDefault(g => g.Rule.GoalId == cgId)?.Rule is { } cgRule &&
