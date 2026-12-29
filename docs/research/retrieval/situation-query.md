@@ -2,7 +2,7 @@
 
 Historical research, edited for host-independent terminology. [Research guide](../README.md)
 
-<b>Status:</b> reconcile only, read only. Nothing is built. Ken ruled on 2026-10-28: "retrieval next". Land M5, then <b>C5</b>: the retrieval query is built from the whole situation and feeds every mode. Then Phase 3 scoping. This page is the what-exists / what-is-proposed, shown to Ken before any code (the reconcile-first rule).
+<b>Status:</b> reconcile only, read only. Nothing is built. Retrieval was prioritized on 2026-10-28. Land M5, then <b>C5</b>: the retrieval query is built from the whole situation and feeds every mode. Then Phase 3 scoping. This page is the what-exists / what-is-proposed, shown to Ken before any code (the reconcile-first rule).
 
 <b>Binding text.</b>
 
