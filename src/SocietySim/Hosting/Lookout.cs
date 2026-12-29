@@ -63,7 +63,7 @@ internal sealed partial class Behavior
         foreach (var s in looks.Needs)
         {
             if (Array.Find(actor.Levels, l => l.NeedId == s.NeedId) is not { } need) continue;
-            int level = Level(need, tick);
+            int level = Level(mind.Profile.ActorId, need, tick);
             bool enough = level * 100L >= (long)needs[s.NeedId].Capacity * mind.Profile.Threshold && level >= WatchBelow(mind, s.NeedId, tick), helped = level > s.Level && FoundHere(mind, s.NeedId);
             if (helped && enough || s.Enough is long since && tick - since >= World.Retention) continue;
             found |= helped;
@@ -102,7 +102,7 @@ internal sealed partial class Behavior
     private Lookout LookFor(Mind mind, Participant actor, string need, Route route)
     {
         var looks = mind.Lookout ?? new([], [new(mind.Place, tick)]);
-        if (looks.Needs.All(s => s.NeedId != need)) looks = looks with { Needs = [.. looks.Needs, new(need, Level(actor.Levels.First(l => l.NeedId == need), tick), tick)] };
+        if (looks.Needs.All(s => s.NeedId != need)) looks = looks with { Needs = [.. looks.Needs, new(need, Level(actor.ActorId, actor.Levels.First(l => l.NeedId == need), tick), tick)] };
         // A new object in any case, so that it shows that they're looking.
         return looks.Toward == route.Place ? looks with { } : looks with { Toward = route.Place, Way = route.Distance };
     }

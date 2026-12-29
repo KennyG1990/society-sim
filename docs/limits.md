@@ -44,6 +44,11 @@ The last sentence only appears when a setting would help and is off. To turn it 
 
 | Limit | Allowed | What makes room |
 | --- | --- | --- |
+| **Identity** | | |
+| `traitDefinitions` | 256 | Remove an unassigned trait with `removeTrait`. |
+| `traitCategories` | 64 | Remove the last trait in a category. |
+| `traitExclusions` | 2,048 | Remove either trait in the pair. |
+| `actorTraits` | 16 per actor | Replace the actor's traits with `setTraits` or `drawTraits`. |
 | **Behavior** | | |
 | `needDefinitions` | 1,024 | Nothing. |
 | `resourceDefinitions` | 1,024 | Nothing. |

@@ -48,6 +48,8 @@ public sealed record ActorTruthSection(
 {
     public NeedPressureView[]? Needs { get; init; }
     public ActorInclinationDiagnostics? Inclinations { get; init; }
+    public string[]? Traits { get; init; }
+    public string[]? ChoiceTraits { get; init; }
 }
 
 public sealed record ActorEpistemicSection(
@@ -64,6 +66,8 @@ public sealed record ActorEpistemicSection(
 {
     public ActorInclinationDiagnostics? Inclinations { get; init; }
     public SensorContactView[]? SensorContacts { get; init; }
+    public string[]? Traits { get; init; }
+    public string[]? ChoiceTraits { get; init; }
     public RoutineMemorySummary[]? RoutineSummaries { get; init; }
 }
 
@@ -178,6 +182,8 @@ public sealed partial class EngineSession
             externalObserver ? null : behav.PendingActionId,
             externalObserver ? null : behav.ActiveStepPurpose);
 
+        var allActorTraits = traits?.ActorTraitIds(request.ActorId) is { Length: > 0 } rawActorTraits ? rawActorTraits : null;
+        var allChoiceTraits = behavior?.LatestChoiceTraits(request.ActorId, asOf);
         var socView = social?.View(new SocialQuery(request.ActorId), asOf);
         ActorTruthSection? truth = null;
         if (request.View == "world")
@@ -205,7 +211,9 @@ public sealed partial class EngineSession
                 memoryCount)
             {
                 Needs = truthNeeds,
-                Inclinations = worldInclinations
+                Inclinations = worldInclinations,
+                Traits = allActorTraits,
+                ChoiceTraits = allChoiceTraits
             };
         }
 
@@ -270,6 +278,13 @@ public sealed partial class EngineSession
         var sensorContacts = sensors?.VisibleContactsForInspector(
             request.ActorId, externalObserver ? request.ObserverId : null, asOf, identities!);
 
+        var visibleActorTraits = externalObserver
+            ? traits?.VisibleTraitsFor(allActorTraits, request.ObserverId, request.ActorId)
+            : allActorTraits;
+        var visibleChoiceTraits = externalObserver
+            ? traits?.VisibleTraitsFor(allChoiceTraits, request.ObserverId, request.ActorId)
+            : allChoiceTraits;
+
         var epistemic = new ActorEpistemicSection(
             perspective,
             request.ObserverId,
@@ -284,6 +299,8 @@ public sealed partial class EngineSession
         {
             Inclinations = epistemicInclinations,
             SensorContacts = sensorContacts,
+            Traits = visibleActorTraits,
+            ChoiceTraits = visibleChoiceTraits,
             RoutineSummaries = routineSummaries
         };
 

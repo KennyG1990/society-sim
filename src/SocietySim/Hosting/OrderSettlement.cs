@@ -3,27 +3,23 @@ namespace SocietySim.Hosting;
 internal sealed partial class Behavior
 {
     // Projections and confirmations use the same decay, bounds and per-batch effects.
-    private LevelState[]? ApplyNeedEffects(LevelState[] before,NeedEffect[]? effects,long at, bool clampUnderflow = false)
+    private LevelState[]? ApplyNeedEffects(string actorId, LevelState[] before, NeedEffect[]? effects, long at, bool clampUnderflow = false)
     {
-        if (effects==null) return before;
-        var next=before.ToArray();
+        if (effects == null) return before;
+        var next = before.ToArray();
         foreach (var effect in effects)
         {
-            int i=Array.FindIndex(before,l=>l.NeedId==effect.NeedId);
-            if (i<0) return null;
-            int value=Level(before[i],at)+effect.Delta;
-            if (value<0)
-            {
-                if (!clampUnderflow) return null;
-                value = 0;
-            }
-            next[i]=before[i] with { At=at,Level=Math.Min(value,needs[effect.NeedId].Capacity) };
+            int i = Array.FindIndex(before, l => l.NeedId == effect.NeedId);
+            if (i < 0) return null;
+            var updated = ApplyDeltaToLevel(actorId, before[i], at, effect.Delta, clampUnderflow, out _);
+            if (updated == null) return null;
+            next[i] = updated;
         }
         return next;
     }
 
-    private LevelState[]? OperationLevels(LevelState[] before,Operation? op,long at) =>
-        ApplyNeedEffects(before,op?.Effects,at);
+    private LevelState[]? OperationLevels(string actorId, LevelState[] before, Operation? op, long at) =>
+        ApplyNeedEffects(actorId, before, op?.Effects, at);
 
     private void CheckWork(Mind m,PendingStep step,BatchState b)
     {
@@ -212,7 +208,7 @@ internal sealed partial class Behavior
             var end=op?.End;
             var stepEffects=w.Operation!=null && w.CheckpointId!=null
                 ? b.OperationProgress!.View.RemainingEffects : op?.Effects;
-            levels=ApplyNeedEffects(levels,stepEffects,tick,receipt.ClampNeedUnderflow==true)??throw new ArgumentException("Insufficient reserve on completion.");
+            levels=ApplyNeedEffects(who,levels,stepEffects,tick,receipt.ClampNeedUnderflow==true)??throw new ArgumentException("Insufficient reserve on completion.");
             Require(b.ConditionTerminal!=true && (b.ConditionExpiresAt is not long condExp || tick<condExp),
                 "Expired or unrecoverable batch cannot succeed. Refuse and return custody.");
             Require(tick<=EffectiveDeadline(b) && tick<=(end??MaxTick) &&
@@ -553,6 +549,7 @@ internal sealed partial class Behavior
                 CheckDeposit(b,restoring:true);
                 CheckCancellation(b);
                 ValidateOperationProgress(b);
+                if (b.Last?.Step is { } bStep) ValidateStepAttribution(bStep);
                 Require(subjects.Add(o.SubjectId) && batches.TryAdd(o.OrderId,b) && b.Completed>=0 &&
                     minds.ContainsKey(b.Holder),"Invalid saved custody.");
                 if (b.ShortageTicketId is string tid)

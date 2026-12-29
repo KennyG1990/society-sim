@@ -52,13 +52,13 @@ internal sealed partial class Behavior
     }
 
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
-        List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null,OrderTimes? times=null,Later? then=null)
+        List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null,OrderTimes? times=null,Later? then=null,LevelState[]? initialLevels=null)
     {
-        var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares,times,then);
+        var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares,times,then,initialLevels);
         if (!finishes && late && CanHurry(state.Holder))
         {
             var quickTimes=times==null ? null : new OrderTimes();
-            var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares,quickTimes,then);
+            var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares,quickTimes,then,initialLevels);
             // In danger, if they can't finish it either way, there's no reason to hurry with the first step.
             if (!(dares!=null && offer!=null && !finishes))
             {
@@ -77,7 +77,7 @@ internal sealed partial class Behavior
     }
 
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,List<Route> routes,bool fastest,
-        out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares,OrderTimes? times,Later? then)
+        out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares,OrderTimes? times,Later? then,LevelState[]? initialLevels=null)
     {
         long now=then?.At??tick;
         // For later, the news has to be good until then.
@@ -135,7 +135,7 @@ internal sealed partial class Behavior
         var queue=new PriorityQueue<SearchNode,(long,int)>();
         int serial=0;
         long from=pickup==null ? now : now+pickup.Path.Distance+1;
-        queue.Enqueue(new(pickup?.Path.Place??place,state.Condition,from,pickup,[state.Condition],then?.Used??new(),then?.Levels??actors[who].Levels),(from,0));
+        queue.Enqueue(new(pickup?.Path.Place??place,state.Condition,from,pickup,[state.Condition],then?.Used??new(),then?.Levels??initialLevels??actors[who].Levels),(from,0));
         bool nearDanger=false, danger=false;
         int budget=4096;
         string failure=reportsHere.Length==0?"observation":"procedure";
@@ -363,12 +363,12 @@ internal sealed partial class Behavior
                         finish=start+duration;
                         if (finish>maxFinish)
                             return firstWork && state.ConditionExpiresAt is long ce && finish>=ce && finish<=until ? "expired" : "deadline";
-                        levels=ApplyNeedEffects(node.Levels,stepEffects,finish);
+                        levels=ApplyNeedEffects(who,node.Levels,stepEffects,finish);
                         if (levels==null)
                         {
                             foreach (var e in stepEffects??[])
                                 if (e.Delta<0 && node.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is {} l &&
-                                    Level(l,finish)+e.Delta<0) shortages?.Add(e.NeedId);
+                                    Level(who,l,finish)+e.Delta<0) shortages?.Add(e.NeedId);
                             return "reserve";
                         }
                         return dares?.Invoke(way)==false ? "danger" : null;
@@ -473,7 +473,7 @@ internal sealed partial class Behavior
         return answer??prefix;
     }
 
-    private Mind BeginWork(Mind m,BatchState state,Offer offer,ActorIdentity actor,HazardRecord? activeHazard=null,PersonalMemory? memory=null)
+    private Mind BeginWork(Mind m,BatchState state,Offer offer,ActorIdentity actor,HazardRecord? activeHazard=null,PersonalMemory? memory=null,string[]? decisiveTraits=null)
     {
         var o=state.Order;
         var f=offer.Report;
@@ -506,7 +506,7 @@ internal sealed partial class Behavior
             { Work=work,MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,Cargo=Cargo(state.Holder),
               Attribution=BuildAttribution(state.Holder,workKind,workId,
                   new(workKind,workId,SubjectId:o.SubjectId,SiteId:m.Place,Tick:tick,Weight:o.Importance),
-                  activeHazard,memory) };
+                  activeHazard,memory,decisiveTraits:decisiveTraits) };
         next=next with { Token=TripToken(m,next) };
         ReserveWork(work);
         return m with { Step=next,Due=next.DueTick,Priority=0 };

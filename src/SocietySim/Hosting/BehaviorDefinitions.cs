@@ -37,7 +37,33 @@ public sealed record Intent(string IntentId, string ActionId, int Version, strin
     public bool? CanInterrupt { get; init; }
     public int? MapRevision { get; init; }
 }
-public sealed record Decision(string ActorId, long Turn, long Tick, string State, Intent? Intent = null, ActionOutcome? Outcome = null);
+public sealed record Decision(string ActorId, long Turn, long Tick, string State, Intent? Intent = null, ActionOutcome? Outcome = null)
+{
+    public string[]? TraitIds { get; init; }
+
+    public bool Equals(Decision? other) =>
+        other is not null &&
+        ActorId == other.ActorId &&
+        Turn == other.Turn &&
+        Tick == other.Tick &&
+        State == other.State &&
+        Equals(Intent, other.Intent) &&
+        Equals(Outcome, other.Outcome) &&
+        TraitsBook.SameArray(TraitIds, other.TraitIds);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(ActorId, StringComparer.Ordinal);
+        hash.Add(Turn);
+        hash.Add(Tick);
+        hash.Add(State, StringComparer.Ordinal);
+        hash.Add(Intent);
+        hash.Add(Outcome);
+        TraitsBook.AddArrayHash(ref hash, TraitIds);
+        return hash.ToHashCode();
+    }
+}
 public sealed record NeedLevel(string NeedId, int Level)
 {
     public long? ReconciliationRevision { get; init; }

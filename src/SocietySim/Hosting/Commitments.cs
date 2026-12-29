@@ -17,7 +17,31 @@ public sealed record GoalState(Commitment Rule,long? Fulfilled=null,long IssuedT
     /// <summary>When the actor began to look for a place to do this. A new window allows a new search.</summary>
     public long? SearchedAt { get; init; }
 }
-public sealed record ChoiceReason(long Tick,string Reason,string? GoalId=null,long? WindowEnd=null,long? Value=null);
+public sealed record ChoiceReason(long Tick,string Reason,string? GoalId=null,long? WindowEnd=null,long? Value=null)
+{
+    public string[]? TraitIds { get; init; }
+
+    public bool Equals(ChoiceReason? other) =>
+        other is not null &&
+        Tick == other.Tick &&
+        Reason == other.Reason &&
+        GoalId == other.GoalId &&
+        WindowEnd == other.WindowEnd &&
+        Value == other.Value &&
+        TraitsBook.SameArray(TraitIds, other.TraitIds);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Tick);
+        hash.Add(Reason, StringComparer.Ordinal);
+        hash.Add(GoalId, StringComparer.Ordinal);
+        hash.Add(WindowEnd);
+        hash.Add(Value);
+        TraitsBook.AddArrayHash(ref hash, TraitIds);
+        return hash.ToHashCode();
+    }
+}
 
 public sealed record CommitmentConflictQuery(
     string ActorId,
@@ -323,9 +347,9 @@ internal sealed partial class Behavior
 
     private Dictionary<string,Help> WhenItHelps(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes)
     {
-        var seen=Survey(m,identity,known,routes);
+        var seen=Survey(m,identity,known,routes,actor);
         if (seen.Helps is { } before) return before;
-        var helps=actor.Levels.Where(l=>Level(l,tick)==0).ToDictionary(l=>l.NeedId,_=>new Help(),StringComparer.Ordinal);
+        var helps=actor.Levels.Where(l=>Level(actor.ActorId,l,tick)==0).ToDictionary(l=>l.NeedId,_=>new Help(),StringComparer.Ordinal);
         bool danger=hazards.Count>0 && AnyActiveHazards();
         foreach (var o in seen.All)
         {
@@ -364,7 +388,7 @@ internal sealed partial class Behavior
     // What they wait for with nothing left: a promise that isn't open yet and helps before everything else. Its value includes what they do without for it. With nothing left in two ways it can be more than one.
     private Appointment? WaitsFor(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,Func<List<Appointment>> later)
     {
-        if (m.Goals==null || !actor.Levels.Any(l=>Level(l,tick)==0)) return null;
+        if (m.Goals==null || !actor.Levels.Any(l=>Level(actor.ActorId,l,tick)==0)) return null;
         var soon=WhenItHelps(m,actor,identity,known,routes).Values.Where(h=>h.Goal!=null && h.ComesFirst(tick)).ToArray();
         return soon.Length==0 ? null : AllOf(later().Where(a=>soon.Any(h=>h.Goal==a.Rule.GoalId)).Select(a=>a with { Itself=soon.Where(h=>h.Goal==a.Rule.GoalId).Max(h=>h.Itself) }));
     }
@@ -381,12 +405,12 @@ internal sealed partial class Behavior
         lunch!=null && lunch.All.Any(l=>worth<=l.Value && !(way!=null && done is {} end && StillWaits(l,way,worth,known) && LeavesTimeFor(l,end.Site,tick,known,worth,end.At-tick)));
 
     // The same for an order. If they have to collect it first, it counts from there when they'd be done with all of it.
-    private bool KeepsFrom(Appointment? lunch,long worth,Mind m,BatchState b,ActorIdentity actor,Offer? work,OrderTimes times,Dictionary<string,Sighting> known,List<Route> routes)
+    private bool KeepsFrom(Appointment? lunch,long worth,Mind m,BatchState b,ActorIdentity actor,Offer? work,OrderTimes times,Dictionary<string,Sighting> known,List<Route> routes,LevelState[]? initialLevels=null)
     {
         if (lunch==null || worth>lunch.Value) return false;
         var way=work?.Path ?? routes.FirstOrDefault(r=>r.Place==b.Deposit?.SiteId);
         if (b.Deposit!=null && times.Done==null && way!=null)
-            FindWork(m,b with { Deposit=null,Pickup=null },actor,known,Routes(way.Place,known,b.Holder),out _,times:times,then:new(way.Place,tick+way.Distance+1,actors[b.Holder].Levels,[],true));
+            FindWork(m,b with { Deposit=null,Pickup=null },actor,known,Routes(way.Place,known,b.Holder),out _,times:times,then:new(way.Place,tick+way.Distance+1,initialLevels ?? actors[b.Holder].Levels,[],true));
         return KeepsFrom(lunch,worth,way,times.Done,known);
     }
 
@@ -402,17 +426,17 @@ internal sealed partial class Behavior
     }
 
     // Everything they know of. What they've promised is compared with it for every place where they could do it, so it's only put together once for each decision.
-    private sealed class Overview(GoalState[] goals,Dictionary<string,Sighting> known,List<Route> routes,long at,Option[] all)
+    private sealed class Overview(GoalState[] goals,Dictionary<string,Sighting> known,List<Route> routes,long at,Option[] all,Participant? evalActor)
     {
         internal readonly Option[] All=all;
         internal readonly Dictionary<(string,string,int),long> Earliest=[];
         internal (long Here,HashSet<string> Needs)? Soon;
         internal Dictionary<string,Help>? Helps;
-        internal bool IsFor(Mind m,Dictionary<string,Sighting> now,List<Route> ways,long tick) => ReferenceEquals(goals,m.Goals) && ReferenceEquals(known,now) && ReferenceEquals(routes,ways) && at==tick;
+        internal bool IsFor(Mind m,Dictionary<string,Sighting> now,List<Route> ways,long tick,Participant? actor) => ReferenceEquals(goals,m.Goals) && ReferenceEquals(known,now) && ReferenceEquals(routes,ways) && at==tick && ReferenceEquals(evalActor,actor);
     }
     private Overview? overview;
-    private Overview Survey(Mind m,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) => overview?.IsFor(m,known,routes,tick)==true ? overview
-        : overview=new(m.Goals!,known,routes,tick,[..Options(m,identity,known,routes,true)]);
+    private Overview Survey(Mind m,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,Participant? evalActor=null) => overview?.IsFor(m,known,routes,tick,evalActor)==true ? overview
+        : overview=new(m.Goals!,known,routes,tick,[..Options(m,identity,known,routes,true,evalActor:evalActor)],evalActor);
 
     // Whoever does it as soon as they get there would miss the window in which they've promised it: they'd be busy when it opens or only arrive then, with no
     // time for it afterwards. With nothing left just before each window they'd miss it every time.
@@ -434,7 +458,7 @@ internal sealed partial class Behavior
     // When they could begin what they've promised. There's no point in waiting if they'd be too late everywhere, unless something else helps them until then.
     private long Earliest(Mind m,Participant actor,ActionRule rule,GoalState g,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes)
     {
-        var seen=Survey(m,identity,known,routes);
+        var seen=Survey(m,identity,known,routes,actor);
         var key=(g.Rule.GoalId,rule.ActionId,rule.Version);
         if (seen.Earliest.TryGetValue(key,out long earliest)) return earliest;
         var needed=rule.Effects.Where(e=>HelpsAtZero(actor,[e])).Select(e=>e.NeedId).ToArray();
@@ -651,7 +675,7 @@ internal sealed partial class Behavior
 
     // They have every need the action changes, and enough left at the end for what it costs.
     private bool HasStrengthFor(Participant actor,ActionRule rule,long finish) => rule.Effects.All(e=>
-        actor.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is {} level && (e.Delta>=0 || Level(level,finish)+e.Delta>=0));
+        actor.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is {} level && (e.Delta>=0 || Level(actor.ActorId,level,finish)+e.Delta>=0));
 
     // Every commitment of theirs that opens later and has a place they remember or were told about.
     private List<Appointment> Ahead(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,
@@ -884,7 +908,7 @@ internal sealed partial class Behavior
                 {
                     long finish=tick+route.Distance+rule.Duration;
                     if (finish>MaxTick || !Fits(g,tick,finish,identity) || rule.Effects.Any(e=>e.Delta<0 &&
-                        Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
+                        Level(id,actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
                     long arrival=finish-rule.Duration;
                     long end=Math.Min(Window(c,tick)+(c.End-c.Start),GoalHorizonEnd(c));
                     long bonus=c.Importance*100L+c.Urgency*100L/(1+end-finish);

@@ -137,6 +137,7 @@ internal sealed partial class Behavior
                 Require(before.Turns<row.Turns && before.Stop.Revision<=r.Revision,invalid);
             last=r;
             ValidateStop(r,m,row.Trip,row.Turns);
+            ValidateStepAttribution(row.Trip);
             Require(row.Proof==Hash(row with { Proof="" }) && tokens.Add(r.Token) &&
                 m.Step?.Token!=r.Token && !stops.ContainsKey(r.EventId),invalid);
             AddStop(row,before?.Stop);

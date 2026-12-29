@@ -37,9 +37,9 @@ internal sealed partial class Behavior
         };
     }
 
-    public static Behavior Restore(string world, BehaviorImage image, ActorIdentities directory)
+    public static Behavior Restore(string world, BehaviorImage image, ActorIdentities directory, TraitsBook? savedTraits = null)
     {
-        var result = new Behavior(world);
+        var result = new Behavior(world) { Traits = savedTraits };
         try { result.Load(image, directory); }
         catch (Exception e) when (e is ArgumentException or KeyNotFoundException or OverflowException)
         {
@@ -117,7 +117,8 @@ internal sealed partial class Behavior
                 ArgumentNullException.ThrowIfNull(level);
                 var rule = needs[level.NeedId];
                 Require(ids.Add(level.NeedId) && level.At >= 0 && level.At <= tick &&
-                    level.Initial >= 0 && level.Initial <= rule.Capacity && level.Level >= 0 && level.Level <= rule.Capacity,
+                    level.Initial >= 0 && level.Initial <= rule.Capacity && level.Level >= 0 && level.Level <= rule.Capacity &&
+                    (level.DecayCarry == null || (level.DecayCarry is >= 1 and < 10_000 && level.Level > 0 && HasNeedDecay(actor.ActorId, level.NeedId))),
                     "Invalid saved level.");
                 if (level.LastReconciliation is { } lrec)
                     Require(lrec.World == world && lrec.ActorId == actor.ActorId && lrec.NeedId == level.NeedId &&
@@ -197,6 +198,7 @@ internal sealed partial class Behavior
         }
         Require(actor.InputHash is { Length: 64 } && actor.InputHash.All(Uri.IsHexDigit) &&
             last.ActorId == actor.ActorId && last.Turn > 0 && last.Tick >= 0 && last.Tick <= tick, "Invalid saved decision.");
+        ValidateTraitIds(last.TraitIds);
         if (last.Intent is not { } intent)
         {
             Require(last.State == "idle" && last.Outcome == null, "Invalid idle decision.");

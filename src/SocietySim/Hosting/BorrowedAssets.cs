@@ -1427,7 +1427,7 @@ internal sealed partial class Behavior
     }
 
     private Mind BeginAssetReturn(Mind m, AssetReturnOffer offer, ActorIdentities ids,
-        HazardRecord? activeHazard = null, PersonalMemory? memory = null)
+        HazardRecord? activeHazard = null, PersonalMemory? memory = null, string[]? decisiveTraits = null)
     {
         var a = offer.Asset;
         var loan = a.ActiveLoan!;
@@ -1443,7 +1443,7 @@ internal sealed partial class Behavior
             Cargo = Cargo(who),
             Attribution = BuildAttribution(who, "asset", offer.AssetId,
                 new("asset", offer.AssetId, SiteId: offer.SiteId, Tick: tick),
-                activeHazard, memory)
+                activeHazard, memory, decisiveTraits: decisiveTraits)
         };
         step = step with { Token = TripToken(m, step) };
         return m with
@@ -1451,7 +1451,7 @@ internal sealed partial class Behavior
             Step = step,
             Due = step.DueTick,
             Priority = 0,
-            Choice = new(tick, "returnAsset", a.AssetId, loan.DueTick, offer.Score)
+            Choice = new(tick, "returnAsset", a.AssetId, loan.DueTick, offer.Score) { TraitIds = decisiveTraits }
         };
     }
 

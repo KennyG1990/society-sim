@@ -84,14 +84,15 @@ internal sealed partial class Behavior
 
     private int Urgency(Enrollment profile, long at)
     {
-        int peak = 0;
+        long peak = 0;
         foreach (var state in actors[profile.ActorId].Levels)
         {
             var rule = needs[state.NeedId];
-            int missing = rule.Capacity - Level(state, at);
-            peak = Math.Max(peak, 1000 * missing / rule.Capacity * rule.Weight);
+            int missing = rule.Capacity - Level(profile.ActorId, state, at);
+            long baseUrg = 1000L * missing / rule.Capacity * rule.Weight;
+            peak = Math.Max(peak, ScaleNeedUtility(profile.ActorId, state.NeedId, baseUrg));
         }
-        return peak + profile.Importance;
+        return (int)Math.Min(400_000L, peak) + profile.Importance;
     }
 
     private void Validate(Enrollment profile)

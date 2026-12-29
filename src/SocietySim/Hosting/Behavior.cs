@@ -6,6 +6,7 @@ namespace SocietySim.Hosting;
 internal sealed record LevelState(string NeedId, int Initial, int Level, long At)
 {
     public NeedReconciliation? LastReconciliation { get; init; }
+    public int? DecayCarry { get; init; }
 }
 internal sealed record Setback(string ActionId, int Version, string TargetId, long Until);
 internal sealed record Participant(string ActorId, LevelState[] Levels, string? InputHash = null, Decision? Last = null,
@@ -59,7 +60,396 @@ internal sealed partial class Behavior(string world)
     internal Func<IReadOnlyCollection<string>>? RegionSites { get; set; }
     internal Func<string, string, string?, long, bool>? SensorTargetVisible { get; set; }
     internal Func<string, string, string?, long, long, bool>? SensorSightingDisproven { get; set; }
+    internal TraitsBook? Traits { get; set; }
+    private string? traitCfActor;
+    private bool traitCfIgnoreAll;
+    private string? traitCfIgnoreSingle;
     private long tick;
+
+    internal bool IsActorRetired(string actorId) =>
+        minds.TryGetValue(actorId, out var m) && m.RetiredAt != null;
+
+    internal int NeedDrainBps(string actorId, string needId)
+    {
+        if (Traits == null) return TraitsBook.NeutralBps;
+        bool ignoreAll = traitCfActor == actorId && traitCfIgnoreAll;
+        string? ignoreSingle = traitCfActor == actorId ? traitCfIgnoreSingle : null;
+        return Traits.EffectiveNeedDrainBps(actorId, needId, ignoreAll, ignoreSingle);
+    }
+
+    internal int NeedWeightBps(string actorId, string needId)
+    {
+        if (Traits == null) return TraitsBook.NeutralBps;
+        bool ignoreAll = traitCfActor == actorId && traitCfIgnoreAll;
+        string? ignoreSingle = traitCfActor == actorId ? traitCfIgnoreSingle : null;
+        return Traits.EffectiveNeedWeightBps(actorId, needId, ignoreAll, ignoreSingle);
+    }
+
+    private long ScaleNeedUtility(string actorId, string needId, long utility)
+    {
+        if (utility <= 0) return utility;
+        int bps = NeedWeightBps(actorId, needId);
+        if (bps == TraitsBook.NeutralBps) return utility;
+        return Math.Max(1L, (long)((System.Numerics.BigInteger)utility * bps / 10_000));
+    }
+
+    internal int TraitFamilyPreferenceBps(string actorId, string family)
+    {
+        if (Traits == null) return TraitsBook.NeutralBps;
+        bool ignoreAll = traitCfActor == actorId && traitCfIgnoreAll;
+        string? ignoreSingle = traitCfActor == actorId ? traitCfIgnoreSingle : null;
+        return Traits.EffectiveFamilyPreferenceBps(actorId, family, ignoreAll, ignoreSingle);
+    }
+
+    private long EffectiveNeedDecayPer10k(string actorId, string needId)
+    {
+        int baseDecay = needs[needId].Decay;
+        if (baseDecay <= 0) return 0;
+        return (long)baseDecay * NeedDrainBps(actorId, needId);
+    }
+
+    private bool HasNeedDecay(string actorId, string needId) =>
+        EffectiveNeedDecayPer10k(actorId, needId) > 0;
+
+    private (int Level, int Carry) AdvanceLevel(string actorId, LevelState state, long at)
+    {
+        if (at <= state.At) return (state.Level, state.DecayCarry ?? 0);
+        long ratePer10k = EffectiveNeedDecayPer10k(actorId, state.NeedId);
+        if (ratePer10k <= 0 || state.Level <= 0) return (state.Level, 0);
+        int decay = needs[state.NeedId].Decay;
+        if (ratePer10k == 10_000L * decay && state.DecayCarry is null or 0)
+        {
+            Int128 drop = (Int128)(at - state.At) * decay;
+            return drop >= state.Level ? (0, 0) : ((int)(state.Level - (long)drop), 0);
+        }
+        int carry0 = state.DecayCarry ?? 0;
+        Int128 total = (Int128)carry0 + (Int128)(at - state.At) * ratePer10k;
+        Int128 wholeDrop = total / 10_000;
+        if (wholeDrop >= state.Level) return (0, 0);
+        int nextCarry = (int)(total % 10_000);
+        return ((int)(state.Level - (long)wholeDrop), nextCarry);
+    }
+
+    private int Level(string actorId, LevelState state, long at) =>
+        AdvanceLevel(actorId, state, at).Level;
+
+    private long TicksUntilLevelAtMost(string actorId, LevelState state, long fromTick, int targetLevel)
+    {
+        var (curLevel, curCarry) = AdvanceLevel(actorId, state, fromTick);
+        if (curLevel <= targetLevel) return 0;
+        long rate = EffectiveNeedDecayPer10k(actorId, state.NeedId);
+        if (rate <= 0) return long.MaxValue;
+        Int128 numerator = (Int128)(curLevel - targetLevel) * 10_000 - curCarry;
+        if (numerator <= 0) return 0;
+        Int128 dt = (numerator + rate - 1) / rate;
+        return dt > long.MaxValue ? long.MaxValue : (long)dt;
+    }
+
+    internal bool TryNextNeedThresholdCrossing(string actorId, string needId, long fromTick, long toTick, int targetLevel, out long crossingTick)
+    {
+        crossingTick = 0;
+        if (!actors.TryGetValue(actorId, out var actor) || !needs.TryGetValue(needId, out var rule) || rule.Capacity <= 0)
+            return false;
+        var state = actor.Levels.FirstOrDefault(l => l.NeedId == needId);
+        if (state == null || state.At > toTick || EffectiveNeedDecayPer10k(actorId, needId) <= 0)
+            return false;
+        if (state.Level <= targetLevel) return false;
+        long dt = TicksUntilLevelAtMost(actorId, state, state.At, targetLevel);
+        if (dt >= toTick - state.At) return false;
+        long t = state.At + dt;
+        if (t <= fromTick || t >= toTick) return false;
+        crossingTick = t;
+        return true;
+    }
+
+    private LevelState? ApplyDeltaToLevel(string actorId, LevelState state, long at, int delta, bool clampUnderflow, out int rawLevel)
+    {
+        var (cur, carry) = AdvanceLevel(actorId, state, at);
+        rawLevel = cur + delta;
+        if (rawLevel < 0 && !clampUnderflow) return null;
+        int cap = needs[state.NeedId].Capacity;
+        int next = Math.Clamp(rawLevel, 0, cap);
+        bool clamped = next != rawLevel;
+        int? nextCarry = !clamped && next > 0 && carry > 0 && HasNeedDecay(actorId, state.NeedId) ? carry : null;
+        return state with { Level = next, At = at, DecayCarry = nextCarry };
+    }
+
+    private Participant MaterializeParticipantSnapshot(Participant actor, long at)
+    {
+        var levels = new LevelState[actor.Levels.Length];
+        for (int i = 0; i < levels.Length; i++)
+        {
+            var s = actor.Levels[i];
+            var (lvl, carry) = AdvanceLevel(actor.ActorId, s, at);
+            int? nextCarry = lvl > 0 && carry > 0 && HasNeedDecay(actor.ActorId, s.NeedId) ? carry : null;
+            levels[i] = s with { Level = lvl, At = at, DecayCarry = nextCarry };
+        }
+        return actor with { Levels = levels };
+    }
+
+    internal void MaterializeActorNeedsForTraitChange(string actorId, long atTick)
+    {
+        BeforeNeedMutation?.Invoke(actorId, atTick);
+        if (!actors.TryGetValue(actorId, out var actor))
+            return;
+        var updated = new LevelState[actor.Levels.Length];
+        bool changed = false;
+        for (int i = 0; i < actor.Levels.Length; i++)
+        {
+            var s = actor.Levels[i];
+            var (lvl, carry) = AdvanceLevel(actorId, s, atTick);
+            int? nextCarry = lvl > 0 && carry > 0 && HasNeedDecay(actorId, s.NeedId) ? carry : null;
+            var next = s with { Level = lvl, At = atTick, DecayCarry = nextCarry };
+            updated[i] = next;
+            if (next != s) changed = true;
+        }
+        if (changed)
+            actors[actorId] = actor with { Levels = updated };
+    }
+
+    internal void OnActorTraitsChanged(string actorId, long atTick)
+    {
+        if (actors.TryGetValue(actorId, out var actor))
+        {
+            bool cleared = false;
+            LevelState[]? nextLevels = null;
+            for (int i = 0; i < actor.Levels.Length; i++)
+            {
+                var s = actor.Levels[i];
+                if (s.DecayCarry != null && !HasNeedDecay(actorId, s.NeedId))
+                {
+                    nextLevels ??= (LevelState[])actor.Levels.Clone();
+                    nextLevels[i] = s with { DecayCarry = null };
+                    cleared = true;
+                }
+            }
+            if (cleared)
+                actors[actorId] = actor with { Levels = nextLevels! };
+        }
+        if (carrying.ContainsKey(actorId)) WakeHolder(actorId);
+        if (!minds.TryGetValue(actorId, out var m) || m.RetiredAt != null) return;
+        bool urgentNow = false;
+        long earliestWake = m.Due;
+        if (actors.TryGetValue(actorId, out var p))
+        {
+            foreach (var l in p.Levels)
+            {
+                var rule = needs[l.NeedId];
+                int threshold = (rule.Capacity * m.Profile.Threshold + 99) / 100;
+                int watchFloor = WatchBelow(m, l.NeedId, atTick);
+                int wakeFloor = Math.Max(threshold, watchFloor);
+                if (wakeFloor <= 0) continue;
+                int cur = Level(actorId, l, atTick);
+                if (cur < wakeFloor)
+                {
+                    urgentNow = true;
+                    earliestWake = Math.Min(earliestWake, atTick);
+                }
+                else if (HasNeedDecay(actorId, l.NeedId))
+                {
+                    long dt = TicksUntilLevelAtMost(actorId, l, atTick, wakeFloor - 1);
+                    if (dt < earliestWake - atTick)
+                        earliestWake = Math.Min(earliestWake, atTick + dt);
+                }
+            }
+        }
+        if (m.Step == null && !m.Waiting)
+        {
+            bool susReleasing = activeSustainedByActor.TryGetValue(actorId, out var susOcc) && susOcc.State == "releasing";
+            long nextDue = m.Due > atTick && !susReleasing ? earliestWake : m.Due;
+            int nextPriority = Urgency(m.Profile, nextDue);
+            if (nextDue != m.Due || nextPriority != m.Priority)
+            {
+                Require(queue.Remove(Key(m)), "Missing decision.");
+                var nextMind = m with { Due = nextDue, Priority = nextPriority };
+                minds[actorId] = nextMind;
+                queue.Add(Key(nextMind));
+            }
+        }
+        else if (urgentNow && discretionaryActors.Count > 0 && IsRunningDiscretionaryAction(m))
+        {
+            TryPreemptDiscretionaryStep(m, "need");
+        }
+    }
+
+    internal string[]? LatestChoiceTraits(string actorId, long asOfTick)
+    {
+        string[]? fromLast = actors.TryGetValue(actorId, out var a) && a.Last is { Tick: var dt } && dt <= asOfTick
+            ? a.Last.TraitIds
+            : null;
+        if (minds.TryGetValue(actorId, out var m) && m.Choice is { Tick: var mt } && mt <= asOfTick)
+        {
+            long lastTick = a?.Last is { Tick: var lt } && lt <= asOfTick ? lt : -1;
+            if (mt >= lastTick) return m.Choice.TraitIds;
+        }
+        return fromLast;
+    }
+
+    private void ValidateTraitIds(string[]? traitIds) => ValidateTraitIds(traitIds, Traits);
+
+    private static void ValidateTraitIds(string[]? traitIds, TraitsBook? savedTraits)
+    {
+        if (traitIds == null) return;
+        Require(traitIds.Length is > 0 and <= TraitsBook.MaxTraitsPerActor, "Invalid saved trait IDs.");
+        string? prev = null;
+        foreach (string id in traitIds)
+        {
+            ModuleCatalog.CheckId(id, "traitId");
+            Require(prev == null || string.CompareOrdinal(prev, id) < 0, "Saved trait IDs must be strictly sorted and unique.");
+            prev = id;
+        }
+        foreach (string id in traitIds)
+            Require(savedTraits?.HasDefinition(id) == true, $"Unknown saved trait '{id}'.");
+    }
+
+    private static void ValidateStepTraitCauses(PendingStep? step, TraitsBook? savedTraits)
+    {
+        if (step?.Attribution?.Causes is not { } causes) return;
+        for (int i = 0; i < causes.Length; i++)
+        {
+            var c = causes[i];
+            Require(c != null, "Invalid or duplicate step cause.");
+            if (c!.Kind == "trait")
+            {
+                ModuleCatalog.CheckId(c.ReferenceId, "referenceId");
+                Require(savedTraits?.HasDefinition(c.ReferenceId) == true, $"Unknown saved trait '{c.ReferenceId}'.");
+            }
+        }
+    }
+
+    private static bool ContainsTraitId(string[]? traitIds, string traitId) =>
+        traitIds != null && Array.IndexOf(traitIds, traitId) >= 0;
+
+    private static bool StepReferencesTrait(PendingStep? step, string traitId)
+    {
+        if (step?.Attribution?.Causes is not { } causes) return false;
+        for (int i = 0; i < causes.Length; i++)
+            if (causes[i]?.Kind == "trait" && causes[i]!.ReferenceId == traitId)
+                return true;
+        return false;
+    }
+
+    internal bool HasTraitReference(string traitId)
+    {
+        foreach (var a in actors.Values)
+            if (ContainsTraitId(a.Last?.TraitIds, traitId)) return true;
+        foreach (var m in minds.Values)
+        {
+            if (ContainsTraitId(m.Choice?.TraitIds, traitId)) return true;
+            if (StepReferencesTrait(m.Step, traitId) || StepReferencesTrait(m.LastResult?.Step, traitId)) return true;
+        }
+        if (lastBatch?.Events is { } batchEvents)
+        {
+            foreach (var ev in batchEvents)
+                if (StepReferencesTrait(ev?.Step, traitId)) return true;
+        }
+        foreach (var entry in stops.Values)
+            if (StepReferencesTrait(entry.Row.Trip, traitId)) return true;
+        foreach (var b in batches.Values)
+            if (StepReferencesTrait(b.Last?.Step, traitId) ||
+                StepReferencesTrait(b.OperationProgress?.LastCheckpointEvent?.Step, traitId)) return true;
+        foreach (var sc in stepCancellations.Values)
+            if (StepReferencesTrait(sc.Result.Step, traitId)) return true;
+        foreach (var ep in executionPreemptionsByEventId.Values)
+            if (StepReferencesTrait(ep.Result.SettledStep?.Step, traitId) || StepReferencesTrait(ep.Result.ActiveStep, traitId)) return true;
+        return false;
+    }
+
+    internal static bool ImageHasTraitReference(BehaviorImage? img, string traitId)
+    {
+        if (img == null) return false;
+        if (img.Actors != null)
+        {
+            foreach (var a in img.Actors)
+                if (ContainsTraitId(a?.Last?.TraitIds, traitId)) return true;
+        }
+        if (img.Autonomy is not { } auto) return false;
+        if (auto.Minds != null)
+        {
+            foreach (var m in auto.Minds)
+            {
+                if (ContainsTraitId(m?.Choice?.TraitIds, traitId)) return true;
+                if (StepReferencesTrait(m?.Step, traitId) || StepReferencesTrait(m?.LastResult?.Step, traitId)) return true;
+            }
+        }
+        if (auto.LastBatch?.Events is { } batchEvents)
+        {
+            foreach (var ev in batchEvents)
+                if (StepReferencesTrait(ev?.Step, traitId)) return true;
+        }
+        if (auto.Stops != null)
+        {
+            foreach (var s in auto.Stops)
+                if (StepReferencesTrait(s?.Trip, traitId)) return true;
+        }
+        if (auto.Work?.Batches is { } workBatches)
+        {
+            foreach (var b in workBatches)
+                if (StepReferencesTrait(b?.Last?.Step, traitId) ||
+                    StepReferencesTrait(b?.OperationProgress?.LastCheckpointEvent?.Step, traitId)) return true;
+        }
+        if (auto.StepCancellations != null)
+        {
+            foreach (var sc in auto.StepCancellations)
+                if (StepReferencesTrait(sc?.Result?.Step, traitId)) return true;
+        }
+        if (auto.ExecutionPreemptions != null)
+        {
+            foreach (var ep in auto.ExecutionPreemptions)
+                if (StepReferencesTrait(ep?.Result?.SettledStep?.Step, traitId) || StepReferencesTrait(ep?.Result?.ActiveStep, traitId)) return true;
+        }
+        return false;
+    }
+
+    internal static void ValidateTraitReferences(BehaviorImage img, TraitsBook? savedTraits)
+    {
+        if (img.Actors != null)
+        {
+            foreach (var a in img.Actors)
+                ValidateTraitIds(a?.Last?.TraitIds, savedTraits);
+        }
+        if (img.Autonomy is not { } auto) return;
+        if (auto.Minds != null)
+        {
+            foreach (var m in auto.Minds)
+            {
+                ValidateTraitIds(m?.Choice?.TraitIds, savedTraits);
+                ValidateStepTraitCauses(m?.Step, savedTraits);
+                ValidateStepTraitCauses(m?.LastResult?.Step, savedTraits);
+            }
+        }
+        if (auto.LastBatch?.Events is { } batchEvents)
+        {
+            foreach (var ev in batchEvents)
+                ValidateStepTraitCauses(ev?.Step, savedTraits);
+        }
+        if (auto.Stops != null)
+        {
+            foreach (var s in auto.Stops)
+                ValidateStepTraitCauses(s?.Trip, savedTraits);
+        }
+        if (auto.Work?.Batches is { } workBatches)
+        {
+            foreach (var b in workBatches)
+            {
+                ValidateStepTraitCauses(b?.Last?.Step, savedTraits);
+                ValidateStepTraitCauses(b?.OperationProgress?.LastCheckpointEvent?.Step, savedTraits);
+            }
+        }
+        if (auto.StepCancellations != null)
+        {
+            foreach (var sc in auto.StepCancellations)
+                ValidateStepTraitCauses(sc?.Result?.Step, savedTraits);
+        }
+        if (auto.ExecutionPreemptions != null)
+        {
+            foreach (var ep in auto.ExecutionPreemptions)
+            {
+                ValidateStepTraitCauses(ep?.Result?.SettledStep?.Step, savedTraits);
+                ValidateStepTraitCauses(ep?.Result?.ActiveStep, savedTraits);
+            }
+        }
+    }
     private int pending;
     private const long MaxTick = 1_000_000_000_000;
     private static string Hash<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(
@@ -241,14 +631,13 @@ internal sealed partial class Behavior(string world)
         var rule = needs[input.NeedId];
         int idx = Array.FindIndex(actor.Levels, l => l.NeedId == input.NeedId);
         var state = actor.Levels[idx];
-        int cur = Level(state, tick);
-        int nextLevel = Math.Clamp(cur + input.Delta, 0, rule.Capacity);
+        var updatedLevel = ApplyDeltaToLevel(input.ActorId, state, tick, input.Delta, clampUnderflow: true, out _)!;
         var updatedLevels = (LevelState[])actor.Levels.Clone();
-        updatedLevels[idx] = state with { Level = nextLevel, At = tick };
+        updatedLevels[idx] = updatedLevel;
         actors[input.ActorId] = actor with { Levels = updatedLevels };
         HoldNeedDelta(input);
 
-        UpdateMindAfterNeedChange(input.ActorId, input.NeedId, rule, nextLevel, input.Delta < 0, input.Wake);
+        UpdateMindAfterNeedChange(input.ActorId, input.NeedId, rule, updatedLevel, input.Delta < 0, input.Wake);
         return true;
     }
 
@@ -299,11 +688,12 @@ internal sealed partial class Behavior(string world)
         var rule = needs[input.NeedId];
         int idx = Array.FindIndex(actor.Levels, l => l.NeedId == input.NeedId);
         var state = actor.Levels[idx];
-        int cur = Level(state, tick);
+        int cur = Level(input.ActorId, state, tick);
         var updatedLevels = (LevelState[])actor.Levels.Clone();
-        updatedLevels[idx] = state with { Level = input.Level, At = tick, LastReconciliation = input };
+        var updatedLevel = state with { Level = input.Level, At = tick, LastReconciliation = input, DecayCarry = null };
+        updatedLevels[idx] = updatedLevel;
         actors[input.ActorId] = actor with { Levels = updatedLevels };
-        UpdateMindAfterNeedChange(input.ActorId, input.NeedId, rule, input.Level, input.Level < cur, input.Wake);
+        UpdateMindAfterNeedChange(input.ActorId, input.NeedId, rule, updatedLevel, input.Level < cur, input.Wake);
         return true;
     }
 
@@ -349,9 +739,10 @@ internal sealed partial class Behavior(string world)
         return (needDeltas.Count == fold ? null : needDeltas.Skip(fold).ToArray(), total == 0 ? null : new(total, hashes));
     }
 
-    private void UpdateMindAfterNeedChange(string actorId, string needId, NeedRule rule, int nextLevel, bool dropped, bool wake)
+    private void UpdateMindAfterNeedChange(string actorId, string needId, NeedRule rule, LevelState nextState, bool dropped, bool wake)
     {
         if (!minds.TryGetValue(actorId, out var m) || m.RetiredAt != null) return;
+        int nextLevel = nextState.Level;
         int threshold = (rule.Capacity * m.Profile.Threshold + 99) / 100;
         int watchFloor = WatchBelow(m, needId, tick);
         int wakeFloor = Math.Max(threshold, watchFloor);
@@ -364,8 +755,11 @@ internal sealed partial class Behavior(string world)
             if (wake && m.Due > tick && !susReleasing)
             {
                 if (shouldWake) nextDue = tick;
-                else if (dropped && rule.Decay > 0)
-                    nextDue = Math.Min(m.Due, tick + (nextLevel - wakeFloor) / rule.Decay + 1);
+                else if (dropped && wakeFloor > 0 && HasNeedDecay(actorId, needId))
+                {
+                    long dt = TicksUntilLevelAtMost(actorId, nextState, tick, wakeFloor - 1);
+                    if (dt < m.Due - tick) nextDue = Math.Min(m.Due, tick + dt);
+                }
             }
             int nextPriority = Urgency(m.Profile, nextDue);
             if (nextDue != m.Due || nextPriority != m.Priority)
@@ -388,22 +782,13 @@ internal sealed partial class Behavior(string world)
         }
     }
 
-    private int Level(LevelState state, long at)
-    {
-        if (at <= state.At) return state.Level;
-        int decay = needs[state.NeedId].Decay;
-        if (decay <= 0) return state.Level;
-        Int128 drop = (Int128)(at - state.At) * decay;
-        return drop >= state.Level ? 0 : (int)(state.Level - (long)drop);
-    }
-
     public BehaviorView View(BehaviorQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
         Participant? actor = query.ActorId == null ? null : actors[query.ActorId];
         Store? store = query.TargetId == null ? null : targets[query.TargetId];
         return new(tick, actors.Count, targets.Count, pending,
-            actor?.Levels.Select(l => new NeedLevel(l.NeedId, Level(l, tick))
+            actor?.Levels.Select(l => new NeedLevel(l.NeedId, Level(actor.ActorId, l, tick))
             {
                 ReconciliationRevision = l.LastReconciliation?.Revision
             }).ToArray(), actor?.Last,
@@ -431,12 +816,12 @@ internal sealed partial class Behavior(string world)
             var state = actor.Levels.FirstOrDefault(s => s.NeedId == effect.NeedId);
             if (state == null) return 0;
             var rule = needs[effect.NeedId];
-            int level = Level(state, at);
-            if (level + effect.Delta < 0 || (effect.Delta < 0 && Level(state, at + action.Duration) + effect.Delta < 0))
+            int level = Level(actor.ActorId, state, at);
+            if (level + effect.Delta < 0 || (effect.Delta < 0 && Level(actor.ActorId, state, at + action.Duration) + effect.Delta < 0))
                 return 0;
-            long before = rule.Capacity - Level(state, departure);
+            long before = rule.Capacity - Level(actor.ActorId, state, departure);
             long after = Math.Max(0, before - effect.Delta);
-            score += rule.Weight * (before * before - after * after);
+            score += ScaleNeedUtility(actor.ActorId, effect.NeedId, rule.Weight * (before * before - after * after));
         }
         if (score > 0 && AffectBias != null)
             score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(actor.ActorId, action, departure) / 10_000));
@@ -487,31 +872,69 @@ internal sealed partial class Behavior(string world)
         Require(actor.Last?.State != "pending", "Resolve the pending intent first.");
         Require(request.Tick >= tick && request.Tick <= MaxTick, "Stale or out-of-range tick.");
         var identity = directory.Resolve(new(ActorId: request.ActorId)) ?? throw new ArgumentException("Unknown actor.");
-        Intent? best = null;
-        foreach (var offer in offered)
+        Intent? SelectBestManual(Participant evalActor)
         {
-            var target = targets[offer.TargetId];
-            if (SensorTargetVisible?.Invoke(request.ActorId, offer.TargetId, SiteOfTarget(offer.TargetId), request.Tick) == false)
-                continue;
-            if (!byResource.TryGetValue(target.Last.ResourceId, out var choices)) continue;
-            foreach (var rule in choices)
+            Intent? candBest = null;
+            foreach (var offer in offered)
             {
-                if (rule.AgreementOnly==true || rule.Discretionary==true) continue;
-                if (request.Tick > MaxTick - rule.Duration || EffectiveTargetUnits(offer.TargetId, target, request.Tick) - target.Reserved < rule.Units ||
-                    (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
-                if (actor.Avoid is { } avoid && request.Tick < avoid.Until && avoid.TargetId == offer.TargetId &&
-                    avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
-                long score = Score(actor, rule, request.Tick, offer.Cost, walks: false);
-                if (score <= 0) continue;
-                var candidate = new Intent("", rule.ActionId, rule.Version, offer.TargetId, rule.Units,
-                    request.Tick + rule.Duration, score);
-                if (Better(candidate, best)) best = candidate;
+                var target = targets[offer.TargetId];
+                if (SensorTargetVisible?.Invoke(request.ActorId, offer.TargetId, SiteOfTarget(offer.TargetId), request.Tick) == false)
+                    continue;
+                if (!byResource.TryGetValue(target.Last.ResourceId, out var choices)) continue;
+                foreach (var rule in choices)
+                {
+                    if (rule.AgreementOnly==true || rule.Discretionary==true) continue;
+                    if (request.Tick > MaxTick - rule.Duration || EffectiveTargetUnits(offer.TargetId, target, request.Tick) - target.Reserved < rule.Units ||
+                        (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
+                    if (evalActor.Avoid is { } avoid && request.Tick < avoid.Until && avoid.TargetId == offer.TargetId &&
+                        avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
+                    long score = Score(evalActor, rule, request.Tick, offer.Cost, walks: false);
+                    if (score <= 0) continue;
+                    var candidate = new Intent("", rule.ActionId, rule.Version, offer.TargetId, rule.Units,
+                        request.Tick + rule.Duration, score);
+                    if (Better(candidate, candBest)) candBest = candidate;
+                }
+            }
+            return candBest;
+        }
+        static (string? ActionId, int Version, string? TargetId) KeyOf(Intent? i) =>
+            i == null ? (null, 0, null) : (i.ActionId, i.Version, i.TargetId);
+        Intent? best = SelectBestManual(actor);
+        string[]? decisiveTraits = null;
+        if (Traits != null && Traits.ActorHasTraits(request.ActorId))
+        {
+            var evalActor = MaterializeParticipantSnapshot(actor, request.Tick);
+            var realKey = KeyOf(best);
+            var actorTraitIds = Traits.ActorTraitIds(request.ActorId);
+            try
+            {
+                traitCfActor = request.ActorId;
+                traitCfIgnoreAll = true;
+                traitCfIgnoreSingle = null;
+                if (KeyOf(SelectBestManual(evalActor)) != realKey)
+                {
+                    traitCfIgnoreAll = false;
+                    var decisive = new List<string>(actorTraitIds.Length);
+                    foreach (string tid in actorTraitIds)
+                    {
+                        traitCfIgnoreSingle = tid;
+                        if (KeyOf(SelectBestManual(evalActor)) != realKey)
+                            decisive.Add(tid);
+                    }
+                    decisiveTraits = decisive.Count > 0 ? [.. decisive] : actorTraitIds;
+                }
+            }
+            finally
+            {
+                traitCfActor = null;
+                traitCfIgnoreAll = false;
+                traitCfIgnoreSingle = null;
             }
         }
-        return CommitChoice(actor, request.Turn, request.Tick, input, best);
+        return CommitChoice(actor, request.Turn, request.Tick, input, best, decisiveTraits);
     }
 
-    private Decision CommitChoice(Participant actor, long turn, long at, string input, Intent? best)
+    private Decision CommitChoice(Participant actor, long turn, long at, string input, Intent? best, string[]? traitIds = null)
     {
         if (replenishingTargets.Count > 0)
             RefreshTargetReplenishments(at);
@@ -525,7 +948,10 @@ internal sealed partial class Behavior(string world)
             if (shortages.Count > 0) EvaluateThresholdShortages();
         }
         tick = at;
-        Decision result = new(actor.ActorId, turn, tick, best == null ? "idle" : "pending", best);
+        Decision result = new(actor.ActorId, turn, tick, best == null ? "idle" : "pending", best)
+        {
+            TraitIds = traitIds
+        };
         actors[actor.ActorId] = actor with { Last = result, InputHash = input };
         return result;
     }
@@ -572,13 +998,9 @@ internal sealed partial class Behavior(string world)
             {
                 if (miss != null && effect.Delta > 0) continue;
                 int i = Array.FindIndex(levels, l => l.NeedId == effect.NeedId);
-                int level = Level(levels[i], outcome.Tick) + effect.Delta;
-                if (level < 0)
-                {
-                    Require(outcome.ClampNeedUnderflow == true, "Insufficient level at completion. Decline the intent.");
-                    level = 0;
-                }
-                levels[i] = levels[i] with { Level = Math.Min(level, needs[effect.NeedId].Capacity), At = outcome.Tick };
+                var updated = ApplyDeltaToLevel(actor.ActorId, levels[i], outcome.Tick, effect.Delta, outcome.ClampNeedUnderflow == true, out _);
+                Require(updated != null, "Insufficient level at completion. Decline the intent.");
+                levels[i] = updated!;
             }
         }
         if (replenishingTargets.Count > 0)
@@ -616,7 +1038,7 @@ internal sealed partial class Behavior(string world)
         var levelState = actor.Levels.FirstOrDefault(l => l.NeedId == needId);
         if (levelState == null) return false;
         long evalTick = Math.Max(levelState.At, atTick);
-        int val = Level(levelState, evalTick);
+        int val = Level(actorId, levelState, evalTick);
         percent = (int)Math.Clamp((long)val * 100L / rule.Capacity, 0L, 100L);
         return true;
     }

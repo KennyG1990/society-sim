@@ -34,6 +34,12 @@ internal sealed partial class NamesDontMatter : StoryRule
         if (chance && step.Op == "choosePlace") return;
         // Of two things that happened in the same tick, the one with the smaller ID comes first in what somebody remembers, and if there are too many, only the first ones get in. Some IDs are digests of names.
         if (one != two && step.Op is "prepareDecision" or "prepareReply" && WithoutWhich(one) == WithoutWhich(two)) return;
+        if (one != two && step.Op == "drawTraits" && answer.Accepted)
+        {
+            twin.Dispose();
+            twin = null;
+            return;
+        }
         if (one != two && step.Op == "advanceAutonomy" && LookedElsewhere(one, two, game))
         {
             twin.Dispose();

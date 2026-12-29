@@ -65,7 +65,8 @@ internal sealed partial class StoryWriter
         ["concurrencySlots"] = [1, 2], ["maxQueueDepth"] = [4, 16], ["baseRateBps"] = [5_000, 10_000], ["rateBps"] = [0, 500, 5_000], ["workRequired"] = [1, 10], ["priority"] = [1, 100],
         ["noticeTicks"] = [0, 5], ["intervalTicks"] = [1, 2], ["minDuration"] = [1, 4], ["maxDuration"] = [8, 20], ["checkInterval"] = [1], ["period"] = [0], ["strength"] = [-20, 20], ["durationTicks"] = [5, 40],
         ["enough"] = [4, 10], ["each"] = [1, 3], ["safe"] = [0, 4], ["safeEach"] = [0, 1], ["points"] = [30, 60, 90], ["effort"] = [0, 5, 40], ["stay"] = [0, 20],
-        ["maxStacks"] = [1, 3], ["delay"] = [0, 3], ["below"] = [30, 60], ["minimumTrust"] = [0, 50], ["cooldown"] = [0, 5], ["linkDepth"] = [0, 1, 2], ["budget"] = [512, 4_096], ["maxEvidence"] = [0, 4, 16]
+        ["maxStacks"] = [1, 3], ["delay"] = [0, 3], ["below"] = [30, 60], ["minimumTrust"] = [0, 50], ["cooldown"] = [0, 5], ["linkDepth"] = [0, 1, 2], ["budget"] = [512, 4_096], ["maxEvidence"] = [0, 4, 16],
+        ["drainBps"] = [0, 5_000, 10_000, 15_000], ["weightBps"] = [5_000, 10_000, 20_000], ["preferenceBps"] = [5_000, 10_000, 15_000], ["minCount"] = [0, 1, 2], ["maxCount"] = [2, 3]
     };
 
     private static readonly string[] Sentences = ["The well is dry.", "Somebody left the gate open.", "There was a fight at the market.", "It smells of rain.", "The road is closed."];

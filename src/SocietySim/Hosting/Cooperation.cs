@@ -72,10 +72,11 @@ internal sealed partial class Behavior
         ProductionShift?.Invoke(actor,tick)!=true && SkillsShift?.Invoke(actor,tick)!=true && NetworkTransit?.Invoke(actor)!=true && (m.Goals==null || m.BusyAt!=tick);
     internal string[] Attendees(string site) => contacts[site].Where(a => NetworkTransit?.Invoke(a) != true && !HasSustainedOccupancy(a)).Take(33).ToArray();
 
-    internal int Surplus(string actor,string need)
+    internal int Surplus(string actor, string need, LevelState[]? levelsOverride = null)
     {
         var cutoff = (minds[actor].Profile.Threshold * needs[need].Capacity + 99)/100;
-        return Level(actors[actor].Levels.First(l=>l.NeedId==need),tick)-cutoff;
+        var levels = levelsOverride ?? actors[actor].Levels;
+        return Level(actor, levels.First(l => l.NeedId == need), tick) - cutoff;
     }
 
     internal void ShareLevel(string donor,string recipient,string need,int units)
@@ -87,7 +88,7 @@ internal sealed partial class Behavior
             var prior = actors[actor];
             var copy = (LevelState[])prior.Levels.Clone();
             int i = Array.FindIndex(copy,l=>l.NeedId==need);
-            copy[i] = copy[i] with { At=tick,Level=Level(copy[i],tick)+delta };
+            copy[i] = ApplyDeltaToLevel(actor,copy[i],tick,delta,clampUnderflow:true,out _)!;
             actors[actor]=prior with { Levels=copy };
         }
         Adjust(donor,-units);
@@ -121,7 +122,81 @@ public sealed partial class EngineSession
             { Votes=m.Votes?.ToArray(), Payments=m.Payments?.ToArray() } };
     }
 
-    internal bool TryOrganize(Mind mind,bool lacksPlan)
+    internal bool WouldTryOrganize(Mind mind, bool lacksPlan, LevelState[]? levelsOverride = null)
+    {
+        var people = cooperation!.People;
+        string who = mind.Profile.ActorId, site = mind.Place;
+        if (!people.TryGetValue(who, out var state) || !state.Policy.Active) return false;
+        var policy = state.Policy;
+        string need = policy.NeedId;
+        var sim = Decisions;
+        long now = sim.Now;
+        int deficit = -sim.Surplus(who, need, levelsOverride);
+        if (!lacksPlan || deficit <= 0 || !sim.FreeAt(who, site)) return false;
+        if (state.WaitingAt != site || state.Since == null || state.Since >= now) return false;
+        var ledger = economy!;
+        var network = social!;
+        var council = institution!;
+        string currency = ledger.Balance(who).Currency;
+        var nearby = sim.Attendees(site);
+        if (nearby.Length > 32) return false;
+        if (now < council.Tick || now < network.Tick || now < (commerce?.Tick ?? 0) ||
+            now < CoalitionsTick || now < AffectTick || now < SkillsTick || now < NetworkTick) return false;
+        var local = nearby.Where(a => people.TryGetValue(a, out var p) && p.Policy.Active &&
+                p.Policy.NeedId == need && sim.FreeAt(a, site) && ledger.Accepts(a, currency))
+            .Select(a => people[a].Policy).ToArray();
+        string name = Cooperation.Group(site, need, currency);
+        bool existing = network.Managed(name);
+        if (!existing && (network.GroupExists(name) || ledger.Exists(name) ||
+            identities!.Resolve(new(ActorId: name)) != null || commerce?.Committed(name) == true ||
+            parkedOwners?.Contains(name) == true)) return false;
+        if (local.Length < 3 && !existing) return false;
+        var procedure = existing ? network.Procedure(name) : local[0].Mandate;
+        if (local.Any(v => v.Mandate != procedure)) return false;
+        var ballots = local.Select(v =>
+        {
+            string? endorsed = coalitions?.EndorsedCandidate(v.ActorId, name, now, ActiveDepSeq);
+            var preferred = endorsed == null ? null : local.FirstOrDefault(c => c.ActorId == endorsed &&
+                c.Initiative > 0 && c.ActorId != v.ActorId && people[v.ActorId].WithheldFrom != c.ActorId &&
+                network.Preference(v.ActorId, c.ActorId, now) >= v.TrustFloor);
+            var pick = preferred ?? local.Where(c => c.Initiative > 0 &&
+                    c.ActorId != v.ActorId && people[v.ActorId].WithheldFrom != c.ActorId &&
+                    network.Preference(v.ActorId, c.ActorId, now) >= v.TrustFloor)
+                .OrderByDescending(c => c.Initiative + network.Preference(v.ActorId, c.ActorId, now))
+                .ThenBy(c => c.ActorId, StringComparer.Ordinal).FirstOrDefault();
+            return new Ballot(v.ActorId, pick?.ActorId);
+        }).ToArray();
+        string? leader = MandateRule.Winner(ballots.Select(v => v.Choice), local.Length, procedure);
+        if (leader == null || local.Length < 3) return false;
+        var volunteers = local.Where(v => v.ActorId != who && v.MaxShare > 0 && !council.Worked(v.ActorId, now)
+            && sim.Surplus(v.ActorId, need) > 0 && network.Preference(who, v.ActorId, now) >= policy.TrustFloor &&
+            network.Preference(v.ActorId, who, now) >= v.TrustFloor && ledger.Balance(v.ActorId).Amount <= long.MaxValue - v.Fee &&
+            coalitions?.BlocksLabor(v.ActorId, who, site, null, v.Fee, now, ActiveDepSeq) != true &&
+            coalitions?.BlocksUnrestricted(v.ActorId, who, site, now, ActiveDepSeq) != true &&
+            coalitions?.BlocksUnrestricted(who, v.ActorId, site, now, ActiveDepSeq) != true)
+            .OrderBy(v => v.Fee).ThenByDescending(v => network.Preference(who, v.ActorId, now))
+            .ThenBy(v => v.ActorId, StringComparer.Ordinal).ToArray();
+        if (volunteers.Length == 0) return false;
+        foreach (var worker in volunteers)
+        {
+            int unpaid = worker.Fee;
+            foreach (var p in local.OrderByDescending(p => network.Preference(p.ActorId, who, now)))
+            {
+                if (p.ActorId == worker.ActorId || network.Preference(p.ActorId, worker.ActorId, now) < p.TrustFloor ||
+                    network.Preference(p.ActorId, leader, now) < p.TrustFloor ||
+                    coalitions?.BlocksUnrestricted(p.ActorId, who, site, now, ActiveDepSeq) == true ||
+                    coalitions?.BlocksUnrestricted(p.ActorId, worker.ActorId, site, now, ActiveDepSeq) == true) continue;
+                long spare = ledger.Balance(p.ActorId).Amount - p.Reserve;
+                int amount = (int)Math.Clamp(spare, 0, Math.Min(p.MaxContribution, unpaid));
+                if (amount <= 0) continue;
+                if ((unpaid -= amount) == 0) return true;
+            }
+            if (unpaid == 0) return true;
+        }
+        return false;
+    }
+
+    internal bool TryOrganize(Mind mind, bool lacksPlan, LevelState[]? levelsOverride = null)
     {
         var people=cooperation!.People;
         string who=mind.Profile.ActorId, site=mind.Place;
@@ -130,7 +205,7 @@ public sealed partial class EngineSession
         string need=policy.NeedId;
         var sim=Decisions;
         long now=sim.Now;
-        int deficit=-sim.Surplus(who,need);
+        int deficit=-sim.Surplus(who, need, levelsOverride);
         if (!lacksPlan || deficit<=0 || !sim.FreeAt(who,site))
         {
             if (state.Since!=null) people[who]=state with { WaitingAt=null,Since=null,

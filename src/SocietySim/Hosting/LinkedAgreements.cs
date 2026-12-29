@@ -1082,8 +1082,8 @@ internal sealed partial class Behavior
             {
                 var st = actor.Levels.FirstOrDefault(l => l.NeedId == eff.NeedId);
                 if (st == null) return (false, false, 0);
-                int atStart = Level(st, arrival);
-                int atEnd = Level(st, arrival + rule.Duration);
+                int atStart = Level(m.Profile.ActorId, st, arrival);
+                int atEnd = Level(m.Profile.ActorId, st, arrival + rule.Duration);
                 if (atStart + eff.Delta < 0 || (eff.Delta < 0 && atEnd + eff.Delta < 0))
                     return (false, false, 0);
             }
@@ -1184,9 +1184,7 @@ internal sealed partial class Behavior
                 for (int i = 0; i < levels.Length; i++)
                 {
                     var eff = rule.Effects.FirstOrDefault(e => e.NeedId == levels[i].NeedId);
-                    int cur = Level(levels[i], nextTick);
-                    int after = eff == null ? cur : Math.Clamp(cur + eff.Delta, 0, needs[levels[i].NeedId].Capacity);
-                    levels[i] = levels[i] with { Level = after, At = nextTick };
+                    levels[i] = ApplyDeltaToLevel(m.Profile.ActorId, levels[i], nextTick, eff?.Delta ?? 0, clampUnderflow: true, out _)!;
                 }
                 curTick = nextTick;
             }
@@ -1197,15 +1195,17 @@ internal sealed partial class Behavior
                 {
                     if (eff.Delta <= 0) continue;
                     var nr = needs[eff.NeedId];
-                    if (nr.Decay <= 0) continue;
+                    if (!HasNeedDecay(m.Profile.ActorId, eff.NeedId)) continue;
                     var ls = levels.First(l => l.NeedId == eff.NeedId);
-                    int cur = Level(ls, curTick);
-                    int minDeficit = rule.Cost <= 0 ? 1 : (int)Math.Ceiling(Math.Sqrt(rule.Cost / (double)nr.Weight + 1));
+                    int cur = Level(m.Profile.ActorId, ls, curTick);
+                    long effWeight = Math.Max(1L, ScaleNeedUtility(m.Profile.ActorId, eff.NeedId, nr.Weight));
+                    int minDeficit = rule.Cost <= 0 ? 1 : (int)Math.Ceiling(Math.Sqrt(rule.Cost / (double)effWeight + 1));
                     int targetLevel = Math.Max(0, nr.Capacity - minDeficit);
-                    long ticksToWait = cur > targetLevel
-                        ? (cur - targetLevel + nr.Decay - 1) / nr.Decay
+                    long wait = cur > targetLevel
+                        ? TicksUntilLevelAtMost(m.Profile.ActorId, ls, curTick, targetLevel)
                         : Math.Max(1L, Math.Max(rule.Duration, (r.End - rule.Duration - curTick) / 8));
-                    nextCandidate = Math.Min(nextCandidate, curTick + ticksToWait);
+                    if (wait == long.MaxValue) continue;
+                    nextCandidate = Math.Min(nextCandidate, wait > long.MaxValue - curTick ? long.MaxValue : curTick + wait);
                 }
                 if (nextCandidate == long.MaxValue || nextCandidate > r.End - rule.Duration) break;
                 curTick = nextCandidate;

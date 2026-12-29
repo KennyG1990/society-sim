@@ -48,7 +48,7 @@ internal sealed partial class Behavior
         StringComparer.Ordinal);
 
     private static readonly HashSet<string> ValidStepCauseKinds = new(
-        ["need", "goal", "right", "hazard", "order", "shortage", "asset", "sustained", "discretionary", "explore", "return", "affect", "observation"],
+        ["need", "goal", "right", "hazard", "order", "shortage", "asset", "sustained", "discretionary", "explore", "return", "affect", "observation", "trait"],
         StringComparer.Ordinal);
 
     private readonly Dictionary<string, StepCancellationRecord> stepCancellations = new(StringComparer.Ordinal);
@@ -77,10 +77,10 @@ internal sealed partial class Behavior
             if (e.Delta <= 0) continue;
             var levelState = actor.Levels.FirstOrDefault(l => l.NeedId == e.NeedId);
             if (levelState == null || !needs.TryGetValue(e.NeedId, out var needRule)) continue;
-            int level = Level(levelState, tick);
+            int level = Level(actor.ActorId, levelState, tick);
             long before = Math.Max(0, needRule.Capacity - level);
             long after = Math.Max(0, before - e.Delta);
-            long gain = needRule.Weight * (before * before - after * after);
+            long gain = ScaleNeedUtility(actor.ActorId, e.NeedId, needRule.Weight * (before * before - after * after));
             if (gain > bestGain || (gain == bestGain && string.CompareOrdinal(e.NeedId, bestNeed) < 0))
             {
                 bestGain = gain;
@@ -92,7 +92,8 @@ internal sealed partial class Behavior
     }
 
     private StepAttribution? BuildPlanAttribution(Mind mind, Participant actor, ActionRule rule, string target,
-        string? rightProposalId, string? rightId, HazardRecord? activeHazard, PersonalMemory? memory)
+        string? rightProposalId, string? rightId, HazardRecord? activeHazard, PersonalMemory? memory,
+        string[]? decisiveTraits = null)
     {
         if (World.AttributeCauses != true) return null;
         string primaryKind;
@@ -122,13 +123,13 @@ internal sealed partial class Behavior
             primaryKind = "need";
             primaryId = primaryCause.ReferenceId;
         }
-        return BuildAttribution(mind.Profile.ActorId, primaryKind, primaryId, primaryCause, activeHazard, memory);
+        return BuildAttribution(mind.Profile.ActorId, primaryKind, primaryId, primaryCause, activeHazard, memory, decisiveTraits: decisiveTraits);
     }
 
     private StepAttribution? BuildWalkAttribution(Mind mind, Participant actor, string purpose, Route route,
         bool discretionaryWalk, string? heldOrderKey, AssetReturnOffer? assetOffer, SustainedCandidate? bestSus,
         Plan? plan, HazardRecord? activeHazard, PersonalMemory? memory, ActorIdentity? identity = null,
-        string? exploreNeedId = null, string? searchGoalId = null)
+        string? exploreNeedId = null, string? searchGoalId = null, string[]? decisiveTraits = null)
     {
         if (World.AttributeCauses != true) return null;
         string primaryKind;
@@ -207,11 +208,11 @@ internal sealed partial class Behavior
             else if (searchGoalId != null)
                 secondaryCause = new("goal", searchGoalId, SubjectId: "search", Tick: tick);
         }
-        return BuildAttribution(mind.Profile.ActorId, primaryKind, primaryId, primaryCause, activeHazard, memory, secondaryCause);
+        return BuildAttribution(mind.Profile.ActorId, primaryKind, primaryId, primaryCause, activeHazard, memory, secondaryCause, decisiveTraits);
     }
 
     private StepAttribution? BuildAttribution(string actorId, string primaryKind, string? primaryId, StepCause? primaryCause,
-        HazardRecord? activeHazard, PersonalMemory? memory, StepCause? secondaryCause = null)
+        HazardRecord? activeHazard, PersonalMemory? memory, StepCause? secondaryCause = null, string[]? decisiveTraits = null)
     {
         if (World.AttributeCauses != true) return null;
         var seen = new HashSet<(string Kind, string Ref)>();
@@ -228,6 +229,11 @@ internal sealed partial class Behavior
 
         TryAdd(primaryCause);
         TryAdd(secondaryCause);
+        if (decisiveTraits != null)
+        {
+            foreach (string tid in decisiveTraits)
+                TryAdd(new("trait", tid, Tick: tick));
+        }
         if (AffectCauses != null)
         {
             foreach (var ac in AffectCauses(actorId, tick, 4))
@@ -272,6 +278,8 @@ internal sealed partial class Behavior
             if (c.SiteId != null) ModuleCatalog.CheckId(c.SiteId, "siteId");
             if (c.Tick is long ct) Require(ct >= 0 && ct <= tick, "Invalid step cause tick.");
             if (c.Weight is int cw) Require(cw >= 0, "Invalid step cause weight.");
+            if (c.Kind == "trait")
+                Require(Traits?.HasDefinition(c.ReferenceId) == true, $"Unknown saved trait '{c.ReferenceId}'.");
         }
     }
 

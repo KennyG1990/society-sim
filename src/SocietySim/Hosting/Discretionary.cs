@@ -536,7 +536,7 @@ internal sealed partial class Behavior
     }
 
     private bool HasUrgentNeedOrWatch(Mind m, Participant actor, long atTick) =>
-        actor.Levels.Any(l => Level(l, atTick) * 100 < needs[l.NeedId].Capacity * m.Profile.Threshold) ||
+        actor.Levels.Any(l => Level(m.Profile.ActorId, l, atTick) * 100 < needs[l.NeedId].Capacity * m.Profile.Threshold) ||
         HasActiveNeedWatchBelow(m, actor, atTick);
 
     private bool HasClaimableOpenShortage(Mind mind, ActorIdentities directory, Dictionary<string, Sighting>? known = null)
@@ -712,7 +712,7 @@ internal sealed partial class Behavior
         {
             var nr = needs[l.NeedId];
             int baseCutoff = (nr.Capacity * m.Profile.Threshold + 99) / 100;
-            long bounded = WatchCrossingTick(m, l, baseCutoff, minTick, maxTick, nr.Decay);
+            long bounded = WatchCrossingTick(m, l, baseCutoff, minTick, maxTick);
             if (bounded <= maxTick) cand = Math.Min(cand, bounded);
         }
         if (m.Goals != null)
@@ -737,9 +737,9 @@ internal sealed partial class Behavior
             foreach (var l in actor.Levels)
             {
                 var rule = needs[l.NeedId];
-                if (rule.Decay == 0) continue;
+                if (!HasNeedDecay(mind.Profile.ActorId, l.NeedId)) continue;
                 int threshold = (rule.Capacity * mind.Profile.Threshold + 99) / 100;
-                long cross = WatchCrossingTick(mind, l, threshold, tick, tick + delay, rule.Decay);
+                long cross = WatchCrossingTick(mind, l, threshold, tick, tick + delay);
                 if (cross < long.MaxValue) delay = Math.Min(delay, cross - tick);
             }
         if (mind.HelpConcerns != null)
@@ -826,7 +826,8 @@ internal sealed partial class Behavior
         long depart,
         out Mind updatedMind,
         out bool discretionaryWalk,
-        ActorIdentities? directory = null)
+        ActorIdentities? directory = null,
+        bool dryRun = false)
     {
         updatedMind = mind;
         discretionaryWalk = false;
@@ -892,13 +893,16 @@ internal sealed partial class Behavior
                                     LastDiscretionaryTick = tick
                                 }
                             };
-                            society?.SpendTime(id, peerId, tick);
-                            DiscretionaryDelta?.Invoke(tick, "discretionaryCompleted", id, mind.Place, "socialVisit", peerId, active.Score);
-                            if (society != null && society.Talks(id) && society.Talks(peerId) &&
-                                NetworkTransit?.Invoke(id) != true && NetworkTransit?.Invoke(peerId) != true &&
-                                !HasSustainedOccupancy(id) && !HasSustainedOccupancy(peerId) &&
-                                SocialExchangeActive?.Invoke() == true)
-                                SocialExchangeDelta?.Invoke(tick, id, peerId, mind.Place, "greet", null, false);
+                            if (!dryRun)
+                            {
+                                society?.SpendTime(id, peerId, tick);
+                                DiscretionaryDelta?.Invoke(tick, "discretionaryCompleted", id, mind.Place, "socialVisit", peerId, active.Score);
+                                if (society != null && society.Talks(id) && society.Talks(peerId) &&
+                                    NetworkTransit?.Invoke(id) != true && NetworkTransit?.Invoke(peerId) != true &&
+                                    !HasSustainedOccupancy(id) && !HasSustainedOccupancy(peerId) &&
+                                    SocialExchangeActive?.Invoke() == true)
+                                    SocialExchangeDelta?.Invoke(tick, id, peerId, mind.Place, "greet", null, false);
+                            }
                             return (null, null, null);
                         }
                         long delay = ComputeSleepDelay(mind, actor, wants: false, blockedForShelter: false, depart, identity, directory);
@@ -1187,8 +1191,8 @@ internal sealed partial class Behavior
                 if (IsSiteExcludedForDiscretionary(id, loc.SiteId, known, policy, hazardActive, loc.SiteId == mind.Place)) continue;
                 int minNeedFinish = loc.SiteId == mind.Place ? 1 : Travel(known[mind.Place], route.First);
                 if (tick + minNeedFinish > departCap) continue;
-                if (actor.Levels.Any(l => needs[l.NeedId].Decay > 0 &&
-                    Level(l, tick + route.Distance + policy.DwellTicks) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
+                if (actor.Levels.Any(l => HasNeedDecay(id, l.NeedId) &&
+                    Level(id, l, tick + route.Distance + policy.DwellTicks) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
                     continue;
 
                 var sig = society?.RelationshipSignals(id, peerId, tick) ?? (50, 0, false, false, 0);
@@ -1223,8 +1227,8 @@ internal sealed partial class Behavior
                 if (IsSiteExcludedForDiscretionary(id, siteId, known, policy, hazardActive, siteId == mind.Place)) continue;
                 int minStep = siteId == mind.Place ? 1 : Travel(known[mind.Place], route.First);
                 if (tick + minStep > departCap) continue;
-                if (actor.Levels.Any(l => needs[l.NeedId].Decay > 0 &&
-                    Level(l, tick + route.Distance + policy.DwellTicks) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
+                if (actor.Levels.Any(l => HasNeedDecay(id, l.NeedId) &&
+                    Level(id, l, tick + route.Distance + policy.DwellTicks) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
                     continue;
 
                 int friendlyCount = 0;
@@ -1271,9 +1275,9 @@ internal sealed partial class Behavior
                 {
                     var st = actor.Levels.First(l => l.NeedId == e.NeedId);
                     var nr = needs[e.NeedId];
-                    int cur = Level(st, tick);
+                    int cur = Level(id, st, tick);
                     int next = Math.Clamp(cur + e.Delta, 0, nr.Capacity);
-                    if (e.Delta > 0) needRelief += Math.Max(0, next - cur) * nr.Weight / Math.Max(1, nr.Capacity / 25);
+                    if (e.Delta > 0) needRelief += ScaleNeedUtility(id, e.NeedId, Math.Max(0, next - cur) * nr.Weight / Math.Max(1, nr.Capacity / 25));
                 }
                 long baseScore = policy.SelfMaintenanceWeight + needRelief;
                 int effort = option.Rule.Cost + option.Rule.Duration;
@@ -1404,11 +1408,11 @@ internal sealed partial class Behavior
                     long finish = tick + route.Distance + rule.Duration;
                     if (finish > MaxTick || finish > departCap) continue;
                     if (rule.Effects.Any(e => e.Delta < 0 &&
-                        Level(actor.Levels.First(l => l.NeedId == e.NeedId), finish) + e.Delta < 0))
+                        Level(identity.ActorId, actor.Levels.First(l => l.NeedId == e.NeedId), finish) + e.Delta < 0))
                         continue;
                     long needHorizon = tick + route.Distance + (rule.Divisible == true ? 1 : rule.Duration);
-                    if (actor.Levels.Any(l => needs[l.NeedId].Decay > 0 &&
-                        Level(l, needHorizon) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
+                    if (actor.Levels.Any(l => HasNeedDecay(identity.ActorId, l.NeedId) &&
+                        Level(identity.ActorId, l, needHorizon) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
                         continue;
                     int floor = Math.Max(rule.ReserveFloor ?? 0, policy.MinStockReserve);
                     if (IsTargetProtectedForDiscretionary(target.TargetId, rule.Units, floor,
@@ -1460,11 +1464,11 @@ internal sealed partial class Behavior
         if (finish > MaxTick || finish > departCap) return null;
         if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) return null;
         if (rule.Effects.Any(e => e.Delta < 0 &&
-            Level(actor.Levels.First(l => l.NeedId == e.NeedId), finish) + e.Delta < 0))
+            Level(identity.ActorId, actor.Levels.First(l => l.NeedId == e.NeedId), finish) + e.Delta < 0))
             return null;
         long needHorizon = tick + route.Distance + (rule.Divisible == true ? 1 : rule.Duration);
-        if (actor.Levels.Any(l => needs[l.NeedId].Decay > 0 &&
-            Level(l, needHorizon) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
+        if (actor.Levels.Any(l => HasNeedDecay(identity.ActorId, l.NeedId) &&
+            Level(identity.ActorId, l, needHorizon) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
             return null;
         int floor = Math.Max(rule.ReserveFloor ?? 0, policy.MinStockReserve);
         if (IsTargetProtectedForDiscretionary(target.TargetId, rule.Units, floor, route.Distance == 0, target.Available))

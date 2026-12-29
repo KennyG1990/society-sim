@@ -66,6 +66,7 @@ public sealed partial class EngineSession
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         var all = new List<LimitUse>();
+        if (traits != null) all.AddRange(traits.Limits());
         if (behavior != null) all.AddRange(behavior.Limits());
         if (deliberation != null) all.Add(deliberation.ReadingLimit());
         if (social != null) all.Add(social.RuleChanges());

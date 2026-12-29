@@ -237,6 +237,18 @@ internal static class LimitsContract
 
     private static readonly Scene[] Scenes =
     [
+        new("traitDefinitions", 256, "identity", Nothing, (p, i) => p.Game.DefineTrait(new($"t{i}")).Applied) { End = (p, i) => p.Game.RemoveTrait(new($"t{i}")) },
+        new("traitCategories", 64, "identity", Nothing, (p, i) => p.Game.DefineTrait(new($"t{i}", $"c{i}")).Applied) { End = (p, i) => p.Game.RemoveTrait(new($"t{i}")) },
+        new("traitExclusions", 2_048, "identity", p => { for (int i = 0; i < 66; i++) p.Game.DefineTrait(new($"t{i}")); }, (p, i) =>
+        {
+            int a = 0, r = i;
+            while (r >= 65 - a) { r -= 65 - a; a++; }
+            return p.Game.DefineTraitExclusion(new($"t{a}", $"t{a + 1 + r}")).Applied;
+        }),
+        new("actorTraits", 16, "identity", p => { p.Game.BindActor(new("bob", "bob", "worker")); for (int i = 0; i < 24; i++) p.Game.DefineTrait(new($"t{i}")); },
+            (p, i) => p.Game.SetTraits(new("bob", [.. p.Game.TraitStatus(new("bob")).Actors[0].TraitIds, $"t{i}"])).Applied)
+            { Owner = "actor", OwnerId = "bob", End = (p, i) => p.Game.SetTraits(new("bob", p.Game.TraitStatus(new("bob")).Actors[0].TraitIds.Where(t => t != $"t{i}").ToArray())) },
+
         new("needDefinitions", 1_024, Behavior, Village, (p, i) => p.Game.DefineNeed(new($"n{i}", 100, 0))),
         new("resourceDefinitions", 1_024, Behavior, Village, (p, i) => p.Game.DefineResource(new($"r{i}", 100))),
         new("actionDefinitions", 1_024, Behavior, Village, (p, i) => p.Game.DefineAction(new($"a{i}", 1, "bread", 1, 1, [new("food", 60)])).Applied),
@@ -581,8 +593,8 @@ internal static class LimitsContract
         using (var game = EngineSession.Connect(Manifest(all, "br1"), slot)) Require(Text(game.ReadLimits()) == rows, "A reopened world must show the same.");
         // A module that is off shows nothing, also when its records are kept.
         using (var game = EngineSession.Connect(Manifest("identity command"), Path.Combine(root, "few.sim")))
-            Require(string.Join(' ', game.ReadLimits().Limits.Select(x => x.Limit)) == "commandGroups commandGroupMembers commandDelegations standingDirectives commandOrders", $"Only command is on: {Text(game.ReadLimits())}");
-        using (var game = EngineSession.Connect(Manifest("identity"), Path.Combine(root, "none.sim"))) Require(game.ReadLimits().Limits.Length == 0, "Nothing here has a limit.");
+            Require(string.Join(' ', game.ReadLimits().Limits.Select(x => x.Limit)) == "traitDefinitions traitCategories traitExclusions actorTraits commandGroups commandGroupMembers commandDelegations standingDirectives commandOrders", $"Only identity and command are on: {Text(game.ReadLimits())}");
+        using (var game = EngineSession.Connect(Manifest("memory"), Path.Combine(root, "none.sim"))) Require(game.ReadLimits().Limits.Length == 0, "Nothing here has a limit.");
         var closed = EngineSession.Connect(Manifest("identity"), Path.Combine(root, "closed.sim"));
         closed.Dispose();
         try { closed.ReadLimits(); throw new Exception("A closed session can't be read."); }

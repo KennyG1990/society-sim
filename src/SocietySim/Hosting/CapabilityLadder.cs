@@ -303,7 +303,7 @@ internal sealed partial class Behavior
             if (actors.TryGetValue(who, out var actor) && actor.Levels.FirstOrDefault(l => l.NeedId == need) is { } level)
             {
                 int most = needs[need].Capacity;
-                sum += 100L * (most - Level(level, tick)) / most;
+                sum += 100L * (most - Level(who, level, tick)) / most;
                 count++;
             }
         return count == 0 ? 0 : (int)(sum / count);

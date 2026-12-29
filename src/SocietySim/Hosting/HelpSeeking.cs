@@ -189,7 +189,7 @@ internal sealed partial class Behavior
     }
 
     private int Measured(string actorId,string needId) =>
-        Level(actors[actorId].Levels.Single(l=>l.NeedId==needId),tick);
+        Level(actorId,actors[actorId].Levels.Single(l=>l.NeedId==needId),tick);
 
     private bool DutyActive(Mind m,string? goalId)
     {
@@ -271,19 +271,19 @@ internal sealed partial class Behavior
         foreach (var l in actor.Levels)
         {
             int below=WatchBelow(m,l.NeedId,atTick);
-            if (below>0 && Level(l,atTick)<below) return true;
+            if (below>0 && Level(m.Profile.ActorId,l,atTick)<below) return true;
         }
         return false;
     }
 
-    internal long WatchCrossingTick(Mind m,LevelState l,int baseCutoff,long minTick,long maxTick,int decay)
+    internal long WatchCrossingTick(Mind m,LevelState l,int baseCutoff,long minTick,long maxTick)
     {
         int w=WatchBelow(m,l.NeedId,minTick);
         int cutoff=w>baseCutoff ? w : baseCutoff;
-        if (Level(l,minTick)<cutoff) return minTick;
-        if (decay<=0) return long.MaxValue;
-        long tCross=l.At+(l.Level-cutoff)/decay+1;
-        long bounded=Math.Max(minTick,tCross);
+        if (Level(m.Profile.ActorId,l,minTick)<cutoff) return minTick;
+        if (cutoff<=0 || !HasNeedDecay(m.Profile.ActorId,l.NeedId)) return long.MaxValue;
+        long dt=TicksUntilLevelAtMost(m.Profile.ActorId,l,minTick,cutoff-1);
+        long bounded=dt>=long.MaxValue-minTick ? long.MaxValue : minTick+dt;
         if (w>baseCutoff)
         {
             long earliestExpiry=long.MaxValue;
@@ -301,7 +301,7 @@ internal sealed partial class Behavior
             }
             if (bounded>=earliestExpiry && earliestExpiry<=maxTick)
             {
-                long nextRecalc=WatchCrossingTick(m,l,baseCutoff,earliestExpiry,maxTick,decay);
+                long nextRecalc=WatchCrossingTick(m,l,baseCutoff,earliestExpiry,maxTick);
                 return nextRecalc;
             }
         }
@@ -638,7 +638,7 @@ internal sealed partial class Behavior
             long finish=tick+o.Rule.Duration;
             if (finish>MaxTick || !Fits(g,tick,finish,identity)) continue;
             if (o.Rule.Effects.Any(e=>e.Delta<0 &&
-                Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
+                Level(m.Profile.ActorId,actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
             return true;
         }
         return false;
@@ -684,11 +684,12 @@ internal sealed partial class Behavior
         if (p.NeedId!=null)
         {
             string reason=p.GoalId!=null && Missed(m,p.GoalId,directory) ? "missedDuty" : "need";
-            int level=Measured(p.ActorId,p.NeedId);
+            var state=actors[p.ActorId].Levels.Single(l=>l.NeedId==p.NeedId);
+            int level=Level(p.ActorId,state,tick);
             int below=p.Below!.Value;
-            int decay=needs[p.NeedId].Decay;
             int baseU=Math.Max(1,100*(below-level)/below);
-            int decayBonus=decay>0 ? Math.Clamp((int)(20-Math.Min(20,(level+decay-1)/decay)),0,20) : 0;
+            long dtZero=HasNeedDecay(p.ActorId,p.NeedId) ? TicksUntilLevelAtMost(p.ActorId,state,tick,0) : long.MaxValue;
+            int decayBonus=dtZero<long.MaxValue ? Math.Clamp((int)(20-Math.Min(20L,dtZero)),0,20) : 0;
             int dutyBonus=reason=="missedDuty"
                 ? m.Goals!.First(g=>g.Rule.GoalId==p.GoalId).Rule.Importance/5 : 0;
             return (reason,Math.Clamp(baseU+decayBonus+dutyBonus,1,100));
