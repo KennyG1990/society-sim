@@ -899,7 +899,7 @@ public sealed partial class EngineSession : IDisposable
     private static long SocialImageTick(SocialImage? img) =>
         img == null ? 0 : Math.Max(
             MaxTickOrZero(img.Events, e => e.Tick),
-            Math.Max(MaxTickOrZero(img.Announcements, a => a.Tick), MaxTickOrZero(img.Relations?.Together, s => s.Last)));
+            Math.Max(MaxTickOrZero(img.Announcements, a => a.Tick), Math.Max(MaxTickOrZero(img.Relations?.Together, s => s.Last), img.Standoffs?.Last ?? 0)));
     private long SocialNow => Math.Max(Math.Max(behavior?.Now ?? image.Behavior?.Tick ?? 0, social?.Tick ?? 0),
         Math.Max(
             Math.Max(institution?.Tick ?? image.Institution?.Entries.LastOrDefault()?.Act.Tick ?? 0,

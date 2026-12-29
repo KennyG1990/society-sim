@@ -88,6 +88,7 @@ internal sealed record SocialImage(SocialEvent[] Events)
 {
     public SocialAnnouncementRecord[]? Announcements { get; init; }
     public RelationsImage? Relations { get; init; }
+    public StandoffImage? Standoffs { get; init; }
 }
 internal readonly record struct SocialExchangeInfo(string Speaker, string Listener, string ExchangeKind, string? SubjectId, bool Private);
 
@@ -926,7 +927,7 @@ internal sealed partial class Social
                 Leave(key, a); break;
             case "exit":
                 world?.RequireExternal(a);
-                departed.Add(a); talking.Remove(a);
+                departed.Add(a); talking.Remove(a); ForgetStandoffs(a);
                 foreach (var name in members.Keys) Leave(name, a);
                 break;
             default: throw new ArgumentException("Unknown social event kind.");
@@ -1175,7 +1176,7 @@ internal sealed partial class Social
     }
 
     internal SocialEvent[] EventsSnapshot() => events.Values.ToArray();
-    internal SocialImage Capture() => new(events.Values.ToArray()) { Announcements = CaptureAnnouncements(), Relations = CaptureRelations() };
+    internal SocialImage Capture() => new(events.Values.ToArray()) { Announcements = CaptureAnnouncements(), Relations = CaptureRelations(), Standoffs = CaptureStandoffs() };
     internal static Social Restore(SocialImage image, ActorIdentities ids)
     {
         var value = new Social();
@@ -1185,6 +1186,7 @@ internal sealed partial class Social
             foreach (var e in image.Events)
                 if (!value.Apply(e, ids, null, true)) throw new ArgumentException();
             value.RestoreShared(image.Relations, ids);
+            value.RestoreStandoffs(image.Standoffs, ids);
             value.RestoreAnnouncements(image.Announcements, ids);
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException)

@@ -16,6 +16,8 @@ public sealed record DiscretionaryPolicy(
 {
     /// <summary>How many percent of their affinity count when somebody decides whom to visit. 50 if left out.</summary>
     public int? AffinityWeight { get; init; }
+    /// <summary>How many percent of how it goes between two count when they choose where to go: they'd rather visit somebody who gives way to them, and keep away from places where somebody is to whom they give way. 0 if left out.</summary>
+    public int? StandoffWeight { get; init; }
 
     public bool Equals(DiscretionaryPolicy? other) =>
         other is not null &&
@@ -31,6 +33,7 @@ public sealed record DiscretionaryPolicy(
         MinStockReserve == other.MinStockReserve &&
         AllowExplore == other.AllowExplore &&
         AffinityWeight == other.AffinityWeight &&
+        StandoffWeight == other.StandoffWeight &&
         (GatheringTags == null
             ? other.GatheringTags == null
             : other.GatheringTags != null && GatheringTags.SequenceEqual(other.GatheringTags, StringComparer.Ordinal));
@@ -50,6 +53,7 @@ public sealed record DiscretionaryPolicy(
         hash.Add(MinStockReserve);
         hash.Add(AllowExplore);
         hash.Add(AffinityWeight);
+        hash.Add(StandoffWeight);
         if (GatheringTags != null)
             foreach (var tag in GatheringTags) hash.Add(tag, StringComparer.Ordinal);
         return hash.ToHashCode();
@@ -224,6 +228,7 @@ internal sealed partial class Behavior
                 policy.MinPeerAffinity is >= -100 and <= 100 &&
                 policy.MaxPeerResentment is >= 1 and <= 100 &&
                 policy.AffinityWeight is null or >= 0 and <= 1_000 &&
+                policy.StandoffWeight is null or >= 0 and <= 1_000 &&
                 policy.MinStockReserve is >= 0 and <= 1_000_000,
             "Invalid discretionary policy bounds.");
         var tags = NormalizeSiteTags(policy.GatheringTags, restoring);
@@ -1117,6 +1122,17 @@ internal sealed partial class Behavior
             bestPlan = plan;
         }
 
+        // Who is where, as far as they know, and to whom of them they give way. The one they visit counts by itself.
+        List<(string Peer, string Site, int Way)>? wary = null;
+        long Standing(string site, string? visits = null)
+        {
+            if (policy.StandoffWeight is not > 0 || society == null) return 0;
+            wary ??= WaryOf(id, mind, dState);
+            long sum = visits == null ? 0 : society.WayWith(id, visits, tick);
+            foreach (var (peer, at, way) in wary) if (at == site && peer != visits) sum += way;
+            return sum * policy.StandoffWeight.Value / 100;
+        }
+
         // 4A. Evaluate social visit candidates.
         if (!inCooldown && policy.SocialWeight > 0)
         {
@@ -1170,7 +1186,7 @@ internal sealed partial class Behavior
                 affectBps = Math.Clamp(affectBps, 5_000, 14_000);
                 long raw = weighted * affectBps / 10_000L;
                 raw = PreferenceMultiplier(dState, "peer", peerId, raw);
-                raw += siteMemoryValence.GetValueOrDefault(loc.SiteId) + peerMemoryValence.GetValueOrDefault(peerId);
+                raw += siteMemoryValence.GetValueOrDefault(loc.SiteId) + peerMemoryValence.GetValueOrDefault(peerId) + Standing(loc.SiteId, peerId);
                 raw -= route.Distance * 12L;
                 if (raw <= 0) continue;
 
@@ -1216,7 +1232,7 @@ internal sealed partial class Behavior
                 int affectBps = Math.Clamp(10_000 + (morale - 50) * 35 - resentment * 30 - (stress + grief) * 20, 5_000, 14_000);
                 long raw = baseScore * affectBps / 10_000L;
                 raw = PreferenceMultiplier(dState, "site", siteId, raw);
-                raw += siteMemoryValence.GetValueOrDefault(siteId);
+                raw += siteMemoryValence.GetValueOrDefault(siteId) + Standing(siteId);
                 raw -= route.Distance * 12L;
                 if (raw <= 0) continue;
 
@@ -1259,7 +1275,7 @@ internal sealed partial class Behavior
                     int famBps = FamilyPreferenceBps(id, actFam, tick);
                     if (famBps != 10_000) raw = Math.Max(1L, raw * famBps / 10_000L);
                 }
-                raw += siteMemoryValence.GetValueOrDefault(option.Route.Place);
+                raw += siteMemoryValence.GetValueOrDefault(option.Route.Place) + Standing(option.Route.Place);
                 raw -= option.Rule.Cost + option.Route.Distance * 12L;
                 if (raw <= 0) continue;
 
@@ -1322,6 +1338,15 @@ internal sealed partial class Behavior
         }
 
         return (null, null, null);
+    }
+
+    // Those they give way to, where they see them now or have seen them last.
+    private List<(string Peer, string Site, int Way)> WaryOf(string id, Mind mind, DiscretionaryState state)
+    {
+        // What they've seen has just been brought up to date. It has room for some of those here only, so they look around for them.
+        var here = (occupants?.GetValueOrDefault(mind.Place) ?? []).Where(peer => IsVisiblePeer(id, peer)).Select(peer => (Peer: peer, Site: mind.Place));
+        return [.. (state.SeenPeers ?? []).Where(s => s.SiteId != mind.Place).Select(s => (Peer: s.ActorId, Site: s.SiteId)).Concat(here)
+            .Select(p => (p.Peer, p.Site, Way: society!.WayWith(id, p.Peer, tick))).Where(p => p.Way < 0)];
     }
 
     private IEnumerable<Option> DiscretionaryOptions(
