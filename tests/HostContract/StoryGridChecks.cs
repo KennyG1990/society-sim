@@ -7,6 +7,12 @@ internal static class StoryGridContract
     public static void Check(string directory)
     {
         WhatsMoreThanChance();
+        TheSameInBothHalves();
+        KeptOrMissed();
+        EveryModuleCanGo();
+        WhatCantBeMeasured();
+        WhichWay();
+        MadeUpInBoth();
         AFoundLink();
         BothWays();
         Console.WriteLine("PASS: #727 the grid shows what a module changes");
@@ -19,15 +25,78 @@ internal static class StoryGridContract
             if (StoryGrid.Clear(up, down) != clear) throw new Exception($"{up} up and {down} down: {!clear}");
     }
 
+    // Every other world belongs to the same half. If the halves don't agree, all of them together say nothing.
+    private static void TheSameInBothHalves()
+    {
+        int[] Half(int even, int odd) => [.. Enumerable.Range(0, 60).Select(i => i % 2 == 0 ? even : odd)];
+        foreach (var (ways, mark) in new[] { (Half(1, 1), "more"), (Half(-1, -1), "less"), (Half(1, 0), "."), (Half(1, -1), "."), ([.. Half(1, 1), .. Enumerable.Range(0, 20).Select(i => i % 2 == 0 ? 0 : -1)], "more"), ([.. Half(1, 0), .. Enumerable.Range(0, 6).Select(i => i % 2 == 0 ? 0 : -1)], ".") })
+            if (StoryGrid.Mark(ways) != mark) throw new Exception($"{string.Join(" ", ways)}: {StoryGrid.Mark(ways)} instead of {mark}");
+    }
+
+    private static void KeptOrMissed()
+    {
+        // A promise from 10 to 20. The other one comes again every 50 ticks, until 175 at the latest.
+        Commitment once = new("ada", "job", "guild", 1, "work", 10, 20, 50), often = once with { Period = 50, Until = 175 };
+        foreach (var (rule, done, now, kept) in new (Commitment, long?, long, bool?)[]
+        {
+            (once, null, 15, null), (once, null, 20, null), (once, null, 21, false), (once, 10, 15, true), (once, 10, 90, true), (once with { Active = false }, null, 90, null),
+            (often, null, 15, null), (often, null, 21, false), (often, 10, 70, true), (often, 10, 71, false), (often, 60, 71, true), (often, 110, 170, true), (often, 110, 171, false), (often, 160, 400, true), (often, 110, 400, false)
+        })
+            if (StoryTable.Kept(new(rule, done), now) != kept) throw new Exception($"{rule} done in {done}, at {now}: {StoryTable.Kept(new(rule, done), now)}");
+    }
+
+    // Whatever builds on a module goes with it, and what it did is up to the game then. So each of these worlds opens.
+    private static void EveryModuleCanGo()
+    {
+        foreach (string module in ModuleCatalog.Describe().Select(s => s.Id).Where(m => m is not ("identity" or "behavior")))
+            for (int seed = 0; seed < 12; seed++)
+            {
+                var manifest = StoryTable.Without(new StoryWriter(seed, with: module).Manifest, StoryTable.Gone(module));
+                if (manifest.Enable.Contains(module)) throw new Exception($"{module} is still there.");
+                try { using var game = EngineSession.Connect(manifest); }
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException) { throw new Exception($"World {seed} doesn't open without {module}: {e.Message}"); }
+            }
+    }
+
+    private static string[] Row(string grid, string module) => [.. grid.Split('\n').Single(r => r.StartsWith($"| `{module}`", StringComparison.Ordinal)).Split('|').Select(f => f.Trim())];
+    private static string Field(string grid, string module, string head) => Row(grid, module)[Array.IndexOf([.. grid.Split('\n').Single(r => r.StartsWith("| Switched off", StringComparison.Ordinal)).Split('|').Select(f => f.Trim())], head)];
+
+    private static void WhatCantBeMeasured()
+    {
+        string grid = StoryGrid.Draw(["social", "memory"], 0, 12);
+        foreach (string head in new[] { "News heard", "Trust", "Affinity" })
+            if (Field(grid, "social", head) != "" || Field(grid, "memory", head) == "") throw new Exception($"{head} can only be measured with social:\n{grid}");
+        if (!Row(grid, "social")[1].Contains("coalitions", StringComparison.Ordinal) || int.Parse(Field(grid, "social", "Used in")) is 0 or > 12) throw new Exception($"What goes with it, and where it did something:\n{grid}");
+    }
+
+    // Every other story is made up in the world without the module.
+    private static void MadeUpInBoth()
+    {
+        var first = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
+        StoryGrid.Draw(["chronicle"], 0, 10, () => new Starts(manifest => first.TryAdd(manifest.World, manifest.Enable.Contains("chronicle"))));
+        if (first.Count != 10 || first.Values.Count(with => with) != 5) throw new Exception($"{first.Values.Count(with => with)} of {first.Count} stories are made up in the world with the module.");
+    }
+
+    private sealed class Starts(Action<HostManifest> seen) : StoryRule
+    {
+        internal override string Name => "starts";
+        internal override void Begin(HostManifest manifest) => seen(manifest);
+    }
+
+    // Whoever plays these worlds lets one person deceive another whenever there's a chronicle. That can only cost trust, so there's more of it without one.
+    private static void WhichWay()
+    {
+        string grid = StoryGrid.Draw(["chronicle"], 0, 100, () => new Deceit());
+        if (Field(grid, "chronicle", "Trust") != "more") throw new Exception($"Trust is the wrong way round:\n{grid}");
+    }
+
     // Whoever plays these worlds makes everybody needier whenever there's a chronicle. Nothing in the engine does that. So only that row may show it, and only in what follows from it.
     private static void AFoundLink()
     {
-        string[] rows = StoryGrid.Draw(["chronicle", "sensors"], 0, 40, () => new Needier()).Split('\n'), plain = StoryGrid.Draw(["chronicle", "sensors"], 0, 40).Split('\n');
-        string[] Row(string[] grid, string module) => [.. grid.Single(r => r.StartsWith($"| `{module}`", StringComparison.Ordinal)).Split('|').Select(f => f.Trim())];
-        int empty = Array.IndexOf([.. rows.Single(r => r.StartsWith("| Switched off", StringComparison.Ordinal)).Split('|').Select(f => f.Trim())], "Empty needs");
-        if (Row(rows, "chronicle")[empty] != "less") throw new Exception($"The link isn't found:\n{string.Join('\n', rows)}");
+        string rows = StoryGrid.Draw(["chronicle", "sensors"], 0, 40, () => new Needier()), plain = StoryGrid.Draw(["chronicle", "sensors"], 0, 40);
+        if (Field(rows, "chronicle", "Empty needs") != "less" || Field(rows, "chronicle", "Low needs") == "more") throw new Exception($"The link isn't found:\n{rows}");
         foreach (var (grid, module) in new[] { (rows, "sensors"), (plain, "sensors"), (plain, "chronicle") })
-            if (Row(grid, module).Any(f => f is "more" or "less")) throw new Exception($"There's nothing to find for {module}:\n{string.Join('\n', grid)}");
+            if (Row(grid, module).Any(f => f is "more" or "less")) throw new Exception($"There's nothing to find for {module}:\n{grid}");
         if (StoryGrid.Draw(["chronicle"], 0, 40, () => new Needier()) != StoryGrid.Draw(["chronicle"], 0, 40, () => new Needier())) throw new Exception("The same worlds give another grid.");
     }
 
@@ -35,8 +104,21 @@ internal static class StoryGridContract
     private static void BothWays()
     {
         string grid = StoryGrid.Draw(["chronicle"], 0, 60, () => new Needier(bothWays: true));
-        string[] row = [.. grid.Split('\n')[^1].Split('|').Select(f => f.Trim())];
-        if (row.Any(f => f is "more" or "less") || int.Parse(row[2]) < 20) throw new Exception($"It goes both ways:\n{grid}");
+        if (Row(grid, "chronicle").Any(f => f is "more" or "less") || int.Parse(Field(grid, "chronicle", "Act differently")) < 20) throw new Exception($"It goes both ways:\n{grid}");
+    }
+
+    private sealed class Deceit : StoryRule
+    {
+        private HostManifest world = null!;
+        private int times;
+        internal override string Name => "deceit";
+        internal override void Begin(HostManifest manifest) => world = manifest;
+        internal override void After(Step step, Answer answer, StoryGame game)
+        {
+            if (!world.Enable.Contains("chronicle") || !world.Enable.Contains("social") || !game.Lives || ++times % 20 != 0) return;
+            string[] people = [.. (StoryGame.Peek(() => game.Session.ReadAutonomyStatuses())?.Actors ?? []).Select(a => a.ActorId).Order(StringComparer.Ordinal)];
+            foreach (string who in people.Take(1)) foreach (string other in people.Skip(1)) StoryGame.Peek(() => (object)game.Session.RecordSocial(new($"deceit-{times}-{other}", game.Now, who, "deception", other)));
+        }
     }
 
     private sealed class Needier(bool bothWays = false) : StoryRule

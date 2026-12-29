@@ -15,7 +15,7 @@ internal static class StoryTable
         int worlds = 0, differ = 0;
         for (int seed = from; seed < to; seed++)
         {
-            var (with, without) = Both(seed, module, gone);
+            var (with, without) = Both(seed, module, gone, toldWith: true);
             worlds++;
             if (with.Acts != without.Acts) differ++;
             foreach (string what in with.Sums.Keys.Union(without.Sums.Keys))
@@ -44,46 +44,72 @@ internal static class StoryTable
         return gone;
     }
 
-    /// <summary>The same world with a module and without it. What the module did for others, the game does then.</summary>
-    internal static (Played With, Played Without) Both(int seed, string module, HashSet<string> gone, Func<StoryRule>? also = null)
+    /// <summary>
+    /// The same world with a module and without it. The story is made up while one of the two goes on, and then told again to the other. So its calls fit the first one a bit better.
+    /// </summary>
+    internal static (Played With, Played Without) Both(int seed, string module, HashSet<string> gone, bool toldWith, Func<StoryRule>? also = null)
     {
         var writer = new StoryWriter(seed, with: module);
         var steps = new List<Step>();
-        var with = Play(writer.Manifest, writer.People, game => writer.Tell(game).Select(s => { steps.Add(s); return s; }), also);
-        string[] left = [.. writer.Manifest.Enable.Where(m => !gone.Contains(m))];
-        return (with, Play(writer.Manifest with { Enable = left, Provides = StoryWriter.Provides(left) }, writer.People, _ => steps, also));
+        HostManifest with = writer.Manifest, without = Without(with, gone);
+        var first = Play(toldWith ? with : without, writer.People, game => writer.Tell(game).Select(s => { steps.Add(s); return s; }), also);
+        var second = Play(toldWith ? without : with, writer.People, _ => steps, also);
+        return toldWith ? (first, second) : (second, first);
     }
 
-    internal sealed record Played(Dictionary<string, long> Sums, string Acts);
+    /// <summary>What the modules did that are gone, the game is responsible for then.</summary>
+    internal static HostManifest Without(HostManifest manifest, HashSet<string> gone)
+    {
+        string[] left = [.. manifest.Enable.Where(m => !gone.Contains(m))];
+        return manifest with { Enable = left, Provides = StoryWriter.Provides(left) };
+    }
+
+    /// <param name="Worked">The commands that worked at least once.</param>
+    internal sealed record Played(Dictionary<string, long> Sums, string Acts, HashSet<string> Worked);
+
+    /// <summary>Whether somebody has kept a promise. Null if it isn't over yet, or was taken back. One that comes again and again counts by the last time that's over.</summary>
+    internal static bool? Kept(GoalState goal, long now)
+    {
+        var c = goal.Rule;
+        if (c.Period == 0 || !c.Active || c.End >= now) return goal.Fulfilled != null ? true : c.Active && c.End < now ? false : null;
+        return goal.Fulfilled >= c.Start + (Math.Min(now - 1, Math.Max(c.End, c.Until ?? now)) - c.End) / c.Period * c.Period;
+    }
 
     private static Played Play(HostManifest manifest, string[] people, Func<StoryGame, IEnumerable<Step>> steps, Func<StoryRule>? also)
     {
         var sums = new Dictionary<string, long>(StringComparer.Ordinal);
         var acts = new System.Text.StringBuilder();
+        var worked = new HashSet<string>(StringComparer.Ordinal);
         void Add(string what, long much) => sums[what] = sums.GetValueOrDefault(what) + much;
         StoryTeller.Tell(manifest, steps, [.. also == null ? new StoryRule[0] : [also()], new AtTheEnd(game =>
         {
+            var most = game.Lives ? StoryGame.Peek(() => game.Session.DescribeBehavior())?.Needs.ToDictionary(n => n.NeedId, n => n.Capacity) : null;
             foreach (string who in people)
             {
                 if (game.Lives)
-                    foreach (var level in StoryGame.Peek(() => game.Session.ReadBehavior(new(who)))?.Levels ?? []) Add(level.Level == 0 ? "needs at 0" : level.Level < 30 ? "needs below 30" : "needs of 30 and more", 1);
+                    foreach (var level in StoryGame.Peek(() => game.Session.ReadBehavior(new(who)))?.Levels ?? [])
+                    {
+                        Add(level.Level * 100 < 30 * most![level.NeedId] ? "needs below 30 %" : "needs of 30 % and more", 1);
+                        if (level.Level == 0) Add("needs at 0", 1);
+                    }
                 foreach (var goal in game.Lives ? StoryGame.Peek(() => game.Session.ReadAutonomy(new(who)))?.Actor?.Goals ?? [] : [])
-                    if (goal.Fulfilled != null) Add("promises kept", 1);
-                    else if (goal.Rule is { Active: true, Period: 0 } && goal.Rule.End < game.Now) Add("promises missed", 1);
+                    if (Kept(goal, game.Now) is { } kept) Add(kept ? "promises kept" : "promises missed", 1);
                 if (manifest.Enable.Contains("social") && StoryGame.Peek(() => game.Session.ReadSocial(new(who))) is { } social)
                 {
                     Add("news somebody has heard", social.Reports.Length);
-                    Add("trust", social.Relationships.Sum(r => r.Trust));
+                    Add("trust, from 50", social.Relationships.Sum(r => r.Trust - 50));
                     Add("affinity", social.Relationships.Sum(r => r.Affinity));
                 }
             }
-            if (manifest.Enable.Contains("affect")) Add("morale", StoryGame.Peek(() => game.Session.AffectStatus(new()))?.Actors.Sum(a => (long)a.Morale) ?? 0);
+            if (manifest.Enable.Contains("affect")) Add("morale, from 50", StoryGame.Peek(() => game.Session.AffectStatus(new()))?.Actors.Sum(a => a.Morale - 50L) ?? 0);
             if (manifest.Enable.Contains("markets")) Add("prices away from their base", StoryGame.Peek(() => game.Session.MarketStatus(new("world")))?.Quotes.Sum(q => Math.Abs(q.CurrentPrice - q.BasePrice)) ?? 0);
             if (StoryGame.Peek(() => game.Session.LifecycleStatus(new())) is { } life) Add("people who died", life.Actors.Count(a => a.Status == "deceased"));
         })], (step, answer) =>
         {
             Add(answer.Accepted ? "calls that worked" : "calls that were refused", 1);
-            if (answer.Worked && (step.Op == "marketTrade" || step.Op == "trade" && (string?)step.Data["kind"] is "buy" or "barter" or "deliver")) Add("trades", 1);
+            if (answer.Worked) worked.Add(step.Op);
+            // An order only counts once it has arrived.
+            if (answer.Worked && (step.Op == "marketTrade" || step.Op == "trade" && (string?)step.Data["kind"] is "barter" or "deliver")) Add("trades", 1);
             if (step.Op != "advanceAutonomy" || !answer.Accepted) return;
             foreach (var e in answer.Result!["events"]!.AsArray())
             {
@@ -93,7 +119,7 @@ internal static class StoryTable
                 acts.Append(e["tick"]).Append(kind).Append(e["actorId"]).Append(' ');
             }
         });
-        return new(sums, acts.ToString());
+        return new(sums, acts.ToString(), worked);
     }
 
     private sealed class AtTheEnd(Action<StoryGame> look) : StoryRule

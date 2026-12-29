@@ -132,7 +132,7 @@ internal sealed class StoryGame(HostManifest manifest) : IDisposable
         $"{e.GetType().Name} {e.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains("SocietySim.Hosting", StringComparison.Ordinal))?.Trim().Split(" in ")[0]}".TrimEnd(), details);
 
     /// <summary>What the engine says to a question. It isn't part of the story.</summary>
-    internal string Ask(string op, string data) => Reply(Session, $"{{\"id\":0,\"op\":\"{op}\",\"data\":{data}}}").Text;
+    internal string Ask(string op, string data) => Reply(Session, $"{{\"id\":1,\"op\":\"{op}\",\"data\":{data}}}").Text;
 
     internal byte[] Save() => Session.ExportCheckpointBytes();
 
