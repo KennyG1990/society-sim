@@ -620,6 +620,7 @@ public sealed partial class EngineSession : IDisposable
             behavior.ActorDeparted=Departed;
             behavior.ActorEnded=EndedAt;
             behavior.ActorCanWork=CanWorkLifecycle;
+            behavior.SkillOf=(actor,domain)=>skills==null ? (0,10_000) : (skills.LevelAt(actor,domain,Math.Max(SkillsTick,behavior.Now)),skills.TalentOf(actor,domain));
             behavior.ShortageDelta=(atTick,kind,actorId,siteId,ticketId)=>
                 EmitDelta(atTick,"behavior",kind,actorId:actorId,siteId:siteId,referenceId:ticketId);
             behavior.GroupDelta=(atTick,group,siteId,projectId)=>EmitDelta(atTick,"behavior","groupChoice",siteId:siteId,subjectId:group,referenceId:projectId);
