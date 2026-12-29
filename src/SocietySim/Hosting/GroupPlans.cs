@@ -339,7 +339,7 @@ internal sealed partial class Behavior
     // Who had a full agenda until a group has just taken back a share. Always empty when nobody is thinking.
     private readonly HashSet<string> hasRoom = new(StringComparer.Ordinal);
 
-    // Another group may have asked them in vain just before. It's the one thing that makes room for work without the game doing anything, so those groups ask again.
+    // Another group may have asked them in vain just before, so those groups ask again. They can't wait for the next thing the game does, or it would matter how big a step it takes.
     private void AskAgain(ActorIdentities ids, Dictionary<string, List<string>>? members)
     {
         if (hasRoom.Count == 0) return;

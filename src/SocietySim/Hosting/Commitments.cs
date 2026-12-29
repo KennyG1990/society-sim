@@ -817,9 +817,10 @@ internal sealed partial class Behavior
             foreach (var row in m.Directions??[])
                 if (ReadLead(m,row,identity,actor,known,routes,out _,out _,fits:hazardActive ? a=>HazardAllows(a.Route,a.Value,hereHazardScore) : null) is {} lead &&
                     lead.Start<=tick && lead.Value>0) yield return lead;
-            // They can't know how long they'll have to look, so they have to start right away.
+            // They can't know how long they'll have to look, so they have to start right away. Whether a share keeps them from it is what's being asked here.
+            List<Appointment> Own() => [.. later().Where(a=>a.Rule.ProjectId==null)];
             foreach (var g in looks?.Invoke()!=false ? m.Goals.Where(g=>g.Rule.ProjectId==null) : [])
-                if (FindPlaceSearch(m,actor,identity,known,routes,0,later,hazardActive,hereHazardScore,only:g) is {} look)
+                if (FindPlaceSearch(m,actor,identity,known,routes,0,Own,hazardActive,hereHazardScore,only:g) is {} look)
                     yield return Open(g.Rule,look.Route,look.Value) with { Latest=tick+look.Route.Distance };
             foreach (var a in later()) yield return a;
             // If they don't know the place of a later one, they want to be at home when it opens, so that they have all the time to look for it.
@@ -1003,7 +1004,9 @@ internal sealed partial class Behavior
             long value=Expected(m,option,Score(actor,rule,arrival,route.Distance,c.Family)+bonus-c.EstimatedCost);
             if (hazardActive && !HazardAllows(route,value,hereHazardScore)) continue;
             value=Math.Max(value,WorthTheWait(m,actor,rule,finish,identity,known,routes));
-            if (value>0) yield return Open(c,route,value);
+            // If it's worth nothing by the road they like best, they don't look at the others.
+            if (value<=0) yield break;
+            yield return Open(c,route,value);
         }
     }
 

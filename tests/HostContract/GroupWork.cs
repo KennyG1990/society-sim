@@ -62,6 +62,7 @@ internal static class GroupWorkContract
             Require(Game.OfferProject(new(North, id, revision, [lack]) { ActionId = action, TargetId = target, Within = within, Most = most, Family = family, Skill = skill, Effort = effort }), $"Setup: {id}.");
 
         internal void Count(string what, int amount) => Require(Game.ReviseHabitat(new(++map, "measure", "camp", what) { Value = amount }), "Setup: a count.");
+        internal void Tag(string site, string tag) => Require(Game.ReviseHabitat(new(++map, "tag", site, tag)), "Setup: a tag.");
         internal void Attach(string site, string target) => Require(Game.ReviseHabitat(new(++map, "attach", site, target)), "Setup: a target.");
         internal void Road(string one, string other, int ticks) { foreach (var (from, to) in new[] { (one, other), (other, one) }) Require(Game.ReviseHabitat(new(++map, "connect", from, to, ticks)), "Setup: a road."); }
         /// <summary>Somebody gives their word to somebody else. Returns the goal it has become.</summary>
@@ -73,9 +74,12 @@ internal static class GroupWorkContract
             return Game.ReadAutonomy(new(who)).Actor!.Goals!.Single(g => g.Rule.ProposalId == "night").Rule.GoalId;
         }
         internal void Eat(int amount) => Count("meals", meals -= amount);
-        internal void Reopen() { Game.Save(); Game.Dispose(); Game = EngineSession.Connect(Manifest, slot); }
+        internal void Reopen() { Game.Save(); Game.Dispose(); Open(); }
+        internal void Open() => Game = EngineSession.Connect(Manifest, slot);
 
         /// <summary>Time goes on. The game does what a game does: it notices what they've done, and changes the counts.</summary>
+        internal string At(string who) => Game.ReadAutonomy(new(who)).Actor!.Place;
+        internal Camp Tick() { Log.AddRange(Game.AdvanceAutonomy(new(Now + 1, 512, Game.ReadAutonomy(new()).Batch + 1)).Events); return this; }
         internal Camp To(long until)
         {
             while (Now < until)
@@ -331,7 +335,9 @@ internal static class GroupWorkContract
             var goals = camp.Game.ReadAutonomy(new("m0")).Actor!.Goals!;
             Require(camp.Game.GroupPlanStatus(new(next)).Projects.Single(p => p.ProjectId == second).Workers is ["m0"] && goals.Length == (busy ? 33 : 32) && goals.Count(g => g.Rule.ProjectId != null && g.Rule.Active) == 1, $"{name}: M0 goes on with it. {goals.Length} {Text(camp.Plan)}");
             Require(LimitProbe.Row(camp.Game, "commitments").Used == 32 && Refused(() => camp.Game.SetCommitment(new("m0", "more", "guild", 1, "nap", 5_000, 5_005, 1, "bed-camp"))).Contains("reached: 32", StringComparison.Ordinal), $"{name}: that's as much as anybody can take on.");
-            camp.Reopen();
+            // The one they're finishing doesn't count, but 33 that do are too many for a save.
+            if (busy && execution == "sim" && next == North) { camp.Game.Save(); camp.Game.Dispose(); SaveEdits.Refuse(camp.Manifest, Path.Combine(directory, $"agenda-{execution}-{first}-{busy}-{next}.sim"), "Invalid saved agenda.", save => save["behavior"]!["autonomy"]!["minds"]![0]!["goals"]!.AsArray().Single(g => (string?)g!["rule"]!["projectId"] == first)!["rule"]!["active"] = true); camp.Open(); }
+            else camp.Reopen();
             Require(camp.To(from + 40).Did("raise", from + 6).Length >= 3 && camp.Game.ReadAutonomy(new("m0")).Actor!.Goals!.Length <= 33, $"{name}: {string.Join(", ", camp.Log.Where(e => e.Tick > from && e.Kind == "completed").Select(e => $"{e.Tick} {e.Step!.ActionId}"))}");
             camp.Reopen();
         }
@@ -348,6 +354,25 @@ internal static class GroupWorkContract
             Require(camp.To(20).Project(first).Workers is ["m0"], $"Setup: M0 works. {Text(camp.Plan)}");
             camp.Offer(second, 1, "rest", "raise", "plot-hill", within: 10, most: 1); Require(camp.Game.ReportProject(new(North, first, 1, camp.Now, "done")), "Setup: it's done.");
             Require(camp.To(21).Project(second).Workers is ["m0"], $"{first} then {second}: {Text(camp.Plan)}");
+        }
+    }
+
+    // M0's agenda is full, and they work for the north. When they come home they see that there's enough. So they have room again, and the south gets them at once, however big a step the game takes.
+    private static void TheOtherGroupAsks(string directory)
+    {
+        string? first = null;
+        foreach (int step in new[] { 1, 7, 200 })
+        {
+            using var camp = new Camp(Path.Combine(directory, $"asks-{step}.sim"), 1, meals: 1, places: 0, step: step) { Watches = true };
+            Require(camp.Game.BindActor(new("m0", "m0", "person", Affiliations: [North, "south"], ExpectedRevision: 1)), "Setup: a second group.");
+            for (int i = 0; i < 31; i++) Require(camp.Game.SetCommitment(new("m0", $"job{i}", "guild", 1, "nap", 1_000 + i * 10, 1_005 + i * 10, 1, "bed-camp")), "Setup: a full agenda.");
+            Require(camp.Game.SetGroupPlan(new(North, 1, "camp", [new("rest", "places", 60) { Each = 1 }])) && camp.Game.SetGroupPlan(new("south", 1, "camp", [new("food", "meals", 60) { Each = 9 }])), "Setup: two plans.");
+            camp.Offer("build", 1, "rest", "raise", "plot-hill", within: 20);
+            while (camp.At("m0") != "hill") Require(camp.Tick().Now < 20, "Setup: M0 is on the hill.");
+            Require(camp.Game.OfferProject(new("south", "gather", 1, ["food"]) { ActionId = "pick", TargetId = "wood-lake", Within = 20 }), "Setup: work for the south.");
+            camp.Count("places", 9);
+            string all = Text(camp.To(208).Game.GroupPlanStatus(new("south")).Projects) + string.Join(", ", camp.Log.Where(e => e.Kind == "completed").Select(e => $"{e.Tick} {e.Step!.ActionId}")); first ??= all;
+            Require(all == first && camp.Did("pick").Length > 5, $"Steps of {step}: {all} instead of {first}");
         }
     }
 
@@ -574,6 +599,29 @@ internal static class GroupWorkContract
             if (kept == 0) wrong.Add($"free time {free}, every {within}, {start} to {start + 3 + spare}: word not kept");
         }
         Require(wrong.Count == 0 && walks > 10, $"{walks} walks home. {wrong.Count} wrong: {string.Join("; ", wrong.Take(6))}");
+    }
+
+    // Something is on the hill, and M0 has never been there. They look for it in time, although the next share for their group is worth more. With free time they'd rather be at the lake, but they still get both done.
+    private static void LooksFirst(string directory)
+    {
+        var wrong = new List<string>();
+        foreach (bool free in new[] { false, true }) foreach (var (far, start, end, within, busy, lake) in new[] { (5, 55, 65, 20, true, 2), (5, 55, 66, 20, true, 2), (5, 55, 67, 20, true, 2), (8, 97, 117, 14, false, 7), (8, 100, 120, 14, false, 5), (9, 97, 121, 14, false, 7), (9, 100, 121, 14, false, 3), (9, 100, 124, 14, false, 8) })
+        {
+            using var camp = new Camp(Path.Combine(directory, $"looks-{free}-{far}-{start}-{end}-{lake}.sim"), 0, meals: 6, places: 0) { Watches = true };
+            camp.Road("camp", "hill", far); if (lake > 2) camp.Road("camp", "lake", lake); camp.Tag("lake", "plaza");
+            camp.Game.BindActor(new("m0", "m0", "person", Affiliations: [North])); camp.Game.AddNeed(new("m0", "use", 100));
+            camp.Game.EnrollActor(new("m0", "camp") { Discretionary = free ? new(true, Cooldown: 5, DwellTicks: 8, SocialWeight: 0, GatheringWeight: 100, SelfMaintenanceWeight: 0, GatheringTags: ["plaza"]) : null });
+            camp.Game.DefineResource(new("tree", 1_000)); camp.Game.DefineAction(new("chop", 1, "tree", 1, 3, [new("use", 1)])); camp.Game.DefineAction(new("sew", 1, "bed", 1, 6, [new("use", 1)]));
+            foreach (var (target, resource, site) in new[] { ("tree-hill", "tree", "hill"), ("plot-camp", "plot", "camp") }) { camp.Game.SupplyTarget(new(target, resource, 900, 1)); camp.Attach(site, target); }
+            Require(camp.Game.SetCommitment(new("m0", "lake", "guild", 1, "pick", 0, 25, 100, "wood-lake")) && camp.Game.SetCommitment(new("m0", "tree", "guild", 1, "chop", start, end, 50, "tree-hill")), "Setup: a tree somewhere.");
+            if (busy) Require(camp.Game.SetCommitment(new("m0", "sew", "guild", 1, "sew", 50, 56, 100, "bed-camp")), "Setup: busy until then.");
+            Require(camp.Game.SetGroupPlan(FoodAndRest(importance: 80)), "Setup: a plan.");
+            camp.To(busy ? 40 : 59).Offer("build", 1, "rest", "raise", "plot-camp", within: within);
+            var log = camp.To(end + 20).Log.Where(e => e.Kind == "completed" && e.Step?.ActionId != null).ToArray();
+            int shares = log.Count(e => e.Step!.ActionId == "raise"), all = (int)((end + 20 - (busy ? 40 : 59)) / within);
+            if (!log.Any(e => e.Step!.ActionId == "chop") || shares < all) wrong.Add($"free time {free}, {far} away, {start} to {end}, the lake {lake}: {shares} of {all} shares, {string.Join(", ", log.Select(e => $"{e.Tick} {e.Step!.ActionId}"))}");
+        }
+        Require(wrong.Count == 0, string.Join("; ", wrong));
     }
 
     /// <summary>Ada has seen four places in a row, or three of them. Then she gives her word for some things and takes on others, now and later, close and far. In half of the worlds she forgets places after a while, and about some she's told. She can have free time as well, and two of the places are nice to be at. What she has done of it in the end, how many shares for her group, and what she could know the place of when it was time.</summary>
@@ -941,7 +989,7 @@ internal static class GroupWorkContract
         AnotherOffer(directory);
         WrongCalls(directory);
         TooBusy(directory);
-        FullAgenda(directory); WhoHasRoom(directory);
+        FullAgenda(directory); WhoHasRoom(directory); TheOtherGroupAsks(directory);
         WithTheTag(directory);
         MoreImportant(directory);
         WhoCan(directory);
@@ -951,6 +999,7 @@ internal static class GroupWorkContract
         TheirWordFirst(directory);
         WordFarAway(directory);
         NotInVain(directory);
+        LooksFirst(directory);
         NothingIsLost(directory);
         AllTogether(directory);
         WorkSomewhere(directory);
