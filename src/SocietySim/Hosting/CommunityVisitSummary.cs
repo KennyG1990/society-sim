@@ -1360,6 +1360,39 @@ internal sealed partial class CommunityChronicleBook
         }
 
         // Group HouseholdDeltas for in-window household items.
+        var hhActiveMembers = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var hhDissolveRemoved = new HashSet<string>(StringComparer.Ordinal);
+        if (householdEvents != null)
+        {
+            foreach (var he in householdEvents)
+            {
+                if (he.Tick > asOf) break;
+                switch (he.Kind)
+                {
+                    case "form":
+                        if (he.ActorId != null)
+                            hhActiveMembers[he.HouseholdId] = new HashSet<string>(StringComparer.Ordinal) { he.ActorId };
+                        break;
+                    case "join":
+                        if (he.ActorId != null && hhActiveMembers.TryGetValue(he.HouseholdId, out var jm))
+                            jm.Add(he.ActorId);
+                        break;
+                    case "leave":
+                        if (he.ActorId != null && hhActiveMembers.TryGetValue(he.HouseholdId, out var lm))
+                            lm.Remove(he.ActorId);
+                        break;
+                    case "dissolve":
+                        if (he.ActorId != null &&
+                            hhActiveMembers.TryGetValue(he.HouseholdId, out var dm) &&
+                            dm.Count == 1 &&
+                            dm.Remove(he.ActorId))
+                        {
+                            hhDissolveRemoved.Add(he.EventId);
+                        }
+                        break;
+                }
+            }
+        }
         var hhGroups = new Dictionary<string, List<(HouseholdEvent Ev, string? PrevSite, string? NextSite)>>(StringComparer.Ordinal);
         foreach (var c in candidates)
         {
@@ -1386,11 +1419,11 @@ internal sealed partial class CommunityChronicleBook
                 {
                     case "form":
                         anyForm = true;
-                        if (he.ActorId != null) { joined.Add(he.ActorId); left.Remove(he.ActorId); }
+                        if (he.ActorId != null) { if (!left.Remove(he.ActorId)) joined.Add(he.ActorId); }
                         break;
                     case "join":
                         anyMember = true;
-                        if (he.ActorId != null) { joined.Add(he.ActorId); left.Remove(he.ActorId); }
+                        if (he.ActorId != null) { if (!left.Remove(he.ActorId)) joined.Add(he.ActorId); }
                         break;
                     case "leave":
                         anyMember = true;
@@ -1398,7 +1431,7 @@ internal sealed partial class CommunityChronicleBook
                         break;
                     case "dissolve":
                         anyDissolve = true;
-                        if (he.ActorId != null) { if (!joined.Remove(he.ActorId)) left.Add(he.ActorId); }
+                        if (he.ActorId != null && hhDissolveRemoved.Contains(he.EventId)) { if (!joined.Remove(he.ActorId)) left.Add(he.ActorId); }
                         break;
                     case "relocate":
                         anyReloc = true;

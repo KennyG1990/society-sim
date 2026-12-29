@@ -702,6 +702,74 @@ internal static class CommunityVisitSummaryContract
             var img = JsonSerializer.Deserialize<DiplomacyImage>(d.ToJsonString(), EngineSession.Json)!;
             d["stateDigest"] = DiplomacyBook.ComputeImageDigest(img);
         });
+        string m2LegacySlot = Path.Combine(directory, "ch-m2-legacy.sim");
+        File.WriteAllBytes(m2LegacySlot, SaveEdits.Edited(File.ReadAllBytes(m2Slot), save =>
+        {
+            var d = save["diplomacy"]!.AsObject();
+            d.Remove("foldedEncountersThroughTick");
+            d.Remove("foldedWitnessedEncounterIds");
+            var img = JsonSerializer.Deserialize<DiplomacyImage>(d.ToJsonString(), EngineSession.Json)!;
+            d["stateDigest"] = DiplomacyBook.ComputeImageDigest(img);
+        }));
+        using (var s = EngineSession.Connect(m2Manifest, m2LegacySlot))
+        {
+            Require(s.DiplomacyStatus().FoldedEncounters == 1, "C2-P1: Expected FoldedEncounters == 1 on legacy restore.");
+            var vLegacy = s.CommunityVisitSummary(new("ch-m2", "glen", "public", Cursor: m2PreEvictCursor));
+            Require(vLegacy.HistoryGap && vLegacy.GapReason == "truncated_retention" && vLegacy.RetainedFromTick == 4,
+                $"C2-P1: Active legacy folded diplomacy save missed RetainedFromTick=4: {vLegacy.GapReason}:{vLegacy.RetainedFromTick}");
+            Reject<ArgumentException>(() => s.RecordEncounter(new("e-bad-dup", 6, "enc-over", "patrol", "draw",
+                [new("watch", "draw"), new("raiders", "draw")], SiteId: "glen")), "already exists");
+            Require(s.DiplomacyStatus().FoldedEncounters == 1, "C2-P1: Rejected encounter mutated legacy diplomacy state.");
+            s.Save();
+        }
+        Require(SaveEdits.Read(m2LegacySlot)["diplomacy"]!["foldedEncountersThroughTick"]!.GetValue<long>() == 4,
+            "C2-P1: Upgraded legacy save did not persist foldedEncountersThroughTick == 4.");
+        using (var s = EngineSession.Connect(m2Manifest, m2LegacySlot))
+        {
+            Require(s.DiplomacyStatus().FoldedEncounters == 1, "C2-P1: Reopened legacy save lost FoldedEncounters == 1.");
+            var vUpgraded = s.CommunityVisitSummary(new("ch-m2", "glen", "public", Cursor: m2PreEvictCursor));
+            Require(vUpgraded.HistoryGap && vUpgraded.GapReason == "truncated_retention" && vUpgraded.RetainedFromTick == 4,
+                $"C2-P1: Reopened upgraded legacy save missed RetainedFromTick=4: {vUpgraded.GapReason}:{vUpgraded.RetainedFromTick}");
+            s.RecordEncounter(new("e-legacy-next", 6, "enc-legacy-next", "patrol", "draw",
+                [new("watch", "draw"), new("raiders", "draw")], SiteId: "glen"));
+            Require(s.DiplomacyStatus().FoldedEncounters == 2, "C2-P1: Expected FoldedEncounters == 2 after next eviction.");
+            s.Save();
+        }
+        using (var s = EngineSession.Connect(m2Manifest, m2LegacySlot))
+        {
+            Require(s.DiplomacyStatus().FoldedEncounters == 2, "C2-P1: Expected FoldedEncounters == 2 after reopen.");
+            var vPostEvict = s.CommunityVisitSummary(new("ch-m2", "glen", "public", Cursor: m2PreEvictCursor));
+            Require(vPostEvict.HistoryGap && vPostEvict.GapReason == "truncated_retention" && vPostEvict.RetainedFromTick >= 4,
+                $"C2-P1: Post-upgrade eviction missed RetainedFromTick >= 4: {vPostEvict.GapReason}:{vPostEvict.RetainedFromTick}");
+        }
+        SaveEdits.Open(new HostManifest(1, "ch-m2", m2Manifest.Provides, ["identity", "chronicle"]), m2Slot, save =>
+        {
+            var d = save["diplomacy"]!.AsObject();
+            d.Remove("foldedEncountersThroughTick");
+            d.Remove("foldedWitnessedEncounterIds");
+            var img = JsonSerializer.Deserialize<DiplomacyImage>(d.ToJsonString(), EngineSession.Json)!;
+            d["stateDigest"] = DiplomacyBook.ComputeImageDigest(img);
+        }, s =>
+        {
+            var vParkedLegacy = s.CommunityVisitSummary(new("ch-m2", "glen", "public", Cursor: m2PreEvictCursor));
+            Require(vParkedLegacy.HistoryGap && vParkedLegacy.GapReason == "truncated_retention" && vParkedLegacy.RetainedFromTick == 4,
+                $"C2-P1: Parked legacy folded diplomacy save missed RetainedFromTick=4: {vParkedLegacy.GapReason}:{vParkedLegacy.RetainedFromTick}");
+        });
+        string m2ZeroSlot = Path.Combine(directory, "ch-m2-zero.sim");
+        using (var s = EngineSession.Connect(m2Manifest, m2ZeroSlot))
+        {
+            s.RecordEncounter(new("e-z", 2, "enc-z", "patrol", "draw",
+                [new("watch", "draw"), new("raiders", "draw")], SiteId: "glade"));
+            s.Save();
+        }
+        SaveEdits.Refuse(m2Manifest, m2ZeroSlot, "Invalid diplomacy checkpoint header.", save =>
+        {
+            var d = save["diplomacy"]!;
+            d["foldedEncounters"] = 0;
+            d["foldedEncountersThroughTick"] = 0;
+            var img = JsonSerializer.Deserialize<DiplomacyImage>(d.ToJsonString(), EngineSession.Json)!;
+            d["stateDigest"] = DiplomacyBook.ComputeImageDigest(img);
+        });
 
         // Case 4 (Minor 1 + Minor 3 + Minor 4): Revoked-window occupation excluded, MinSalience filters hhDeltas/occDeltas, unseen witnessed retraction suppressed.
         string m134Slot = Path.Combine(directory, "ch-m134.sim");
@@ -1077,6 +1145,55 @@ internal static class CommunityVisitSummaryContract
             var div = sB.CommunityVisitSummary(new("ch-r6m1-dip", "north", "public", AsOfTick: 10, Cursor: dipCursorA));
             Require(div.HistoryGap && div.GapReason == "rewound_or_diverged" && div.RewoundFromTick == 10,
                 $"R6M1b: Canonical encounter hashing missed Reason divergence at anchor tick: gap={div.GapReason}:{div.RewoundFromTick}");
+        }
+
+        // Codex P2: Household leave+rejoin, join+leave, and empty-household dissolve cycles report exact net deltas and member lists.
+        string hhCycleSlot = Path.Combine(directory, "ch-c2-hh.sim");
+        var hhCycleManifest = WorldManifest("ch-c2-hh");
+        using (var s = EngineSession.Connect(hhCycleManifest, hhCycleSlot))
+        {
+            foreach (string id in new[] { "alice", "bob", "carl", "dave", "erin" })
+                s.BindActor(new(id, id, "person"));
+            s.RecordHousehold(new("hh-form", 1, "hh-1", "form", ActorId: "alice", Site: "north"));
+            s.RecordHousehold(new("hh-jn-0", 1, "hh-1", "join", ActorId: "bob"));
+            s.RecordHousehold(new("hh-pre-form", 1, "hh-pre", "form", ActorId: "dave", Site: "north"));
+            var v1 = s.CommunityVisitSummary(new("ch-c2-hh", "north", "public", AsOfTick: 2));
+
+            s.RecordHousehold(new("hh-lv-1", 3, "hh-1", "leave", ActorId: "bob"));
+            s.RecordHousehold(new("hh-empty-form", 3, "hh-empty", "form", ActorId: "erin", Site: "north"));
+            s.RecordHousehold(new("hh-pre-lv", 3, "hh-pre", "leave", ActorId: "dave"));
+            s.RecordHousehold(new("hh-jn-1", 4, "hh-1", "join", ActorId: "bob"));
+            s.RecordHousehold(new("hh-empty-lv", 4, "hh-empty", "leave", ActorId: "erin"));
+            s.RecordHousehold(new("hh-pre-dis", 4, "hh-pre", "dissolve", ActorId: "erin"));
+            s.RecordHousehold(new("hh-jn-2", 5, "hh-1", "join", ActorId: "carl"));
+            s.RecordHousehold(new("hh-empty-dis", 5, "hh-empty", "dissolve", ActorId: "erin"));
+            s.RecordHousehold(new("hh-lv-2", 6, "hh-1", "leave", ActorId: "carl"));
+
+            var v2 = s.CommunityVisitSummary(new("ch-c2-hh", "north", "public", AsOfTick: 6, Cursor: v1.NextCursor));
+            var d2 = v2.Summary.HouseholdDeltas.Single(d => d.HouseholdId == "hh-1");
+            Require(d2.Action == "membership_changed" &&
+                    d2.JoinedActors.Length == 0 && d2.LeftActors.Length == 0 && d2.MemberNetDelta == 0 &&
+                    d2.EventIds.SequenceEqual(["hh-lv-1", "hh-jn-1", "hh-jn-2", "hh-lv-2"]),
+                $"C2-P2: Cancelled household churn misreported delta={d2.MemberNetDelta} joined={string.Join(",", d2.JoinedActors)} left={string.Join(",", d2.LeftActors)}");
+            var dEmpty = v2.Summary.HouseholdDeltas.Single(d => d.HouseholdId == "hh-empty");
+            Require(dEmpty.Action == "dissolved" &&
+                    dEmpty.JoinedActors.Length == 0 && dEmpty.LeftActors.Length == 0 && dEmpty.MemberNetDelta == 0,
+                $"C2-P2: Empty-household dissolve leaked phantom member: joined={string.Join(",", dEmpty.JoinedActors)} left={string.Join(",", dEmpty.LeftActors)} delta={dEmpty.MemberNetDelta}");
+            var dPre = v2.Summary.HouseholdDeltas.Single(d => d.HouseholdId == "hh-pre");
+            Require(dPre.Action == "dissolved" &&
+                    dPre.JoinedActors.Length == 0 && dPre.LeftActors.SequenceEqual(["dave"]) && dPre.MemberNetDelta == -1,
+                $"C2-P2: Empty pre-window household dissolve leaked actor: joined={string.Join(",", dPre.JoinedActors)} left={string.Join(",", dPre.LeftActors)} delta={dPre.MemberNetDelta}");
+
+            s.RecordHousehold(new("hh-lv-3", 7, "hh-1", "leave", ActorId: "bob"));
+            s.RecordHousehold(new("hh-jn-3", 8, "hh-1", "join", ActorId: "carl"));
+
+            var v2b = s.CommunityVisitSummary(new("ch-c2-hh", "north", "public", AsOfTick: 8, Cursor: v1.NextCursor));
+            var d2b = v2b.Summary.HouseholdDeltas.Single(d => d.HouseholdId == "hh-1");
+            var v3 = s.CommunityVisitSummary(new("ch-c2-hh", "north", "public", AsOfTick: 8, Cursor: v2.NextCursor));
+            var d3 = v3.Summary.HouseholdDeltas.Single(d => d.HouseholdId == "hh-1");
+            foreach (var d in new[] { d2b, d3 })
+                Require(d.JoinedActors.SequenceEqual(["carl"]) && d.LeftActors.SequenceEqual(["bob"]) && d.MemberNetDelta == 0,
+                    $"C2-P2: Asymmetric household net delta mismatch: joined={string.Join(",", d.JoinedActors)} left={string.Join(",", d.LeftActors)} delta={d.MemberNetDelta}");
         }
     }
 }

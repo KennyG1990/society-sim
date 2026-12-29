@@ -171,7 +171,10 @@ public sealed partial class EngineSession
             ?? (image.Diplomacy != null
                 ? (image.Diplomacy.Encounters.OrderBy(e => e.Tick).ThenBy(e => e.EncounterId, StringComparer.Ordinal).ToArray(),
                    image.Diplomacy.FoldedEncounters,
-                   image.Diplomacy.FoldedEncountersThroughTick ?? -1L)
+                   image.Diplomacy.FoldedEncountersThroughTick ??
+                       (image.Diplomacy.FoldedEncounters > 0 && image.Diplomacy.Encounters.Length > 0
+                           ? image.Diplomacy.Encounters.Min(e => e.Tick)
+                           : -1L))
                 : ([], 0L, -1L));
         return book.Community.QueryVisitSummary(
             query,

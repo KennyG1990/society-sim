@@ -2325,7 +2325,8 @@ internal sealed class DiplomacyBook
             image.FoldedThroughTick > image.Tick ||
             (image.FoldedEvents > 0) != (image.FoldedThroughTick >= 0) ||
             (image.FoldedEncounters == 0 && image.FoldedEncountersThroughTick != null) ||
-            (image.FoldedEncounters > 0 && (image.FoldedEncountersThroughTick is not long fet || fet < 0 || fet > MaxTick || fet > image.Tick)) ||
+            (image.FoldedEncounters > 0 && image.FoldedEncountersThroughTick is long fet && (fet < 0 || fet > MaxTick || fet > image.Tick)) ||
+            (image.FoldedEncounters > 0 && image.FoldedEncountersThroughTick == null && image.FoldedWitnessedEncounterIds != null) ||
             (image.FoldedEncounters > 0 && image.Encounters?.Length != MaxEncounters) ||
             (image.FoldedEvents > 0 && image.Events?.Length != MaxEvents) ||
             image.Treaties == null || image.Treaties.Length > MaxTreaties ||
@@ -2445,12 +2446,13 @@ internal sealed class DiplomacyBook
         }
 
         prevId = null;
+        long minEncTick = long.MaxValue;
         foreach (var e in image.Encounters)
         {
             if (e == null || !ModuleCatalog.ValidId(e.EncounterId) ||
                 (prevId != null && string.CompareOrdinal(prevId, e.EncounterId) >= 0) ||
                 e.Tick < 0 || e.Tick > image.Tick ||
-                (image.FoldedEncounters > 0 && e.Tick < image.FoldedEncountersThroughTick!.Value) ||
+                (image.FoldedEncounters > 0 && image.FoldedEncountersThroughTick is long encFet && e.Tick < encFet) ||
                 book.foldedWitnessedEncounterIds.Contains(e.EncounterId) ||
                 !ModuleCatalog.ValidId(e.Category) ||
                 e.Outcome is not ("victory" or "draw" or "stalemate" or "repelled" or "withdrawn" or "aborted" or "incident") ||
@@ -2485,9 +2487,12 @@ internal sealed class DiplomacyBook
                 }
                 prevAff = s.AffiliationId;
             }
+            if (e.Tick < minEncTick) minEncTick = e.Tick;
             prevId = e.EncounterId;
             book.ApplyEncounterDirect(e);
         }
+        if (image.FoldedEncounters > 0 && image.FoldedEncountersThroughTick == null)
+            book.foldedEncountersThroughTick = minEncTick;
 
         (string Scope, string ScopeId)? prevC = null;
         foreach (var c in image.CohesionStates)
