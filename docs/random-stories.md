@@ -81,7 +81,9 @@ STORYWITHOUT=social STORIES=100 dotnet run --project tests/HostContract -c Relea
 
 This plays each world twice, with the module and without it and everything that builds on it. Then it prints the sums side by side: what people did, how full their needs are, how many reports they've heard, how many died. It also says in how many worlds people act differently at all. That's for judging whether a feature makes a difference, not whether it's good.
 
-The other modules stay as they are. What the module did for them, the game does then, so `fire` still gets its reports without `witnessReports`.
+The other modules stay as they are. If one of them builds on what the module did, the game is responsible for that then. The stories don't make up for it. But a call that was refused before, because the module did it, can work now. Without `witnessReports`, for example, `fire` gets no reports from witnesses any more, but it takes some from the game that it refused before.
+
+A promise that comes again and again counts by the last time that's over. Trust and morale count from 50, where everybody starts. An order counts as a trade once it has arrived.
 
 ### All of them in turn
 
@@ -89,9 +91,13 @@ The other modules stay as they are. What the module did for them, the game does 
 STORYGRID=1 STORIES=100 dotnet run --project tests/HostContract -c Release -- stories
 ```
 
-This prints a table with a line for each module that was switched off, and a column for each thing that's counted: empty needs, deaths, things done, promises, news, trust, trades, prices and so on. "more" and "less" say what there is without the module, compared with the same worlds with it.
+This prints a table with a line for each module that was switched off, and a column for each thing that's counted: empty needs, deaths, things done, promises, news, trust, trades, prices and so on. "more" and "less" say what there is without the module, compared with the same worlds with it. Low needs are those below 30 %, with the empty ones among them.
 
-A small change shifts nearly everything a little, as often up as down. So a field only says "more" or "less" if so many worlds went the same way that a coin would do it less than once in a thousand times. Worlds in which nothing changed don't count. Both halves of the worlds have to go that way too. It takes at least 11 worlds that differ, so with few worlds the table stays empty.
+A small change shifts nearly everything a little, one way or the other. So a field only says "more" or "less" if so many worlds went the same way that a coin would do it less than once in a thousand times. Worlds in which nothing changed don't count. It takes at least 11 worlds that differ, so with few worlds the table shows only dots.
+
+A story is made up while its world goes on, so its calls fit that world a bit better than the other one. That alone would show up with some hundreds of worlds. So every other story is made up in the world without the module, and both halves have to go the same way.
+
+Two columns are plain counts, without a test for chance. "Used in" says in how many worlds a command of the module worked at least once. If that's only a few, a dot says little. "Act differently" says in how many worlds people did something else, or at another time.
 
 **What it can't show:**
 - A field is empty if what it counts goes along with the module.
