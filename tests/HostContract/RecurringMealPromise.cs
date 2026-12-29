@@ -105,7 +105,8 @@ internal static class RecurringMealPromiseContract
             for (int i = 0; i < tables.Length; i++) game.SetCommitment(new("ada", $"look-{i}", "camp", 1, "sit", 1 + 100 * i, 95 + 100 * i, 90, TargetId: tables[i].Item1 + " bench"));
             while (now < 100 * tables.Length + 60) { To(now + 1); Set("food", 99); Set("strength", 99); }
             Require(game.ReadAutonomy(new("ada")).Actor is { Place: "home", Step: null } ada && ada.Sightings.Length == tables.Length + 1, $"{what}: setup, she's at home and knows the tables. {string.Join(", ", acts)}");
-            Set("food", food); Set("strength", strength); acts.Clear(); long start = now; int empty = 0;
+            // Nothing but the meal draws her to a table now.
+            Set("food", food); Set("strength", strength); Set("calm", 1_000); acts.Clear(); long start = now; int empty = 0;
             game.SetCommitment(new("ada", "supper", "guild", 1, "eat", start + from, start + to, 20, Period: period));
             while (now < start + until) { To(now + 1); if (Level("food") == 0) empty++; }
             Require(empty == 0 && acts.FirstOrDefault() == $"{start + tables[0].Item2} act near table", $"{what}: at {start} with nothing left for {empty} ticks, {string.Join(", ", acts)}");
