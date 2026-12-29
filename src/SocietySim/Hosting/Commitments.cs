@@ -298,7 +298,7 @@ internal sealed partial class Behavior
     private bool KeptForPromise(Mind m,Participant actor,ActionRule rule,SeenTarget target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,long? hereHazardScore=null) =>
         Promised(m,rule,target.TargetId) &&
         (MeantForSoon(m,actor,rule,target.TargetId,distance,identity) ||
-         !HelpsAtZero(actor,rule.Effects) && MissesItHere(m,actor,rule,target.TargetId,distance,identity,known,routes,hereHazardScore) ||
+         MissesItHere(m,actor,rule,target.TargetId,distance,identity,known,routes,hereHazardScore) ||
          KeptByPromise(m,actor,rule,target,distance,identity) && (!HelpsAtZero(actor,rule.Effects) || OthersHelpAsSoon(m,actor,rule,distance,identity,known,routes,hereHazardScore)));
 
     // Somewhere else they'd still be in time for the window that's open or comes next. If they do it here now, they come too late for that.
@@ -311,7 +311,7 @@ internal sealed partial class Behavior
             InTimeSomewhere(m,actor,identity,known,routes,hereHazardScore).Contains(g.Rule.GoalId));
     }
 
-    // What they've promised and can still keep in the window that's open or comes next, wherever that is.
+    // What they've promised and can still keep in the window that's open or comes next, wherever that is. A later window doesn't count, and neither does one for which they won't have the strength any more.
     private HashSet<string> InTimeSomewhere(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,long? hereHazardScore)
     {
         var seen=Survey(m,identity,known,routes);
@@ -326,8 +326,8 @@ internal sealed partial class Behavior
             if (NeverWorked(m,o.Rule,o.Target)) continue;
             foreach (var g in m.Goals!)
                 if (!goals.Contains(g.Rule.GoalId) && Matches(g.Rule,o.Rule.ActionId,o.Target.TargetId) && StillToCome(g) is {} opens &&
-                    Ways(o.Route,m.Place,known,identity.ActorId,vary).Any(way=>Math.Max(opens,tick+way.Distance) is var start && Fits(g,start,start+o.Rule.Duration,identity) &&
-                        (!danger || HazardAllows(way,WorthThen(m,actor,g,o,way),here))))
+                    Ways(o.Route,m.Place,known,identity.ActorId,vary).Any(way=>Math.Max(opens,tick+way.Distance) is var start && start+o.Rule.Duration<=opens+(g.Rule.End-g.Rule.Start) &&
+                        Fits(g,start,start+o.Rule.Duration,identity) && HasStrengthFor(actor,o.Rule,start+o.Rule.Duration) && (!danger || HazardAllows(way,WorthThen(m,actor,g,o,way),here))))
                     goals.Add(g.Rule.GoalId);
         }
         seen.InTime=(here,goals);
