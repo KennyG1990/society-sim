@@ -283,21 +283,21 @@ internal sealed partial class Behavior
     }
 
     // What somebody has promised to do later, they don't do for a need before. But once it's over it no longer matters, and a need at 0 doesn't wait (#579).
-    private bool KeptForPromise(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) =>
-        Promised(m,rule,target) && (!HelpsAtZero(actor,rule.Effects) || MeantForSoon(m,actor,rule,target,distance,identity,known,routes) || OthersHelpAsSoon(m,actor,rule,distance,identity,known,routes));
+    private bool KeptForPromise(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,long? hereHazardScore=null) =>
+        Promised(m,rule,target) && (!HelpsAtZero(actor,rule.Effects) || MeantForSoon(m,actor,rule,target,distance,identity,known,routes,hereHazardScore) || OthersHelpAsSoon(m,actor,rule,distance,identity,known,routes,hereHazardScore));
 
     private bool Promised(Mind m,ActionRule rule,string target) => m.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && StillToCome(g)!=null)==true;
 
     // With nothing left, they compare when each thing they could do would help (#603). If something that they've promised for soon helps before they'd be done with this one, they wait for it.
-    private bool PromiseHelpsSooner(Mind m,Participant actor,ActionRule rule,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) =>
-        m.Goals!=null && HelpsAtZero(actor,rule.Effects) && WhenItHelps(m,actor,identity,known,routes) is var helps &&
+    private bool PromiseHelpsSooner(Mind m,Participant actor,ActionRule rule,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,long? hereHazardScore=null) =>
+        m.Goals!=null && HelpsAtZero(actor,rule.Effects) && WhenItHelps(m,actor,identity,known,routes,hereHazardScore) is var helps &&
         rule.Effects.All(e=>!HelpsAtZero(actor,[e]) || helps[e.NeedId].Soon<tick+distance+rule.Duration);
 
     // And as long as something else helps sooner than this, what they've promised stays kept. Otherwise they'd set off for the bread, have nothing left when they get there, and turn around for the stew.
     // If that's promised as well, it also has to give them as much for the time it takes. Otherwise they'd live on the small meal right here and never go to the big one next door.
-    private bool OthersHelpAsSoon(Mind m,Participant actor,ActionRule rule,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes)
+    private bool OthersHelpAsSoon(Mind m,Participant actor,ActionRule rule,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,long? hereHazardScore=null)
     {
-        var helps=WhenItHelps(m,actor,identity,known,routes);
+        var helps=WhenItHelps(m,actor,identity,known,routes,hereHazardScore);
         long takes=(long)distance+rule.Duration;
         return rule.Effects.All(e=>!HelpsAtZero(actor,[e]) || helps[e.NeedId] is var help && (help.Free<tick+takes ||
             help.Promised.Any(p=>p.Takes<takes && (Int128)p.Gives*takes>=(Int128)e.Delta*p.Takes)));
@@ -321,51 +321,135 @@ internal sealed partial class Behavior
         internal bool ComesFirst(long now) => Soon<=Free && Promised.All(p=>Soon<=now+p.Takes);
     }
 
-    private Dictionary<string,Help> WhenItHelps(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes)
+    private long CurrentHereHazardScore(Mind m,Dictionary<string,Sighting> known,bool danger) =>
+        danger ? DangerScore(m,PerceivedHazardSeverity(m.Place,known,out _)) : 0;
+
+    /// <summary>Saves and restores storm probe scratch fields when evaluating candidate routes outside active search selection.</summary>
+    private ref struct PureHazardProbe
+    {
+        private readonly Behavior owner;
+        private readonly (long Worth,string? Place) waitsFor;
+        private readonly long? lookAgain;
+        private readonly Dictionary<(string Place,int Distance),HashSet<(int Distance,string Place)>>? risky;
+
+        internal PureHazardProbe(Behavior owner)
+        {
+            this.owner=owner;
+            waitsFor=owner.waitsFor;
+            lookAgain=owner.lookAgain;
+            if (owner.outside?.Storm!=null)
+            {
+                risky=new(owner.risky.Count);
+                foreach (var kv in owner.risky)
+                    risky.Add(kv.Key,[.. kv.Value]);
+            }
+            else
+                risky=null;
+        }
+
+        public void Dispose()
+        {
+            owner.waitsFor=waitsFor;
+            owner.lookAgain=lookAgain;
+            if (risky!=null)
+            {
+                owner.risky.Clear();
+                foreach (var kv in risky)
+                    owner.risky[kv.Key]=kv.Value;
+            }
+        }
+    }
+
+    private Dictionary<string,Help> WhenItHelps(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,long? hereHazardScore=null)
     {
         var seen=Survey(m,identity,known,routes);
-        if (seen.Helps is { } before) return before;
-        var helps=actor.Levels.Where(l=>Level(l,tick)==0).ToDictionary(l=>l.NeedId,_=>new Help(),StringComparer.Ordinal);
         bool danger=hazards.Count>0 && AnyActiveHazards();
+        long here=hereHazardScore ?? CurrentHereHazardScore(m,known,danger);
+        if (seen.Helps is {} before && before.Here==here) return before.Helps;
+        using var probe=new PureHazardProbe(this);
+        var helps=actor.Levels.Where(l=>Level(l,tick)==0).ToDictionary(l=>l.NeedId,_=>new Help(),StringComparer.Ordinal);
+        bool vary=danger || Journey(identity.ActorId)!=null;
         foreach (var o in seen.All)
         {
-            long there=tick+o.Route.Distance, done=there+o.Rule.Duration, worth=Expected(m,o,Score(actor,o.Rule,there,o.Route.Distance,o.FamilyOverride));
-            if (worth<=0 || !HelpsAtZero(actor,o.Rule.Effects) || NeverWorked(m,o.Rule,o.Target)) continue;
+            if (!HelpsAtZero(actor,o.Rule.Effects) || NeverWorked(m,o.Rule,o.Target)) continue;
             var own=m.Goals!.Where(g=>Matches(g.Rule,o.Rule.ActionId,o.Target.TargetId) && StillToCome(g)!=null).ToArray();
-            bool right=o.Rule.AgreementOnly!=true || InTimeForRight(identity,o.Rule,o.Target,o.Route,out _);
-            bool Allowed(Func<Route,long> value) => !danger || Ways(o.Route,m.Place,known,identity.ActorId,true).Any(way=>HazardAllows(way,value(way),0));
-            (long Done,string? Goal) soon=(long.MaxValue,null);
-            var open=own.Where(g=>Fits(g,there,done,identity)).ToArray();
-            if (open.Length>0) { if (open.Any(g=>Allowed(way=>WorthThen(m,actor,g,o,way)))) soon=(done,null); }
-            // If they'd only get there after it has opened, and it's too late then, there's nothing to wait for.
-            else foreach (var g in SoonFor(m,actor,o.Rule,o.Target.TargetId,o.Route.Distance,identity,known,routes))
-                if (StillToCome(g) is {} opens && opens>=there && opens+o.Rule.Duration<soon.Done && Allowed(way=>WorthThen(m,actor,g,o,way))) soon=(opens+o.Rule.Duration,g.Rule.GoalId);
-            if (soon.Done==long.MaxValue && (!right || !Allowed(_=>worth))) continue;
+            (long Done,string? Goal,long Itself) soon=(long.MaxValue,null,0);
+            long bestElseWorth=0, bestElseDone=long.MaxValue;
+            bool firstAllowedSeen=false;
+            HashSet<(string GoalId,long Window)>? matchedWindows=null;
+            bool hurry=own.Length>0 && vary;
+            foreach (var way in Ways(o.Route,m.Place,known,identity.ActorId,danger || hurry))
+            {
+                long there=tick+way.Distance, done=there+o.Rule.Duration;
+                if (done>MaxTick) continue;
+                long worth=Expected(m,o,Score(actor,o.Rule,there,way.Distance,o.FamilyOverride));
+                if (worth<=0) continue;
+                bool waySoon=false;
+                bool anyOpen=false;
+                foreach (var g in own)
+                {
+                    if (!Fits(g,there,done,identity)) continue;
+                    anyOpen=true;
+                    long win=Window(g.Rule,there);
+                    if (matchedWindows?.Contains((g.Rule.GoalId,win))==true) { waySoon=true; continue; }
+                    if (!danger && !ReferenceEquals(way,o.Route) && Fits(g,tick,tick+o.Route.Distance+o.Rule.Duration,identity)) continue;
+                    if (!danger || HazardAllows(way,WorthThen(m,actor,g,o,way),here))
+                    {
+                        (matchedWindows??=[]).Add((g.Rule.GoalId,win));
+                        waySoon=true;
+                        if (done<soon.Done || done==soon.Done && (soon.Goal!=null || worth>soon.Itself)) soon=(done,null,worth);
+                    }
+                }
+                // If they'd only get there after it has opened, and it's too late then, there's nothing to wait for.
+                if (!anyOpen) foreach (var g in SoonFor(m,actor,o.Rule,o.Target.TargetId,way.Distance,identity,known,routes,hereHazardScore:here))
+                {
+                    if (StillToCome(g) is not {} opens || opens<there) continue;
+                    if (matchedWindows?.Contains((g.Rule.GoalId,opens))==true) { waySoon=true; continue; }
+                    if (!danger || HazardAllows(way,WorthThen(m,actor,g,o,way),here))
+                    {
+                        (matchedWindows??=[]).Add((g.Rule.GoalId,opens));
+                        waySoon=true;
+                        long end=opens+o.Rule.Duration;
+                        if (end<soon.Done) soon=(end,g.Rule.GoalId,worth);
+                    }
+                }
+                if (!firstAllowedSeen && (danger || ReferenceEquals(way,o.Route)) && (o.Rule.AgreementOnly!=true || InTimeForRight(identity,o.Rule,o.Target,way,out _)) && (!danger || HazardAllows(way,worth,here)))
+                {
+                    firstAllowedSeen=true;
+                    if (!waySoon)
+                    {
+                        bestElseWorth=worth;
+                        bestElseDone=done;
+                    }
+                }
+            }
+            if (soon.Done==long.MaxValue && bestElseDone==long.MaxValue) continue;
             foreach (var e in o.Rule.Effects.Where(e=>HelpsAtZero(actor,[e])))
             {
                 var help=helps[e.NeedId];
-                if (soon.Done<long.MaxValue) { if (soon.Done<help.Soon) (help.Soon,help.Goal,help.Itself)=(soon.Done,soon.Goal,worth); continue; }
-                help.Else=Math.Max(help.Else,worth);
-                if (own.Length==0) help.Free=Math.Min(help.Free,done);
-                else help.Promised.Add((done-tick,e.Delta));
+                if (soon.Done<=bestElseDone) { if (soon.Done<help.Soon) (help.Soon,help.Goal,help.Itself)=(soon.Done,soon.Goal,soon.Itself); continue; }
+                help.Else=Math.Max(help.Else,bestElseWorth);
+                if (own.Length==0) help.Free=Math.Min(help.Free,bestElseDone);
+                else help.Promised.Add((bestElseDone-tick,e.Delta));
             }
         }
-        return seen.Helps=helps;
+        seen.Helps=(here,helps);
+        return helps;
     }
 
     // What they've promised is worth as much to them as anything else that would help, if it helps first. Otherwise they'd wait for lunch, and then not eat it.
-    private long WorthTheWait(Mind m,Participant actor,ActionRule rule,long done,ActorIdentity? identity,Dictionary<string,Sighting> known,List<Route>? routes)
+    private long WorthTheWait(Mind m,Participant actor,ActionRule rule,long done,ActorIdentity? identity,Dictionary<string,Sighting> known,List<Route>? routes,long? hereHazardScore=null)
     {
         if (identity==null || routes==null || !HelpsAtZero(actor,rule.Effects)) return 0;
-        var helps=WhenItHelps(m,actor,identity,known,routes);
+        var helps=WhenItHelps(m,actor,identity,known,routes,hereHazardScore);
         return rule.Effects.Where(e=>HelpsAtZero(actor,[e]) && done<=helps[e.NeedId].Soon && helps[e.NeedId].ComesFirst(tick)).Select(e=>helps[e.NeedId].Else).DefaultIfEmpty(0).Max();
     }
 
     // What they wait for with nothing left: a promise that isn't open yet and helps before everything else. Its value includes what they do without for it. With nothing left in two ways it can be more than one.
-    private Appointment? WaitsFor(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,Func<List<Appointment>> later)
+    private Appointment? WaitsFor(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,Func<List<Appointment>> later,long? hereHazardScore=null)
     {
         if (m.Goals==null || !actor.Levels.Any(l=>Level(l,tick)==0)) return null;
-        var soon=WhenItHelps(m,actor,identity,known,routes).Values.Where(h=>h.Goal!=null && h.ComesFirst(tick)).ToArray();
+        var soon=WhenItHelps(m,actor,identity,known,routes,hereHazardScore).Values.Where(h=>h.Goal!=null && h.ComesFirst(tick)).ToArray();
         return soon.Length==0 ? null : AllOf(later().Where(a=>soon.Any(h=>h.Goal==a.Rule.GoalId)).Select(a=>a with { Itself=soon.Where(h=>h.Goal==a.Rule.GoalId).Max(h=>h.Itself) }));
     }
 
@@ -405,9 +489,9 @@ internal sealed partial class Behavior
     private sealed class Overview(GoalState[] goals,Dictionary<string,Sighting> known,List<Route> routes,long at,Option[] all)
     {
         internal readonly Option[] All=all;
-        internal readonly Dictionary<(string,string,int),long> Earliest=[];
+        internal readonly Dictionary<(string,string,int,long),long> Earliest=[];
         internal (long Here,HashSet<string> Needs)? Soon;
-        internal Dictionary<string,Help>? Helps;
+        internal (long Here,Dictionary<string,Help> Helps)? Helps;
         internal bool IsFor(Mind m,Dictionary<string,Sighting> now,List<Route> ways,long tick) => ReferenceEquals(goals,m.Goals) && ReferenceEquals(known,now) && ReferenceEquals(routes,ways) && at==tick;
     }
     private Overview? overview;
@@ -416,41 +500,66 @@ internal sealed partial class Behavior
 
     // Whoever does it as soon as they get there would miss the window in which they've promised it: they'd be busy when it opens or only arrive then, with no
     // time for it afterwards. With nothing left just before each window they'd miss it every time.
-    private bool MeantForSoon(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) =>
-        SoonFor(m,actor,rule,target,distance,identity,known,routes).Any();
+    private bool MeantForSoon(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,long? hereHazardScore=null) =>
+        SoonFor(m,actor,rule,target,distance,identity,known,routes,hereHazardScore:hereHazardScore).Any();
 
     // The promises that it's meant for. If they'd be there just in time, there's nothing to wait for any more, but it's time to leave.
     // It isn't meant for one that they won't have the strength for any more by then. They'd leave it for nothing.
-    private IEnumerable<GoalState> SoonFor(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,bool leaving=false)
+    private IEnumerable<GoalState> SoonFor(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,bool leaving=false,long? hereHazardScore=null)
     {
         long there=tick+distance, done=there+rule.Duration;
         var promised=m.Goals!.Where(g=>Matches(g.Rule,rule.ActionId,target)).ToArray();
         if (promised.Any(g=>Fits(g,there,done,identity)))
             return leaving ? promised.Where(g=>Fits(g,there,done,identity) && StillToCome(g)>tick) : [];
         return promised.Where(g=>StillToCome(g) is {} opens && opens<done && !Fits(g,done,done+rule.Duration,identity) &&
-            Math.Max(opens,Earliest(m,actor,rule,g,identity,known,routes)) is var next && Fits(g,next,next+rule.Duration,identity) && HasStrengthFor(actor,rule,next+rule.Duration));
+            Math.Max(opens,Earliest(m,actor,rule,g,identity,known,routes,hereHazardScore)) is var next && Fits(g,next,next+rule.Duration,identity) && HasStrengthFor(actor,rule,next+rule.Duration));
     }
 
     // When they could begin what they've promised. There's no point in waiting if they'd be too late everywhere, unless something else helps them until then.
-    private long Earliest(Mind m,Participant actor,ActionRule rule,GoalState g,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes)
+    private long Earliest(Mind m,Participant actor,ActionRule rule,GoalState g,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,long? hereHazardScore=null)
     {
         var seen=Survey(m,identity,known,routes);
-        var key=(g.Rule.GoalId,rule.ActionId,rule.Version);
-        if (seen.Earliest.TryGetValue(key,out long earliest)) return earliest;
-        var needed=rule.Effects.Where(e=>HelpsAtZero(actor,[e])).Select(e=>e.NeedId).ToArray();
         bool danger=hazards.Count>0 && AnyActiveHazards();
+        long here=hereHazardScore ?? CurrentHereHazardScore(m,known,danger);
+        var key=(g.Rule.GoalId,rule.ActionId,rule.Version,here);
+        if (seen.Earliest.TryGetValue(key,out long earliest)) return earliest;
+        if (StillToCome(g)==null) return seen.Earliest[key]=MaxTick;
+        var needed=rule.Effects.Where(e=>HelpsAtZero(actor,[e])).Select(e=>e.NeedId).ToArray();
+        bool vary=danger || Journey(identity.ActorId)!=null;
+        using var probe=new PureHazardProbe(this);
         // Something else that they've promised helps as well, if they can keep that promise with it now or are done before its time comes.
-        bool Free(Option o)
+        bool Free(Option o,long there,long done)
         {
             var own=m.Goals!.Where(x=>Matches(x.Rule,o.Rule.ActionId,o.Target.TargetId) && StillToCome(x)!=null).ToArray();
-            long there=tick+o.Route.Distance, done=there+o.Rule.Duration;
             return own.Length==0 || own.Any(x=>Fits(x,there,done,identity)) || own.All(x=>StillToCome(x)>=done);
         }
-        bool other=seen.All.Any(o=>o.Rule.Effects.Any(e=>e.Delta>0 && needed.Contains(e.NeedId)) && Free(o) && !NeverWorked(m,o.Rule,o.Target) &&
-            (o.Rule.AgreementOnly!=true || InTimeForRight(identity,o.Rule,o.Target,o.Route,out _)) &&
-            Score(actor,o.Rule,tick+o.Route.Distance,o.Route.Distance,o.FamilyOverride)>0 && (!danger || Ways(o.Route,m.Place,known,identity.ActorId,true).Any(way=>way.Danger==0)));
-        return seen.Earliest[key]=other ? tick
-            : seen.All.Where(o=>Matches(g.Rule,o.Rule.ActionId,o.Target.TargetId)).Select(o=>tick+o.Route.Distance).DefaultIfEmpty(MaxTick).Min();
+        bool OtherHelps(Option o)
+        {
+            if (NeverWorked(m,o.Rule,o.Target) || !o.Rule.Effects.Any(e=>e.Delta>0 && needed.Contains(e.NeedId))) return false;
+            foreach (var way in Ways(o.Route,m.Place,known,identity.ActorId,danger))
+            {
+                long there=tick+way.Distance, done=there+o.Rule.Duration;
+                if (done>MaxTick || !Free(o,there,done)) continue;
+                if (o.Rule.AgreementOnly==true && !InTimeForRight(identity,o.Rule,o.Target,way,out _)) continue;
+                long worth=Expected(m,o,Score(actor,o.Rule,there,way.Distance,o.FamilyOverride));
+                if (worth>0 && (!danger || way.Danger==0 && HazardAllows(way,worth,here))) return true;
+            }
+            return false;
+        }
+        if (seen.All.Any(OtherHelps)) return seen.Earliest[key]=tick;
+        long best=MaxTick;
+        foreach (var o in seen.All)
+        {
+            if (!Matches(g.Rule,o.Rule.ActionId,o.Target.TargetId)) continue;
+            foreach (var way in Ways(o.Route,m.Place,known,identity.ActorId,vary))
+            {
+                long there=tick+way.Distance;
+                if (there+o.Rule.Duration>MaxTick) continue;
+                if (!danger || HazardAllows(way,WorthThen(m,actor,g,o,way),here))
+                    best=Math.Min(best,there);
+            }
+        }
+        return seen.Earliest[key]=best;
     }
 
     private bool Fits(GoalState g,long start,long finish,ActorIdentity? identity=null)
@@ -645,7 +754,7 @@ internal sealed partial class Behavior
     private long WorthThen(Mind m,Participant actor,GoalState g,Option o,Route way)
     {
         var c=g.Rule;
-        long opens=StillToCome(g)!.Value, start=Math.Max(opens,tick+way.Distance), latest=Math.Min(opens+(c.End-c.Start),GoalHorizonEnd(c))-o.Rule.Duration;
+        long start=Math.Max(StillToCome(g)!.Value,tick+way.Distance), opens=Window(c,start), latest=Math.Min(opens+(c.End-c.Start),GoalHorizonEnd(c))-o.Rule.Duration;
         return Expected(m,o,Score(actor,o.Rule,start,way.Distance,c.Family)+c.Importance*100L+c.Urgency*100L/(1+Math.Max(0,latest-start))-c.EstimatedCost);
     }
 
@@ -689,7 +798,7 @@ internal sealed partial class Behavior
                         // How often it worked before counts just as it will when they decide to do it.
                         value=Serving(m,c,known[route.Place],rule.Units,arrival).Max(t=>Expected(m,new Option(route,t,rule),value));
                         if (value<=0 || hazardActive && !HazardAllows(route,value,hereHazardScore)) continue;
-                        value=Math.Max(value,WorthTheWait(m,actor,rule,arrival+rule.Duration,identity,known,routes));
+                        value=Math.Max(value,WorthTheWait(m,actor,rule,arrival+rule.Duration,identity,known,routes,hereHazardScore));
                         all.Add(new(c,route,start,latest,value,false));
                         return false;
                     }
@@ -890,7 +999,7 @@ internal sealed partial class Behavior
                     long bonus=c.Importance*100L+c.Urgency*100L/(1+end-finish);
                     long value=Expected(m,option,Score(actor,rule,arrival,route.Distance,c.Family)+bonus-c.EstimatedCost);
                     if (hazardActive && !HazardAllows(route,value,hereHazardScore)) continue;
-                    value=Math.Max(value,WorthTheWait(m,actor,rule,finish,identity,known,routes));
+                    value=Math.Max(value,WorthTheWait(m,actor,rule,finish,identity,known,routes,hereHazardScore));
                     if (value<=(best?.Value??0)) break;
                     // An open one leaves time for a later one that is worth more, too.
                     if (!MayStart(later?.Invoke(),value,route.Place,arrival,rule.Duration,rule.Effects,known,actor)) continue;
