@@ -310,7 +310,7 @@ internal static class StandoffsContract
         }
         Require(!rules || game.SetStandoffRules(new(1)), "Setup: rules.");
         foreach (string who in new[] { Ben, Cleo }) Require(game.RecordSocial(new($"know-{who}", 0, Ada, "bond", who) { Trust = 70 }), "Setup: she knows them.");
-        Require(game.SetCommitment(new(Ada, "first", "camp", 1, "fetch", 1, 20, 90, ben == "east" == first ? "well-east" : "well-west")) && game.SetCommitment(new(Ada, "second", "camp", 1, "fetch", 20, 40, 90, ben == "east" == first ? "well-west" : "well-east")), "Setup: something to do at both.");
+        Require(game.SetCommitment(new(Ada, "first", "camp", 1, "fetch", 1, 20, 90, ben == "east" == first ? "well-east" : "well-west")) && game.SetCommitment(new(Ada, "second", "camp", 1, "fetch", 26, 46, 90, ben == "east" == first ? "well-west" : "well-east")), "Setup: something to do at both.");
         return game;
     }
 
@@ -336,12 +336,12 @@ internal static class StandoffsContract
             {
                 using var game = Fires(Path.Combine(directory, $"{name}-{ben}-{first}-{weight}-{outcome}.sim"), ben, first, weight, visits, gather, wash);
                 // They have it out while she's at Ben's fire.
-                for (long t = 1; t < 40 && !(game.ReadAutonomy(new(Ada)).Actor is { Step: not { ActionId: null } } ada && ada.Place == ben); t++) Lives(game, t);
+                for (long t = 1; t < 46 && !(game.ReadAutonomy(new(Ada)).Actor is { Step: not { ActionId: null } } ada && ada.Place == ben); t++) Lives(game, t);
                 for (int i = 0; i < 5; i++) game.RecordStandoff(new(Ada, Ben, outcome));
-                Lives(game, 40);
+                Lives(game, 46);
                 // By habit she goes where she was first.
                 bool toBen = weight is not > 0 ? first : outcome == "won" && (first || name == "visit");
-                var (east, west) = Lives(game, 240);
+                var (east, west) = Lives(game, 246);
                 Require(ben == "east" == toBen ? east > 50 && west == 0 : west > 50 && east == 0, $"{name}, Ben in the {ben}, first there {first}, weight {weight}, {outcome}: east {east}, west {west}.");
             }
     }
@@ -470,6 +470,13 @@ internal static class StandoffsContract
                 var seen = many.DiscretionaryStatus(new(one)).Actors.Single().SeenPeers;
                 Require(seen.Length >= 36 && strong.All(who => seen.Any(p => p.ActorId == who && p.SiteId == "home" && p.Tick == 5)), $"{one}: {Text(seen)}");
             }
+            // P4 doesn't choose their places by it, so for them it's 16 as ever.
+            var p4 = many.DiscretionaryStatus(new("p4")).Actors.Single();
+            Require(many.SetDiscretionaryPolicy(new("p4", p4.Revision + 1, p4.Policy with { StandoffWeight = null })), "Setup: P4 doesn't mind.");
+            foreach (string who in strong) many.RecordStandoff(new(who, "p4", "won"));
+            many.AdvanceAutonomy(new(40, 512, 2) { SessionId = many.ReadExecution(new()).SessionId });
+            var known = many.DiscretionaryStatus(new("p4")).Actors.Single().SeenPeers;
+            Require(known.Length == 16, $"p4: {Text(known)}");
             before = Text(many.DiscretionaryStatus(new("p1"))); many.Save();
         }
         using var opened = Hearth(slot, 200, fresh: false);
@@ -512,6 +519,7 @@ internal static class StandoffsContract
         void Forgotten(EngineSession game, string way)
         {
             string now = Text(game.StandoffStatus(new("p2"))) + Text(game.StandoffStatus(new("p3")));
+            Require(game.StandoffStatus(new("p1")) is { Boldness: 0, With.Length: 0 }, $"{way}: P1 themselves, {Text(game.StandoffStatus(new("p1")))}");
             Require(game.StandoffStatus(new("p2")).With.Length == 0 && game.StandoffStatus(new("p3")).With.Single().Other == "p2" && now == (expected ??= now), $"{way}: {now}");
         }
         foreach (string way in new[] { "on", "off", "saved" })

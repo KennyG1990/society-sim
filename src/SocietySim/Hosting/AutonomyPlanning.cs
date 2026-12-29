@@ -1049,8 +1049,17 @@ internal sealed partial class Behavior
             }
         }
         // The later commitment it's time to leave for. One that starts sooner must not make them miss one worth more.
-        Appointment? ToLeaveFor() => Later().OrderByDescending(a => a.Value).FirstOrDefault(a => LeavesAt(a) <= tick && InTimeForOrder(a) &&
-            !Later().Any(b => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId && !LeavesTimeFor(b, a.Route, known, a.Value, actions[a.Rule.ActionId].Duration)));
+        bool ComesBefore(Appointment b, Appointment a) => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId &&
+            !LeavesTimeFor(b, a.Route.Place, Math.Max(tick, LeavesAt(a)) + a.Route.Distance, known, a.Value, actions[a.Rule.ActionId].Duration);
+        // What they give up for something else is no reason to leave or to stay. For people with free time, what they give up themselves is no reason to give up something else either.
+        List<Appointment> Kept()
+        {
+            var kept = new List<Appointment>();
+            foreach (var a in Later().OrderByDescending(a => a.Value)) if (!kept.Any(b => ComesBefore(b, a))) kept.Add(a);
+            return kept;
+        }
+        Appointment? ToLeaveFor() => (IsDiscretionaryEnabled(mind) ? Kept() : Later().OrderByDescending(a => a.Value).Where(a => !Later().Any(b => ComesBefore(b, a))))
+            .FirstOrDefault(a => LeavesAt(a) <= tick && InTimeForOrder(a));
         Route? LeaveForLater()
         {
             if (ToLeaveFor() is { } a)
@@ -1122,11 +1131,20 @@ internal sealed partial class Behavior
         }
         else if (route == null && plan == null && !thinking && IsDiscretionaryEnabled(mind))
         {
-            var (discRoute, discPlan, dwellingMind) = TryPlanDiscretionary(
-                mind, actor, identity, known, memory, hazardActive, depart, out mind, out discretionaryWalk, directory);
-            if (dwellingMind != null) return dwellingMind;
-            if (discPlan != null) { plan = discPlan; route = discPlan.First.Route; }
-            else if (discRoute != null) route = discRoute;
+            // Free time ends when they have to leave for something they've promised, and nobody goes where they couldn't get away from in time.
+            var kept = Kept();
+            // From a place they don't know yet, they reckon with the roads they know lead there, as if those went both ways.
+            bool InTime(Route way, long stay) => kept.All(a => Between(way.Place, a, known, 0).Any(back => tick + way.Distance + stay <= LeaveAt(a, way.Place, back, mind.Profile.Home)));
+            if (ToLeaveFor() != null) mind = ClearDiscretionaryForPreemption(mind, "commitment");
+            else
+            {
+                long leave = kept.Select(LeavesAt).Append(depart).Min();
+                var (discRoute, discPlan, dwellingMind) = TryPlanDiscretionary(
+                    mind, actor, identity, known, memory, hazardActive, leave, InTime, out mind, out discretionaryWalk, directory);
+                if (dwellingMind != null) return dwellingMind;
+                if (discPlan != null) { plan = discPlan; route = discPlan.First.Route; }
+                else if (discRoute != null) route = discRoute;
+            }
         }
         else if (mind.Discretionary?.Active != null)
         {
