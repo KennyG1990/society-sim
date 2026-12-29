@@ -127,6 +127,8 @@ public sealed partial class EngineSession
                 throw new ArgumentException("Lifecycle event predates existing skills history.");
             if (input.Tick < NetworkTick)
                 throw new ArgumentException("Lifecycle event predates existing settlement network history.");
+            if (input.Tick < UpbringingTick)
+                throw new ArgumentException("Lifecycle event predates existing upbringing history.");
             if (input.Kind is "death" or "migrate" && input.Tick < CommandTick)
                 throw new ArgumentException("Lifecycle departure predates existing command history.");
             if (input.Kind is "death" or "migrate" && input.Tick < SensorsObserverTick(input.ActorId))
@@ -243,6 +245,8 @@ public sealed partial class EngineSession
         {
             if (input.Tick < NetworkTick)
                 throw new ArgumentException("Household event predates existing settlement network history.");
+            if (input.Tick < UpbringingTick)
+                throw new ArgumentException("Household event predates existing upbringing history.");
             if ((input.ActorId != null && NetworkInTransit(input.ActorId)) ||
                 (input.DependentId != null && NetworkInTransit(input.DependentId)) ||
                 (input.CaregiverId != null && NetworkInTransit(input.CaregiverId)))

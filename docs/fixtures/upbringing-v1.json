@@ -1,0 +1,1522 @@
+{
+  "version": 1,
+  "manifest": {
+    "version": 1,
+    "world": "upbringing-fixture-v1",
+    "checkpointEncoding": "br2",
+    "enable": [
+      "identity",
+      "economy",
+      "social",
+      "affect",
+      "skills"
+    ],
+    "provides": [
+      "actorIds",
+      "accountIds",
+      "openingBalances"
+    ]
+  },
+  "steps": [
+    {
+      "op": "bindActor",
+      "data": {
+        "actorId": "ada",
+        "hostKey": "ada",
+        "kind": "villager",
+        "capabilities": [
+          "witness",
+          "paidWork"
+        ]
+      }
+    },
+    {
+      "op": "bindActor",
+      "data": {
+        "actorId": "ben",
+        "hostKey": "ben",
+        "kind": "villager",
+        "capabilities": [
+          "witness",
+          "paidWork"
+        ]
+      }
+    },
+    {
+      "op": "bindActor",
+      "data": {
+        "actorId": "kid",
+        "hostKey": "kid",
+        "kind": "villager",
+        "capabilities": [
+          "witness",
+          "paidWork"
+        ]
+      }
+    },
+    {
+      "op": "bindActor",
+      "data": {
+        "actorId": "sib",
+        "hostKey": "sib",
+        "kind": "villager",
+        "capabilities": [
+          "witness",
+          "paidWork"
+        ]
+      }
+    },
+    {
+      "op": "openAccount",
+      "data": {
+        "account": "ada",
+        "currency": "coin",
+        "amount": 50
+      }
+    },
+    {
+      "op": "openAccount",
+      "data": {
+        "account": "ben",
+        "currency": "coin",
+        "amount": 50
+      }
+    },
+    {
+      "op": "openAccount",
+      "data": {
+        "account": "kid",
+        "currency": "coin",
+        "amount": 0
+      }
+    },
+    {
+      "op": "recordLifecycle",
+      "data": {
+        "eventId": "lc-ada",
+        "tick": 0,
+        "actorId": "ada",
+        "kind": "seed",
+        "stage": "adult",
+        "homeSite": "hearth",
+        "needsCare": false,
+        "canWork": true
+      }
+    },
+    {
+      "op": "recordLifecycle",
+      "data": {
+        "eventId": "lc-ben",
+        "tick": 0,
+        "actorId": "ben",
+        "kind": "seed",
+        "stage": "adult",
+        "homeSite": "hearth",
+        "needsCare": false,
+        "canWork": true
+      }
+    },
+    {
+      "op": "recordLifecycle",
+      "data": {
+        "eventId": "lc-sib",
+        "tick": 0,
+        "actorId": "sib",
+        "kind": "seed",
+        "stage": "adult",
+        "homeSite": "hearth",
+        "needsCare": false,
+        "canWork": true
+      }
+    },
+    {
+      "op": "recordHousehold",
+      "data": {
+        "eventId": "hh-1",
+        "tick": 0,
+        "householdId": "fam1",
+        "kind": "form",
+        "actorId": "ada",
+        "site": "hearth"
+      }
+    },
+    {
+      "op": "recordHousehold",
+      "data": {
+        "eventId": "hh-2",
+        "tick": 0,
+        "householdId": "fam1",
+        "kind": "join",
+        "actorId": "ben"
+      }
+    },
+    {
+      "op": "recordHousehold",
+      "data": {
+        "eventId": "hh-s",
+        "tick": 0,
+        "householdId": "famsib",
+        "kind": "form",
+        "actorId": "sib",
+        "site": "hearth"
+      }
+    },
+    {
+      "op": "recordSocial",
+      "data": {
+        "eventId": "soc-1",
+        "tick": 0,
+        "actorId": "ada",
+        "kind": "bond",
+        "other": "ben",
+        "trust": 85,
+        "affinity": 70
+      }
+    },
+    {
+      "op": "recordSocial",
+      "data": {
+        "eventId": "soc-2",
+        "tick": 0,
+        "actorId": "ben",
+        "kind": "bond",
+        "other": "ada",
+        "trust": 85,
+        "affinity": 70
+      }
+    },
+    {
+      "op": "configureUpbringing",
+      "data": {
+        "eventId": "up-pol",
+        "tick": 0,
+        "gestationTicks": 40,
+        "refusalCooldownTicks": 15,
+        "lossMemoryTicks": 80,
+        "adultStage": "adult",
+        "stages": [
+          {
+            "stageId": "infant",
+            "startAfterTicks": 0,
+            "needsCare": true,
+            "canWork": false,
+            "allowedIntentKinds": []
+          },
+          {
+            "stageId": "child",
+            "startAfterTicks": 20,
+            "needsCare": true,
+            "canWork": false,
+            "allowedIntentKinds": [
+              "play",
+              "watch",
+              "learn"
+            ]
+          },
+          {
+            "stageId": "adult",
+            "startAfterTicks": 90,
+            "needsCare": false,
+            "canWork": true,
+            "allowedIntentKinds": []
+          }
+        ],
+        "minRoomReserve": 1,
+        "minFoodReserve": 1,
+        "laterThreshold": 350,
+        "nowThreshold": 650,
+        "agreementThreshold": 550,
+        "maxUnmetNeedForParenthood": 700,
+        "minPartnerTrust": 40,
+        "minPartnerAffinity": -10,
+        "practiceCarryBps": 2500,
+        "maxCarriedSkillLevel": 400,
+        "learnedWeightBps": 4000,
+        "likingWeightBps": 3500,
+        "settlementLackWeightBps": 2500,
+        "defaultDeclineThreshold": 250,
+        "seedSalt": "fixture-v1"
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "setKinship",
+      "data": {
+        "eventId": "kin-ada-sib",
+        "tick": 0,
+        "actorA": "ada",
+        "actorB": "sib",
+        "kind": "sibling"
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "reportChildWishContext",
+      "data": {
+        "eventId": "wc-hh",
+        "tick": 1,
+        "householdId": "fam1",
+        "roomReserve": 3,
+        "foodReserve": 700,
+        "warmthScore": 850
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "reportChildWishContext",
+      "data": {
+        "eventId": "wc-ada",
+        "tick": 1,
+        "actorId": "ada",
+        "baseWishOverride": 750
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "reportChildWishContext",
+      "data": {
+        "eventId": "wc-ben",
+        "tick": 1,
+        "actorId": "ben",
+        "baseWishOverride": 100
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "childWishStatus",
+      "data": {
+        "actorId": "ada",
+        "asOfTick": 1,
+        "partnerId": "ben"
+      },
+      "expect": {
+        "wish": "now"
+      }
+    },
+    {
+      "op": "childWishStatus",
+      "data": {
+        "actorId": "ben",
+        "asOfTick": 1,
+        "partnerId": "ada",
+        "warmthScore": 100,
+        "unmetNeedPressure": 850
+      },
+      "expect": {
+        "wish": "none"
+      }
+    },
+    {
+      "op": "proposeParenthood",
+      "data": {
+        "eventId": "prop-wait",
+        "tick": 5,
+        "proposerId": "ada",
+        "partnerId": "ben"
+      },
+      "expect": {
+        "outcome": "wait",
+        "retryAfterTick": 20
+      }
+    },
+    {
+      "op": "proposeParenthood",
+      "data": {
+        "eventId": "prop-cd",
+        "tick": 10,
+        "proposerId": "ben",
+        "partnerId": "ada"
+      },
+      "expect": {
+        "outcome": "cooldown",
+        "retryAfterTick": 20
+      }
+    },
+    {
+      "op": "reportChildWishContext",
+      "data": {
+        "eventId": "wc-ben-2",
+        "tick": 20,
+        "actorId": "ben",
+        "baseWishOverride": 750
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "proposeParenthood",
+      "data": {
+        "eventId": "prop-ok",
+        "tick": 25,
+        "proposerId": "ada",
+        "partnerId": "ben",
+        "carrierParentId": "ada",
+        "expectancyId": "exp-1"
+      },
+      "expect": {
+        "outcome": "agreed",
+        "expectancyId": "exp-1",
+        "dueTick": 65
+      }
+    },
+    {
+      "op": "advanceUpbringing",
+      "data": {
+        "eventId": "adv-birth",
+        "tick": 80
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "confirmUpbringingBirth",
+      "data": {
+        "eventId": "birth-1",
+        "tick": 80,
+        "expectancyId": "exp-1",
+        "childActorId": "kid",
+        "guardianId": "ada",
+        "homeSite": "hearth"
+      },
+      "expect": {
+        "applied": true,
+        "stage": "infant",
+        "birthAnchorTick": 65
+      }
+    },
+    {
+      "op": "advanceUpbringing",
+      "data": {
+        "eventId": "adv-child",
+        "tick": 85
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordLifecycle",
+      "data": {
+        "eventId": "stg-kid",
+        "tick": 85,
+        "actorId": "kid",
+        "kind": "stage",
+        "stage": "child",
+        "guardianId": "ada",
+        "needsCare": true,
+        "canWork": false
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "offerChildhoodIntents",
+      "data": {
+        "actorId": "kid",
+        "tick": 85,
+        "options": [
+          {
+            "activityId": "play-wood",
+            "kind": "play",
+            "skillDomain": "carpentry",
+            "baseAppeal": 450
+          },
+          {
+            "activityId": "learn-smith",
+            "kind": "learn",
+            "skillDomain": "smithing",
+            "mentorId": "ada",
+            "baseAppeal": 550
+          }
+        ]
+      },
+      "expect": {
+        "eligible": true
+      }
+    },
+    {
+      "op": "recordChildhoodPractice",
+      "data": {
+        "eventId": "pr-1",
+        "tick": 86,
+        "actorId": "kid",
+        "kind": "learn",
+        "activityId": "learn-smith",
+        "points": 50,
+        "skillDomain": "smithing",
+        "mentorId": "ada"
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordChildhoodPractice",
+      "data": {
+        "eventId": "pr-2",
+        "tick": 87,
+        "actorId": "kid",
+        "kind": "learn",
+        "activityId": "learn-smith",
+        "points": 50,
+        "skillDomain": "smithing",
+        "mentorId": "ada"
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordChildhoodPractice",
+      "data": {
+        "eventId": "pr-3",
+        "tick": 88,
+        "actorId": "kid",
+        "kind": "learn",
+        "activityId": "learn-smith",
+        "points": 50,
+        "skillDomain": "smithing",
+        "mentorId": "ada"
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordChildhoodPractice",
+      "data": {
+        "eventId": "pr-4",
+        "tick": 89,
+        "actorId": "kid",
+        "kind": "learn",
+        "activityId": "learn-smith",
+        "points": 50,
+        "skillDomain": "smithing",
+        "mentorId": "ada"
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordHousehold",
+      "data": {
+        "eventId": "lv-ada",
+        "tick": 100,
+        "householdId": "fam1",
+        "kind": "leave",
+        "actorId": "ada"
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordLifecycle",
+      "data": {
+        "eventId": "d-ada",
+        "tick": 100,
+        "actorId": "ada",
+        "kind": "death",
+        "homeSite": "hearth"
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "advanceUpbringing",
+      "data": {
+        "eventId": "adv-gap",
+        "tick": 100
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordLifecycle",
+      "data": {
+        "eventId": "ag-kid",
+        "tick": 100,
+        "actorId": "kid",
+        "kind": "assignGuardian",
+        "guardianId": "ben"
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "advanceUpbringing",
+      "data": {
+        "eventId": "adv-ad",
+        "tick": 155
+      },
+      "expect": {
+        "applied": true
+      }
+    },
+    {
+      "op": "confirmUpbringingAdulthood",
+      "data": {
+        "eventId": "ad-kid",
+        "tick": 155,
+        "actorId": "kid",
+        "applyToSkills": true,
+        "homeSite": "hearth"
+      },
+      "expect": {
+        "applied": true,
+        "stage": "adult"
+      }
+    },
+    {
+      "op": "chooseAdultWork",
+      "data": {
+        "actorId": "kid",
+        "tick": 155,
+        "eventId": "cw-kid",
+        "recordChoice": true,
+        "candidates": [
+          {
+            "tradeId": "smith",
+            "skillDomain": "smithing",
+            "settlementDeficit": 600,
+            "minSkillLevel": 40
+          },
+          {
+            "tradeId": "baker",
+            "skillDomain": "baking",
+            "settlementDeficit": 200,
+            "minSkillLevel": 0
+          }
+        ]
+      },
+      "expect": {
+        "declined": false,
+        "chosenTradeId": "smith"
+      }
+    },
+    {
+      "op": "chooseAdultWork",
+      "data": {
+        "actorId": "kid",
+        "tick": 155,
+        "declineThreshold": 950,
+        "candidates": [
+          {
+            "tradeId": "sweeper",
+            "skillDomain": "cleaning",
+            "settlementDeficit": 0,
+            "minSkillLevel": 0
+          }
+        ]
+      },
+      "expect": {
+        "declined": true,
+        "declineReason": "below_threshold"
+      }
+    },
+    {
+      "op": "upbringingStatus",
+      "data": {
+        "actorId": "kid"
+      }
+    }
+  ],
+  "recordedResults": [
+    {
+      "op": "bindActor",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "bindActor",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "bindActor",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "bindActor",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "openAccount",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "openAccount",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "openAccount",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordLifecycle",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordLifecycle",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordLifecycle",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordHousehold",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordHousehold",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordHousehold",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordSocial",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordSocial",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "configureUpbringing",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "setKinship",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "reportChildWishContext",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "reportChildWishContext",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "reportChildWishContext",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "childWishStatus",
+      "result": {
+        "actorId": "ada",
+        "asOfTick": 1,
+        "wish": "now",
+        "score": 1000,
+        "baseWish": 750,
+        "unmetNeedPressure": 0,
+        "reasons": [
+          {
+            "code": "base_disposition",
+            "delta": 750,
+            "source": "host",
+            "detail": "Base wish score 750."
+          },
+          {
+            "code": "food_reserve",
+            "delta": 152,
+            "source": "household",
+            "detail": "Food reserve 700 covers extra needs."
+          },
+          {
+            "code": "warm_home",
+            "delta": 93,
+            "source": "household",
+            "detail": "Warm home (850) supports raising a child."
+          },
+          {
+            "code": "partner_affinity",
+            "delta": 70,
+            "source": "social",
+            "detail": "Warm affinity (70) with 'ben'."
+          },
+          {
+            "code": "high_partner_trust",
+            "delta": 60,
+            "source": "social",
+            "detail": "High trust (85) with 'ben'."
+          },
+          {
+            "code": "room_available",
+            "delta": 40,
+            "source": "household",
+            "detail": "Room reserve 3 supports raising a child."
+          }
+        ],
+        "roomReserve": 3,
+        "foodReserve": 700,
+        "warmthScore": 850
+      }
+    },
+    {
+      "op": "childWishStatus",
+      "result": {
+        "actorId": "ben",
+        "asOfTick": 1,
+        "wish": "none",
+        "score": 5,
+        "baseWish": 100,
+        "unmetNeedPressure": 850,
+        "reasons": [
+          {
+            "code": "unmet_need",
+            "delta": -284,
+            "source": "actor",
+            "detail": "Unmet need pressure is high (850)."
+          },
+          {
+            "code": "food_reserve",
+            "delta": 152,
+            "source": "household",
+            "detail": "Food reserve 700 covers extra needs."
+          },
+          {
+            "code": "cold_home",
+            "delta": -133,
+            "source": "household",
+            "detail": "Home warmth 100 is cold."
+          },
+          {
+            "code": "base_disposition",
+            "delta": 100,
+            "source": "host",
+            "detail": "Base wish score 100."
+          },
+          {
+            "code": "partner_affinity",
+            "delta": 70,
+            "source": "social",
+            "detail": "Warm affinity (70) with 'ada'."
+          },
+          {
+            "code": "high_partner_trust",
+            "delta": 60,
+            "source": "social",
+            "detail": "High trust (85) with 'ada'."
+          },
+          {
+            "code": "room_available",
+            "delta": 40,
+            "source": "household",
+            "detail": "Room reserve 3 supports raising a child."
+          }
+        ],
+        "roomReserve": 3,
+        "foodReserve": 700,
+        "warmthScore": 100
+      }
+    },
+    {
+      "op": "proposeParenthood",
+      "result": {
+        "applied": true,
+        "outcome": "wait",
+        "eventId": "prop-wait",
+        "tick": 5,
+        "proposerId": "ada",
+        "partnerId": "ben",
+        "householdId": "fam1",
+        "retryAfterTick": 20,
+        "proposer": {
+          "actorId": "ada",
+          "decision": "yes",
+          "wish": "now",
+          "score": 1000,
+          "reasons": [
+            {
+              "code": "base_disposition",
+              "delta": 750,
+              "source": "host",
+              "detail": "Base wish score 750."
+            },
+            {
+              "code": "food_reserve",
+              "delta": 152,
+              "source": "household",
+              "detail": "Food reserve 700 covers extra needs."
+            },
+            {
+              "code": "warm_home",
+              "delta": 93,
+              "source": "household",
+              "detail": "Warm home (850) supports raising a child."
+            },
+            {
+              "code": "partner_affinity",
+              "delta": 70,
+              "source": "social",
+              "detail": "Warm affinity (70) with 'ben'."
+            },
+            {
+              "code": "high_partner_trust",
+              "delta": 60,
+              "source": "social",
+              "detail": "High trust (85) with 'ben'."
+            },
+            {
+              "code": "room_available",
+              "delta": 40,
+              "source": "household",
+              "detail": "Room reserve 3 supports raising a child."
+            }
+          ]
+        },
+        "partner": {
+          "actorId": "ben",
+          "decision": "wait",
+          "wish": "later",
+          "score": 515,
+          "reasons": [
+            {
+              "code": "food_reserve",
+              "delta": 152,
+              "source": "household",
+              "detail": "Food reserve 700 covers extra needs."
+            },
+            {
+              "code": "base_disposition",
+              "delta": 100,
+              "source": "host",
+              "detail": "Base wish score 100."
+            },
+            {
+              "code": "warm_home",
+              "delta": 93,
+              "source": "household",
+              "detail": "Warm home (850) supports raising a child."
+            },
+            {
+              "code": "partner_affinity",
+              "delta": 70,
+              "source": "social",
+              "detail": "Warm affinity (70) with 'ada'."
+            },
+            {
+              "code": "high_partner_trust",
+              "delta": 60,
+              "source": "social",
+              "detail": "High trust (85) with 'ada'."
+            },
+            {
+              "code": "room_available",
+              "delta": 40,
+              "source": "household",
+              "detail": "Room reserve 3 supports raising a child."
+            }
+          ],
+          "waitCode": "low_wish"
+        }
+      }
+    },
+    {
+      "op": "proposeParenthood",
+      "result": {
+        "applied": true,
+        "outcome": "cooldown",
+        "eventId": "prop-cd",
+        "tick": 10,
+        "proposerId": "ben",
+        "partnerId": "ada",
+        "householdId": "fam1",
+        "retryAfterTick": 20,
+        "priorRefusalEventId": "prop-wait",
+        "ineligibleReason": "refusal_cooldown"
+      }
+    },
+    {
+      "op": "reportChildWishContext",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "proposeParenthood",
+      "result": {
+        "applied": true,
+        "outcome": "agreed",
+        "eventId": "prop-ok",
+        "tick": 25,
+        "proposerId": "ada",
+        "partnerId": "ben",
+        "householdId": "fam1",
+        "expectancyId": "exp-1",
+        "dueTick": 65,
+        "proposer": {
+          "actorId": "ada",
+          "decision": "yes",
+          "wish": "now",
+          "score": 1000,
+          "reasons": [
+            {
+              "code": "base_disposition",
+              "delta": 750,
+              "source": "host",
+              "detail": "Base wish score 750."
+            },
+            {
+              "code": "food_reserve",
+              "delta": 152,
+              "source": "household",
+              "detail": "Food reserve 700 covers extra needs."
+            },
+            {
+              "code": "warm_home",
+              "delta": 93,
+              "source": "household",
+              "detail": "Warm home (850) supports raising a child."
+            },
+            {
+              "code": "partner_affinity",
+              "delta": 70,
+              "source": "social",
+              "detail": "Warm affinity (70) with 'ben'."
+            },
+            {
+              "code": "high_partner_trust",
+              "delta": 60,
+              "source": "social",
+              "detail": "High trust (85) with 'ben'."
+            },
+            {
+              "code": "room_available",
+              "delta": 40,
+              "source": "household",
+              "detail": "Room reserve 3 supports raising a child."
+            }
+          ]
+        },
+        "partner": {
+          "actorId": "ben",
+          "decision": "yes",
+          "wish": "now",
+          "score": 1000,
+          "reasons": [
+            {
+              "code": "base_disposition",
+              "delta": 750,
+              "source": "host",
+              "detail": "Base wish score 750."
+            },
+            {
+              "code": "food_reserve",
+              "delta": 152,
+              "source": "household",
+              "detail": "Food reserve 700 covers extra needs."
+            },
+            {
+              "code": "warm_home",
+              "delta": 93,
+              "source": "household",
+              "detail": "Warm home (850) supports raising a child."
+            },
+            {
+              "code": "partner_affinity",
+              "delta": 70,
+              "source": "social",
+              "detail": "Warm affinity (70) with 'ada'."
+            },
+            {
+              "code": "high_partner_trust",
+              "delta": 60,
+              "source": "social",
+              "detail": "High trust (85) with 'ada'."
+            },
+            {
+              "code": "room_available",
+              "delta": 40,
+              "source": "household",
+              "detail": "Room reserve 3 supports raising a child."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "advanceUpbringing",
+      "result": {
+        "applied": true,
+        "tick": 80,
+        "dueBirths": [
+          {
+            "expectancyId": "exp-1",
+            "householdId": "fam1",
+            "parentA": "ada",
+            "parentB": "ben",
+            "agreedTick": 25,
+            "dueTick": 65,
+            "carrierParentId": "ada"
+          }
+        ],
+        "stageTransitions": [],
+        "careGaps": [],
+        "cancelledExpectancyIds": []
+      }
+    },
+    {
+      "op": "confirmUpbringingBirth",
+      "result": {
+        "applied": true,
+        "eventId": "birth-1",
+        "expectancyId": "exp-1",
+        "childActorId": "kid",
+        "guardianId": "ada",
+        "stage": "infant",
+        "birthAnchorTick": 65,
+        "confirmedTick": 80,
+        "lifecycleEventId": "upbringing/birth/birth-1",
+        "homeSite": "hearth"
+      }
+    },
+    {
+      "op": "advanceUpbringing",
+      "result": {
+        "applied": true,
+        "tick": 85,
+        "dueBirths": [],
+        "stageTransitions": [
+          {
+            "childActorId": "kid",
+            "currentStage": "infant",
+            "targetStage": "child",
+            "dueTick": 85,
+            "needsCare": true,
+            "canWork": false
+          }
+        ],
+        "careGaps": [],
+        "cancelledExpectancyIds": []
+      }
+    },
+    {
+      "op": "recordLifecycle",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "offerChildhoodIntents",
+      "result": {
+        "actorId": "kid",
+        "tick": 85,
+        "stage": "child",
+        "canWork": false,
+        "eligible": true,
+        "offers": [
+          {
+            "activityId": "learn-smith",
+            "kind": "learn",
+            "score": 491,
+            "reasons": [
+              {
+                "code": "base_appeal",
+                "delta": 550,
+                "source": "host",
+                "detail": "Base appeal 550."
+              },
+              {
+                "code": "child_taste",
+                "delta": -59,
+                "source": "seed",
+                "detail": "Natural inclination toward 'smithing'."
+              }
+            ],
+            "skillDomain": "smithing",
+            "mentorId": "ada"
+          },
+          {
+            "activityId": "play-wood",
+            "kind": "play",
+            "score": 393,
+            "reasons": [
+              {
+                "code": "base_appeal",
+                "delta": 450,
+                "source": "host",
+                "detail": "Base appeal 450."
+              },
+              {
+                "code": "child_taste",
+                "delta": -57,
+                "source": "seed",
+                "detail": "Natural inclination toward 'carpentry'."
+              }
+            ],
+            "skillDomain": "carpentry"
+          }
+        ]
+      }
+    },
+    {
+      "op": "recordChildhoodPractice",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordChildhoodPractice",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordChildhoodPractice",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordChildhoodPractice",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordHousehold",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "recordLifecycle",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "advanceUpbringing",
+      "result": {
+        "applied": true,
+        "tick": 100,
+        "dueBirths": [],
+        "stageTransitions": [],
+        "careGaps": [
+          {
+            "dependentId": "kid",
+            "status": "reassign_recommended",
+            "candidateGuardianIds": [
+              "ben"
+            ],
+            "recommendedGuardianId": "ben",
+            "homeSite": "hearth"
+          }
+        ],
+        "cancelledExpectancyIds": []
+      }
+    },
+    {
+      "op": "recordLifecycle",
+      "result": {
+        "applied": true
+      }
+    },
+    {
+      "op": "advanceUpbringing",
+      "result": {
+        "applied": true,
+        "tick": 155,
+        "dueBirths": [],
+        "stageTransitions": [
+          {
+            "childActorId": "kid",
+            "currentStage": "child",
+            "targetStage": "adult",
+            "dueTick": 155,
+            "needsCare": false,
+            "canWork": true
+          }
+        ],
+        "careGaps": [],
+        "cancelledExpectancyIds": []
+      }
+    },
+    {
+      "op": "confirmUpbringingAdulthood",
+      "result": {
+        "applied": true,
+        "eventId": "ad-kid",
+        "actorId": "kid",
+        "stage": "adult",
+        "birthAnchorTick": 65,
+        "confirmedTick": 155,
+        "lifecycleEventId": "upbringing/adult/ad-kid",
+        "carriedSkills": [
+          {
+            "skillDomain": "smithing",
+            "practicePoints": 200,
+            "carriedLevel": 50,
+            "appliedToSkills": true
+          }
+        ]
+      }
+    },
+    {
+      "op": "chooseAdultWork",
+      "result": {
+        "actorId": "kid",
+        "tick": 155,
+        "declined": false,
+        "ranked": [
+          {
+            "tradeId": "smith",
+            "skillDomain": "smithing",
+            "score": 487,
+            "learnedScore": 200,
+            "likingScore": 736,
+            "settlementLackScore": 600,
+            "practicePoints": 200,
+            "currentSkillLevel": 50,
+            "eligible": true
+          },
+          {
+            "tradeId": "baker",
+            "skillDomain": "baking",
+            "score": 208,
+            "learnedScore": 0,
+            "likingScore": 453,
+            "settlementLackScore": 200,
+            "practicePoints": 0,
+            "currentSkillLevel": 0,
+            "eligible": true
+          }
+        ],
+        "chosenTradeId": "smith"
+      }
+    },
+    {
+      "op": "chooseAdultWork",
+      "result": {
+        "actorId": "kid",
+        "tick": 155,
+        "declined": true,
+        "ranked": [
+          {
+            "tradeId": "sweeper",
+            "skillDomain": "cleaning",
+            "score": 189,
+            "learnedScore": 0,
+            "likingScore": 540,
+            "settlementLackScore": 0,
+            "practicePoints": 0,
+            "currentSkillLevel": 0,
+            "eligible": true
+          }
+        ],
+        "declineReason": "below_threshold"
+      }
+    },
+    {
+      "op": "upbringingStatus",
+      "result": {
+        "tick": 155,
+        "expectancies": [
+          {
+            "expectancyId": "exp-1",
+            "householdId": "fam1",
+            "parentA": "ada",
+            "parentB": "ben",
+            "agreedTick": 25,
+            "dueTick": 65,
+            "status": "confirmed",
+            "agreementEventId": "prop-ok",
+            "carrierParentId": "ada",
+            "dueDetectedTick": 80,
+            "confirmedTick": 80,
+            "childActorId": "kid",
+            "birthEventId": "upbringing/birth/birth-1",
+            "policyEventId": "up-pol"
+          }
+        ],
+        "refusals": [],
+        "children": [
+          {
+            "childActorId": "kid",
+            "birthAnchorTick": 65,
+            "totalPracticeSessions": 4,
+            "practiceByDomain": [
+              {
+                "skillDomain": "smithing",
+                "points": 200,
+                "sessions": 4
+              }
+            ],
+            "expectancyId": "exp-1",
+            "parentA": "ada",
+            "parentB": "ben",
+            "householdId": "fam1",
+            "confirmedTick": 80,
+            "maturedAtTick": 155,
+            "carriedSkills": [
+              {
+                "skillDomain": "smithing",
+                "practicePoints": 200,
+                "carriedLevel": 50,
+                "appliedToSkills": true
+              }
+            ]
+          }
+        ],
+        "kinship": [
+          {
+            "eventId": "upbringing/kin/birth-1/ada",
+            "tick": 80,
+            "actorA": "ada",
+            "actorB": "kid",
+            "kind": "parent_child"
+          },
+          {
+            "eventId": "upbringing/kin/birth-1/ben",
+            "tick": 80,
+            "actorA": "ben",
+            "actorB": "kid",
+            "kind": "parent_child"
+          }
+        ],
+        "workChoices": [
+          {
+            "actorId": "kid",
+            "tick": 155,
+            "declined": false,
+            "ranked": [
+              {
+                "tradeId": "smith",
+                "skillDomain": "smithing",
+                "score": 487,
+                "learnedScore": 200,
+                "likingScore": 736,
+                "settlementLackScore": 600,
+                "practicePoints": 200,
+                "currentSkillLevel": 50,
+                "eligible": true
+              },
+              {
+                "tradeId": "baker",
+                "skillDomain": "baking",
+                "score": 208,
+                "learnedScore": 0,
+                "likingScore": 453,
+                "settlementLackScore": 200,
+                "practicePoints": 0,
+                "currentSkillLevel": 0,
+                "eligible": true
+              }
+            ],
+            "chosenTradeId": "smith"
+          }
+        ],
+        "policy": {
+          "eventId": "up-pol",
+          "tick": 0,
+          "gestationTicks": 40,
+          "refusalCooldownTicks": 15,
+          "lossMemoryTicks": 80,
+          "adultStage": "adult",
+          "stages": [
+            {
+              "stageId": "infant",
+              "startAfterTicks": 0,
+              "needsCare": true,
+              "canWork": false,
+              "allowedIntentKinds": []
+            },
+            {
+              "stageId": "child",
+              "startAfterTicks": 20,
+              "needsCare": true,
+              "canWork": false,
+              "allowedIntentKinds": [
+                "play",
+                "watch",
+                "learn"
+              ]
+            },
+            {
+              "stageId": "adult",
+              "startAfterTicks": 90,
+              "needsCare": false,
+              "canWork": true,
+              "allowedIntentKinds": []
+            }
+          ],
+          "minRoomReserve": 1,
+          "minFoodReserve": 1,
+          "laterThreshold": 350,
+          "nowThreshold": 650,
+          "agreementThreshold": 550,
+          "maxUnmetNeedForParenthood": 700,
+          "minPartnerTrust": 40,
+          "minPartnerAffinity": -10,
+          "practiceCarryBps": 2500,
+          "maxCarriedSkillLevel": 400,
+          "learnedWeightBps": 4000,
+          "likingWeightBps": 3500,
+          "settlementLackWeightBps": 2500,
+          "defaultDeclineThreshold": 250,
+          "seedSalt": "fixture-v1"
+        }
+      }
+    }
+  ]
+}

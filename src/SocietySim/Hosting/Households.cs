@@ -87,6 +87,23 @@ internal sealed class HouseholdBook
             h.Shifts.Any(s => s.Active && s.UntilTick > cutoff && (s.CaregiverId == actor || s.DependentId == actor)));
     }
 
+    internal string? ActiveHouseholdIdOf(string actorId) =>
+        memberHousehold.TryGetValue(actorId, out var hhId) &&
+        households.TryGetValue(hhId, out var hh) &&
+        !hh.Dissolved
+            ? hhId
+            : null;
+
+    internal string? HouseholdSiteOf(string householdId) =>
+        households.TryGetValue(householdId, out var hh) && !hh.Dissolved ? hh.Site : null;
+
+    internal string[] ActiveMembersOf(string householdId) =>
+        households.TryGetValue(householdId, out var hh) && !hh.Dissolved
+            ? hh.Members.Order(StringComparer.Ordinal).ToArray()
+            : [];
+
+    internal HouseholdEvent[] EventsSnapshot() => ordered.ToArray();
+
     private static void Check(bool ok, string msg = "Invalid household event, membership, or care assignment.")
     {
         if (!ok) throw new ArgumentException(msg);
