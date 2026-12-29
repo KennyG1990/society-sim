@@ -4,19 +4,15 @@ namespace SocietySim.Hosting;
 internal sealed partial class Behavior
 {
     private const int MaxCompanyWait = 32;
-    // The priority of somebody who thinks last in this tick, when everybody else who leaves in it has set off.
-    private const int LooksUp = -1;
+    // Whoever has free time decides after everybody else in the same tick, when those who leave have set off. Their priority is this much lower until then, so it's below 0.
+    private const int Last = 101_001;
+    private bool hasFreeTime;
     // Who has left a place and isn't at the next one yet, by the place they've left. Who goes along with whom. Both follow from the minds, so they aren't saved.
     private readonly Dictionary<string, SortedSet<string>> setOut = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SortedSet<string>> company = new(StringComparer.Ordinal);
     private readonly HashSet<string> companions = new(StringComparer.Ordinal);
 
     private static bool SeeksCompany(Mind m) => m.RetiredAt == null && m.Discretionary is { Policy: { Enabled: true, CompanyWeight: > 0 } };
-
-    private static bool IsWithSomebody(Mind m) => SeeksCompany(m) && m.Discretionary!.Active is { Kind: "goAlong" or "socialVisit" };
-
-    // They need nothing, have nothing to do and are with nobody, so all that matters to them is who's leaving.
-    private bool LooksUpLast(Mind m) => SeeksCompany(m) && m.Discretionary!.Active == null && !carrying.ContainsKey(m.Profile.ActorId) && !HasActiveCommitment(m, tick) && actors[m.Profile.ActorId].Levels.All(l => Level(l, tick) * 100 >= needs[l.NeedId].Capacity * m.Profile.Threshold);
 
     private static void Index(Dictionary<string, SortedSet<string>> index, string key, string actor, bool present)
     {
@@ -96,22 +92,47 @@ internal sealed partial class Behavior
         queue.Add(Key(up));
     }
 
-    // If the one they're with thinks in the same tick, that one comes first. So does the one that one is with. If they're all with each other, it goes by the usual order.
-    private Wake InFront(Wake key)
+    // Of those who have free time in this tick, whoever likes somebody here or is with them lets them decide first, and so on. If they all wait for each other, the first one of them in the usual order decides.
+    private Wake InFront(Wake first)
     {
-        var first = key;
-        for (int i = 0; i < companions.Count; i++)
+        if (first.Stage != 2 || !SeeksCompany(minds[first.Actor])) return first;
+        // The ones who wait, each for the next one, with the farthest back in this row that they wait for as well.
+        var row = new List<(Wake Key, IEnumerator<Wake> For, int Back)>(); var open = new List<Wake>(); var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        void Add(Wake key)
         {
-            if (first.Stage != 2 || !minds.TryGetValue(minds[first.Actor].Discretionary!.Active!.PeerActorId!, out var front) || front.Due != key.Due || !queue.Contains(Key(front))) return first;
-            first = Key(front);
+            seen.Add(key.Actor, open.Count); row.Add((key, WaitFor(key).GetEnumerator(), open.Count)); open.Add(key);
         }
-        return key;
+        IEnumerable<Wake> WaitFor(Wake key)
+        {
+            var mind = minds[key.Actor];
+            if (!SeeksCompany(mind)) yield break;
+            var likes = new List<Wake>();
+            foreach (string? other in (society?.LikedBy(key.Actor, tick) ?? []).Append(mind.Discretionary!.Active?.PeerActorId))
+                if (other != null && minds.TryGetValue(other, out var m) && m.Place == mind.Place && !m.Waiting && Key(m) is { Stage: 2 } then && then.Due == first.Due) likes.Add(then);
+            likes.Sort();
+            foreach (var other in likes) yield return other;
+        }
+        for (Add(first); ;)
+        {
+            var (key, others, back) = row[^1];
+            if (others.MoveNext())
+            {
+                if (seen.TryGetValue(others.Current.Actor, out int at)) row[^1] = (key, others, Math.Min(back, at));
+                else Add(others.Current);
+            }
+            else if (back == seen[key.Actor]) return open.Skip(back).Min();
+            else
+            {
+                row.RemoveAt(row.Count - 1);
+                row[^1] = row[^1] with { Back = Math.Min(row[^1].Back, back) };
+            }
+        }
     }
 
-    // Until when somebody with free time waits for somebody who's coming along and is still on the way to this place. Not if they go along with somebody themselves.
+    // Until when somebody with free time waits for somebody who's coming along and is still on the way to this place. That also holds on the way to a visit or a gathering, but not if they go along with somebody themselves.
     private (string Who, long Until)? SlowCompany(Mind mind)
     {
-        if (mind.Discretionary!.Active != null || mind.LastResult is not { } last || last.SiteId != mind.Place || !company.TryGetValue(mind.Profile.ActorId, out var with)) return null;
+        if (mind.Discretionary!.Active is { Kind: "goAlong" } || mind.LastResult is not { } last || last.SiteId != mind.Place || !company.TryGetValue(mind.Profile.ActorId, out var with)) return null;
         long until = last.Tick + mind.Discretionary!.Policy.DwellTicks;
         foreach (string who in with)
             if (minds.TryGetValue(who, out var m) && m.Discretionary?.Active is { Kind: "goAlong" } active && active.PeerActorId == mind.Profile.ActorId &&

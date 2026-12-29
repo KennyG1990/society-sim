@@ -79,10 +79,10 @@ internal sealed partial class Behavior
         return true;
     }
 
-    // In each tick, first everybody arrives or gets done with something. Then they think: whoever is with somebody after that one, and whoever has nothing to do and likes company last.
+    // In each tick, first everybody arrives or gets done with something. Then they think, and if anybody here likes company, those with free time do it after the others.
     // Otherwise it would depend on their names who comes along.
     private static Wake Key(Mind mind) =>
-        new(mind.Due, mind.Step != null ? 0 : mind.Priority == LooksUp ? 3 : IsWithSomebody(mind) ? 2 : 1, mind.Priority, mind.Profile.ActorId);
+        new(mind.Due, mind.Step != null ? 0 : mind.Priority < 0 ? 2 : 1, mind.Priority, mind.Profile.ActorId);
 
     private int Urgency(Enrollment profile, long at)
     {
@@ -520,15 +520,16 @@ internal sealed partial class Behavior
             if (shortages.Count > 0) RefreshShortagePool(directory);
             if (assets.Count > 0) WakeDueAssetHolders();
             var mind = minds[key.Actor];
-            if (key.Stage == 1 && LooksUpLast(mind))
-            {
-                minds[key.Actor] = mind = mind with { Priority = LooksUp };
-                queue.Add(Key(mind));
-                continue;
-            }
             if (mind.Step == null)
             {
                 var next = Think(mind, request.ContextId, directory, memory);
+                if (hasFreeTime)
+                {
+                    // They've only found out that nothing else is to be done, and have talked to whoever is here.
+                    minds[key.Actor] = mind = mind with { Priority = mind.Priority - Last, ContactCursor = next.ContactCursor };
+                    queue.Add(Key(mind));
+                    continue;
+                }
                 if ((next.Help!=null || next.HelpConcerns!=null) && next.Turns>mind.Turns)
                     next=ConsiderHelp(next, directory);
                 Schedule(next, directory);

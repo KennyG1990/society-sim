@@ -246,6 +246,7 @@ internal sealed partial class Social
         if (!shared.TryGetValue(s.A, out var mine)) shared.Add(s.A, mine = new(StringComparer.Ordinal));
         if (!shared.TryGetValue(s.B, out var theirs)) shared.Add(s.B, theirs = new(StringComparer.Ordinal));
         mine[s.B] = theirs[s.A] = s;
+        liked.Remove(s.A); liked.Remove(s.B);
     }
 
     // The few events that count most. Once what they think of each other is neutral again, what was before doesn't count any more.

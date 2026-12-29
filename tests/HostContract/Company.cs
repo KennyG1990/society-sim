@@ -9,7 +9,7 @@ internal static class CompanyContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { ToTheWell, WithWhom, HowLongTheyWait, TheHungryOne, NotSoHungry, TooLate, Cooldown, NoLongerFriends, HowMuchItCounts, BackInTime, FarAway, FromAVisit, SlowCompany, OnlyOneMayPass, AnyStep, WhateverTheirNames, FirstOneThenTheOther, WhatTheyWanted, WhileTheyreBusy, WhereTheyDontGo, TheirTurn, InTheSameTick, SwitchedOff, ManyAtOnce, FriendsAndStrangers, Lives, BrokenSaves }) scene(directory);
+        foreach (var scene in new[] { ToTheWell, WithWhom, HowLongTheyWait, TheHungryOne, NotSoHungry, TooLate, Cooldown, NoLongerFriends, HowMuchItCounts, BackInTime, FarAway, FromAVisit, SlowCompany, OnlyOneMayPass, AnyStep, WhateverTheirNames, FirstOneThenTheOther, WhatTheyWanted, WhileTheyreBusy, WhereTheyDontGo, TheirTurn, TheLastOne, FriendsGoFirst, WhomTheyLike, WhatTheyHear, WhenTheHostLeaves, WhenSheHasToGo, WhileVisiting, LeavingEarly, WhoLikesWhom, OnTheWayToAGathering, InTheSameTick, SwitchedOff, ManyAtOnce, FriendsAndStrangers, Lives, BrokenSaves }) scene(directory);
         Console.WriteLine("PASS: #668 going along with somebody they like");
     }
 
@@ -520,6 +520,207 @@ internal static class CompanyContract
             town.To(20);
             string got = why == "order" ? $"{town.Game.OrderStatus(new("jug-" + first)).Status} {town.Game.OrderStatus(new("jug-" + other)).Status}" : string.Join(" ", new[] { first, other }.Select(who => town.Of(who).Experience.Any(e => e.ActionId == "drink")));
             Require(got == (why == "order" ? "delivered blocked" : "True False"), $"{first} is more important, {why}, company {along}: {got}");
+        }
+    }
+
+    // There's only one left of something that two people want: a cup that they'd like to drink in their free time, or an order that somebody has to do. The more important one gets it, whoever of them likes company, and whatever they're called.
+    private static void TheLastOne(string directory)
+    {
+        foreach (string what in new[] { "cup", "order" }) foreach (var (first, other) in new[] { ("ada", "zoe"), ("zoe", "ada") }) foreach (int? mine in new int?[] { null, 100 }) foreach (int? theirs in new int?[] { null, 100 })
+        {
+            using var town = new Town(Path.Combine(directory, $"{what}-{first}-{mine}-{theirs}.sim"), [("home", "well", 4)], host: what == "order");
+            town.Game.DefineResource(new("cup", 1_000)); town.Game.DefineAction(new("drink", 1, "cup", 1, 1, [new("water", 20)]) { Discretionary = true }); town.Game.SupplyTarget(new("last", "cup", 1, 1));
+            foreach (var (who, along) in new[] { (other, theirs), (first, mine) })
+            {
+                town.Person(who, "home", new(true, 0, 2, 0, 0, 100) { CompanyWeight = along }, importance: who == first ? 50 : 0); town.Game.AddNeed(new(who, "water", 100));
+                if (what == "order") town.Game.ReportFacility(new(who, "home", "guild", 1, town.Now, true, true, []));
+            }
+            if (what == "order") town.Game.DefineProcedure(new("filling", 1, [new("fill", "empty", "full", 2)]));
+            town.To(5); if (what == "cup") town.Game.ReviseHabitat(new(3, "attach", "home", "last"));
+            else Require(town.Game.PostShortageOrder(new("ticket", "jug", "jug", 1, "empty", "filling", 1, "full", "home", "guild", 60, Importance: 60, ShortageTargetId: "last", ShortageThreshold: 5)), "Setup: an order.");
+            var got = new HashSet<string>(StringComparer.Ordinal);
+            while (town.Now < 40) { town.To(town.Now + 1); foreach (string who in new[] { first, other }) if (town.Of(who).Step is { ActionId: "drink" } or { Work: not null }) got.Add(who); }
+            Require(got.SetEquals([first]), $"{first} is more important, {what}, company {mine} and {theirs}: {string.Join(" ", got)}");
+        }
+    }
+
+    // One of two who want the last cup is on a visit. They want it because they've promised to drink it or because they're thirsty, so the visit doesn't matter.
+    private static void FriendsGoFirst(string directory)
+    {
+        // a is the most important one, then b, then c. Everybody wants the last cup in their free time, and whoever likes company lets those they like go first.
+        // Of several friends, the most important one goes first (1). Somebody without company lets nobody go first (2, 3). Of those who wait for each other it's the most important one, whoever of them was asked first (4).
+        foreach (var (likes, without, gets) in new[] { ("a>b a>c", "", 'b'), ("a>c c>b", "c", 'c'), ("a>b", "b", 'b'), ("a>c b>c c>b", "", 'b'), ("a>b b>c", "", 'c'), ("", "a", 'a'), ("", "b", 'a'), ("", "a b", 'a') })
+            foreach (string[] names in new[] { new[] { "ada", "mia", "zoe" }, ["ada", "zoe", "mia"], ["mia", "ada", "zoe"], ["mia", "zoe", "ada"], ["zoe", "ada", "mia"], ["zoe", "mia", "ada"] })
+            {
+                string slot = $"first-{likes.Replace('>', '-').Replace(' ', '_')}-{without.Replace(' ', '_')}-{string.Join("-", names)}.sim";
+                string Name(char who) => names[who - 'a'];
+                using var town = new Town(Path.Combine(directory, slot), [("home", "well", 4)]);
+                town.Game.DefineResource(new("cup", 1_000)); town.Game.DefineAction(new("drink", 1, "cup", 1, 1, [new("water", 20)]) { Discretionary = true }); town.Game.SupplyTarget(new("last", "cup", 1, 1));
+                foreach (string who in names.Order(StringComparer.Ordinal))
+                {
+                    char part = (char)('a' + Array.IndexOf(names, who));
+                    town.Person(who, "home", new(true, 0, 2, 0, 0, 100) { CompanyWeight = without.Contains(part) ? null : 100 }, importance: 100 - 40 * (part - 'a')); town.Game.AddNeed(new(who, "water", 100));
+                }
+                foreach (string pair in likes.Split(' ', StringSplitOptions.RemoveEmptyEntries)) town.Likes(Name(pair[0]), Name(pair[2]), 60);
+                town.To(5); town.Game.ReviseHabitat(new(3, "attach", "home", "last"));
+                var got = new List<string>();
+                while (town.Now < 40) { town.To(town.Now + 1); got.AddRange(names.Where(who => town.Of(who).Step is { ActionId: "drink" } && !got.Contains(who))); }
+                Require(got.SequenceEqual([Name(gets)]), $"{likes}, without company {without}, {string.Join(" ", names)}: {string.Join(" ", got)} instead of {Name(gets)}");
+            }
+    }
+
+    // Whom somebody likes is kept for a tick. It has to be right again as soon as something happens between two people, when they've spent time together, when liking fades, and when a group turns against somebody.
+    private static void WhomTheyLike(string directory)
+    {
+        using var game = EngineSession.Connect(new(1, "camp", ["actorIds"], ["identity", "social"]), Path.Combine(directory, "whom.sim"));
+        foreach (string who in new[] { "ada", "ben", "cleo", "dora" }) game.BindActor(new(who, who, "person"));
+        var social = (Social)typeof(EngineSession).GetField("social", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(game)!;
+        void Liked(string by, long at, string whom) => Require(string.Join(" ", social.LikedBy(by, at)) == whom, $"{by} likes {string.Join(" ", social.LikedBy(by, at))} at {at}, not {whom}");
+        Require(game.SetRelationRules(new(1) { Fade = 40, Together = new(10, 2, 60) }), "Setup: rules.");
+        Liked("ada", 0, ""); game.RecordSocial(new("b1", 0, "ada", "bond", "ben") { Affinity = 10 }); Liked("ada", 0, "ben"); Liked("ben", 0, "");
+        game.RecordSocial(new("b2", 0, "ada", "bond", "cleo") { Affinity = 20 }); Liked("ada", 0, "ben cleo"); Liked("dora", 0, "");
+        game.RecordTogether(new(["ada", "dora"])); Liked("dora", 0, "ada"); Liked("ada", 0, "ben cleo dora");
+        Liked("ada", 500, "cleo"); Liked("ada", 2_000, "");
+        int turned = 0; social.NormImpact = (who, other) => (0, other == "ben" ? turned : 0, false);
+        Liked("ada", 0, "ben cleo dora"); turned = 50; Liked("ada", 0, "cleo dora"); turned = 0; Liked("ada", 0, "ben cleo dora");
+    }
+
+    // Twelve people stand around and tell each other what they've seen. Whoever likes company decides later in a tick, but hears no more and no less than before, and gets around to everybody.
+    private static void WhatTheyHear(string directory)
+    {
+        string? before = null;
+        foreach (int? along in new int?[] { null, 100 })
+        {
+            using var town = new Town(Path.Combine(directory, $"hear-{along}.sim"), [("home", "well", 4)]);
+            string[] people = [.. Enumerable.Range(0, 12).Select(i => $"p{i:00}")];
+            foreach (string who in people)
+            {
+                town.Person(who, "home", Town.Free(along: along)); Require(town.Game.RecordSocial(new("talk-" + who, 0, who, "talk", Value: "on")), "Setup: they talk.");
+                for (int i = 0; i < 2; i++) Require(town.Game.RecordSocial(new($"saw-{who}-{i}", 0, who, "see", Subject: $"{who}-{i}", Predicate: "bird", Value: "there")), "Setup: what they've seen.");
+            }
+            var heard = new List<string>(); var last = people.ToDictionary(who => who, _ => 2);
+            while (town.Now < 400)
+            {
+                town.To(town.Now + 1);
+                foreach (string who in people)
+                {
+                    int now = town.Game.ReadSocial(new(who)).Reports.Length; Require(now - last[who] is 0 or 1, $"{who} hears {now - last[who]} things in tick {town.Now}, company {along}."); last[who] = now;
+                }
+                heard.Add(string.Join(" ", last.Values));
+            }
+            Require(last.Values.All(n => n == 24), $"Company {along}, in the end they've heard {heard[^1]}.");
+            string all = string.Join("\n", heard); before ??= all; Require(all == before, "They hear it at another time than without company.");
+        }
+    }
+
+    // Somebody visits Mia without liking her much. If she leaves in the tick in which the visit is over, they see that and don't start another one, whatever they're called and however important they are.
+    private static void WhenTheHostLeaves(string directory)
+    {
+        int saw = 0;
+        for (int late = 0; late < 8; late++) for (int stays = 1; stays < 7; stays++)
+            foreach (var (visitor, importance) in new[] { ("ada", 0), ("zoe", 0), ("ada", 50), ("zoe", 50) })
+            {
+                using var town = new Town(Path.Combine(directory, $"host-{late}-{stays}-{visitor}-{importance}.sim"), [("hill", "lake", 3)]);
+                town.Person(visitor, "lake", Town.Free(along: 100, visits: 100, stays: stays, rests: 0), importance); town.Person("mia", "lake", Town.Free(along: 100, visits: 100, stays: 5, rests: 0)); town.Person("hal", "hill");
+                town.Likes(visitor, "mia", 0); town.Likes("mia", "hal", 90); town.Promises("mia", "hill", 5, 15); town.Promises("mia", "lake", 24 + late, 25 + late);
+                for (bool visits = false, there = true; town.Now < 80;)
+                {
+                    long turns = town.Of(visitor).Turns; town.To(town.Now + 1); bool leaves = there && town.At("mia") == "lake>hill"; var now = town.Of(visitor).Discretionary!.Active;
+                    if (visits && leaves && town.Of(visitor).Turns > turns) { saw++; Require(now == null, $"{visitor}, {importance}, {late}, {stays}: Mia leaves in tick {town.Now}, and they start {Text(now)}."); }
+                    (visits, there) = (now is { Kind: "socialVisit", PeerActorId: "mia" }, town.At("mia") == "lake");
+                }
+            }
+        Require(saw >= 8, $"Setup: only {saw} times Mia left just when a visit was over.");
+    }
+
+    // Mia sets off for something that she has promised. Somebody more important doesn't start a visit to her in the same tick.
+    private static void WhenSheHasToGo(string directory)
+    {
+        foreach (string visitor in new[] { "ada", "zoe" }) foreach (bool goes in new[] { false, true })
+        {
+            using var town = new Town(Path.Combine(directory, $"go-{visitor}-{goes}.sim"), [("home", "lake", 3)]);
+            town.Person(visitor, "home", Town.Free(along: 100, visits: 100, stays: 5, rests: 0), importance: 50); town.Person("mia", "home", Town.Free());
+            town.Likes(visitor, "mia", 0); foreach (string who in new[] { visitor, "mia" }) town.Promises(who, "home", 30, 31);
+            town.Promises("mia", "lake", 5, 12); if (goes) town.Promises("mia", "lake", 34, 35);
+            town.To(31);
+            string sees = $"{town.Seen[^1]} {town.Of(visitor).Discretionary!.Active?.PeerActorId}".Trim();
+            Require(sees == (goes ? "31 home home>lake" : "31 home home mia"), $"{visitor}, Mia goes {goes}: {sees}");
+        }
+    }
+
+    private static void WhileVisiting(string directory)
+    {
+        foreach (string why in new[] { "promise", "thirst" }) foreach (int? along in new int?[] { null, 100 }) foreach (var (visitor, other) in new[] { ("ada", "zoe"), ("zoe", "ada") })
+        {
+            using var town = new Town(Path.Combine(directory, $"visit-{why}-{visitor}-{along}.sim"), [("home", "well", 4)]);
+            town.Game.DefineResource(new("cup", 1_000)); town.Game.DefineAction(new("drink", 1, "cup", 1, 1, [new("water", 40)])); town.Game.SupplyTarget(new("last", "cup", 1, 1)); town.Game.ReviseHabitat(new(3, "attach", "home", "last"));
+            town.Person("mia", "home"); town.Person(visitor, "home", Town.Free(20, along: along, visits: 100), importance: 50); town.Person(other, "home"); town.Likes(visitor, "mia", 90);
+            foreach (string who in new[] { visitor, other })
+            {
+                town.Game.AddNeed(new(who, "water", why == "thirst" ? 79 : 100));
+                if (why == "promise") Require(town.Game.SetCommitment(new(who, "last", "guild", 1, "drink", 10, 12, 50, "last")), "Setup: a promise.");
+            }
+            town.To(8); Require(town.Of(visitor).Discretionary!.Active is { Kind: "socialVisit", PeerActorId: "mia" }, $"Setup: {visitor} visits Mia. {Text(town.Of(visitor))}");
+            town.To(20);
+            string got = string.Join(" ", new[] { visitor, other }.Where(who => town.Of(who).Experience.Any(e => e.ActionId == "drink")));
+            Require(got == visitor, $"{visitor} is more important and visits Mia, {why}, company {along}: {got} drinks.");
+        }
+    }
+
+    // The one in front leaves at 41 for something they've promised for 45. In the same tick the other one has nothing to do any more, likes them and lives somewhere else.
+    private static void LeavingEarly(string directory)
+    {
+        foreach (var (front, idle) in new[] { ("ada", "zoe"), ("zoe", "ada") }) foreach (int? along in new int?[] { null, 0, 100 })
+        {
+            using var town = new Town(Path.Combine(directory, $"early-{front}-{along}.sim"), [("home", "square", 2), ("square", "hill", 4)]);
+            town.Person(front, "square", along == null ? null : Town.Free(along: along)); town.Person(idle, "home", Town.Free(along: 100)); town.Likes(idle, front, 60);
+            foreach (string who in new[] { front, idle }) { town.Promises(who, "hill", 1, 20); town.Promises(who, "square", 40, 41); }
+            town.Promises(front, "hill", 45, 45 + 1);
+            town.To(46);
+            Require(town.Together(front, idle, "square>hill") >= 3, $"{front} leaves, company {along}: {string.Join(", ", town.Seen.Skip(36))}");
+        }
+    }
+
+    // Three are done at the square in the same tick, and each of them lives somewhere else. One likes another one, who likes the third. So the third goes home, and the others go along.
+    // Or nobody goes along with anybody they don't like, or two like each other, and the more important one is in front.
+    private static void WhoLikesWhom(string directory)
+    {
+        foreach (string likes in new[] { "a>b b>c", "a>b", "b>c a>c", "a>b b>a", "a>b b>c c>a", "a>b b>a c>a" })
+        {
+            string? first = null;
+            foreach (string[] names in new[] { new[] { "ada", "mia", "zoe" }, ["ada", "zoe", "mia"], ["mia", "ada", "zoe"], ["mia", "zoe", "ada"], ["zoe", "ada", "mia"], ["zoe", "mia", "ada"] })
+            {
+                using var town = new Town(Path.Combine(directory, $"likes-{likes.Replace('>', '-')}-{string.Join("-", names)}.sim"), [("home", "square", 3), ("lake", "square", 3), ("square", "hill", 3)]);
+                for (int i = 0; i < 3; i++) town.Person(names[i], ((string[])["home", "lake", "hill"])[i], Town.Free(along: 100), importance: 30 - 10 * i);
+                foreach (string pair in likes.Split(' ')) town.Likes(names[pair[0] - 'a'], names[pair[2] - 'a'], 60);
+                foreach (string who in names) town.Promises(who, "square", 30, 34);
+                town.To(60);
+                string ways = string.Join(", ", town.Seen.Skip(24)); first ??= ways;
+                Require(ways == first, $"{likes}, {string.Join(" ", names)}: {ways}\ninstead of {first}");
+                string leave = town.Seen.First(row => row.Contains("square>", StringComparison.Ordinal));
+                Require(leave[(leave.IndexOf(' ') + 1)..] == likes switch
+                {
+                    "a>b b>c" or "b>c a>c" => "square>hill square>hill square>hill",
+                    "a>b" => "square>lake square>lake square>hill",
+                    "a>b b>a" => "square>home square>home square>hill",
+                    _ => "square>home square>home square>home"
+                }, $"{likes}, {string.Join(" ", names)}: {leave}");
+            }
+        }
+    }
+
+    // Ada wants to go to the hill, where everybody meets, and that's behind the well. Ben comes along and is late at the well. She waits for him there, but not for longer than she'd stay anywhere.
+    private static void OnTheWayToAGathering(string directory)
+    {
+        foreach (int late in new[] { 0, 1, 2, 9 })
+        {
+            using var town = new Town(Path.Combine(directory, $"gathering-{late}.sim"), [("home", "well", 3), ("well", "hill", 3)], host: true);
+            town.Game.ReviseHabitat(new(5, "tag", "hill", "plaza"));
+            town.Person("ada", "home", new(true, 4, 3, 0, 100, 0, GatheringTags: ["plaza"])); town.Person("ben", "home", Town.Free(6, along: 100)); town.Likes("ben", "ada", 60);
+            town.Promises("ada", "hill", 1, 12); town.Promises("ben", "hill", 1, 12);
+            town.To(33); town.Late["ben"] = late; town.To(60);
+            var there = town.Seen.Skip(32).Select(row => row.Split(' ')).ToArray(); int comes = Array.FindIndex(there, at => at[1] == "well"), leaves = Array.FindIndex(there, comes, at => at[1] != "well");
+            Require(leaves - comes == Math.Clamp(late + 1, 1, 3) && there[leaves][1] == "well>hill" && (late > 2 || there[leaves][2] == "well>hill"), $"Ben is {late} late: {string.Join(", ", town.Seen.Skip(32))}");
         }
     }
 
