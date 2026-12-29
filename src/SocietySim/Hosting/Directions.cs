@@ -174,7 +174,7 @@ internal sealed partial class Behavior
         {
             var d=row.Report;
             // Don't leave for this one if another one comes first and they'd miss it.
-            bool Keeps(Appointment a) => MayBegin(a,promised,known) && ahead?.Invoke().Any(b=>b.Rule.GoalId!=d.GoalId && ComesFirst(b,a,known) &&
+            bool Keeps(Appointment a) => MayBegin(a,promised,known) && ahead?.Invoke().Any(b=>b.Rule.GoalId!=d.GoalId && ComesFirst(b,a,promised,known) &&
                 !LeavesTimeFor(b,a.Route,known,a.Value,actions[a.Rule.ActionId].Duration))!=true;
             if (ReadLead(m,row,identity,actor,known,routes,out string? problem,out long end,fits:hazardActive ? a=>
                 HazardAllows(a.Route,a.Value,hereHazardScore) && Keeps(a) : null) is not {} lead)

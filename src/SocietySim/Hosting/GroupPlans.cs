@@ -323,9 +323,10 @@ internal sealed partial class Behavior
     // A share that somebody has begun they still finish.
     private void TakeBack(string who, ProjectOffer o, string? except)
     {
-        if (minds.GetValueOrDefault(who) is not { RetiredAt: null, Goals: { } goals }) return;
+        if (minds.GetValueOrDefault(who) is not { RetiredAt: null, Goals: { } goals } m) return;
+        bool full = CommitmentsInUse(m) >= CommitmentLimit.Allowed;
         foreach (var goal in goals.Where(x => x.Rule.Active && x.Rule.ProjectId == o.ProjectId && x.Rule.Authority == o.AffiliationId && x.Rule.GoalId != except))
-            Takes(goal.Rule with { Revision = goal.Rule.Revision + 1, Active = false });
+            if (Takes(goal.Rule with { Revision = goal.Rule.Revision + 1, Active = false }) && full) hasRoom.Add(who);
     }
 
     private bool Takes(Commitment work)
@@ -333,6 +334,20 @@ internal sealed partial class Behavior
         try { return SetGoal(work); }
         // They've promised too much else, or somebody helps them with an earlier one of the same name.
         catch (ArgumentException) { return false; }
+    }
+
+    // Who had a full agenda until a group has just taken back a share. Always empty when nobody is thinking.
+    private readonly HashSet<string> hasRoom = new(StringComparer.Ordinal);
+
+    // Another group may have asked them in vain just before. It's the one thing that makes room for work without the game doing anything, so those groups ask again.
+    private void AskAgain(ActorIdentities ids, Dictionary<string, List<string>>? members)
+    {
+        if (hasRoom.Count == 0) return;
+        var some = hasRoom.SelectMany(who => ids.AffiliationsUnsafe(who)!).ToHashSet(StringComparer.Ordinal);
+        hasRoom.Clear();
+        foreach (var group in groups.Values.Where(g => some.Contains(g.Plan.AffiliationId) && g.Projects?.Any(p => p.TooFew != null) == true).ToArray())
+            Settle(group with { Projects = [.. group.Projects!.Select(p => p with { TooFew = null })] }, (members ??= Members(ids))[group.Plan.AffiliationId], group, begins: true);
+        hasRoom.Clear();
     }
 
     private ProjectImage Employ(GroupImage g, ProjectImage p, List<string> members)
@@ -392,6 +407,7 @@ internal sealed partial class Behavior
     {
         var members = Members(ids);
         foreach (var group in groups.Values.ToArray()) Settle(group, members[group.Plan.AffiliationId], group, begins: true);
+        AskAgain(ids, members);
     }
 
     // A member looks around at the group's site. If a count isn't what the group thought, it thinks again. Time is going on, so they begin at once. If they only did that with the next call, it would matter how big a step the game takes.
@@ -401,6 +417,7 @@ internal sealed partial class Behavior
         Dictionary<string, List<string>>? members = null;
         foreach (string id in ids.AffiliationsUnsafe(who)!)
             if (groups.GetValueOrDefault(id) is { } group && group.Plan.SiteId == place) Recount(group, () => (members ??= Members(ids))[id], begins: true);
+        AskAgain(ids, members);
     }
 
     // The game has measured something. Members who are there see it at once.

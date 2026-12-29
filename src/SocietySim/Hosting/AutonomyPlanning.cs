@@ -638,7 +638,12 @@ internal sealed partial class Behavior
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold)
             || HasActiveNeedWatchBelow(mind, actor, tick);
         List<Appointment>? later = null;
-        List<Appointment> Later() => later ??= Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore);
+        List<Appointment>? ahead = null;
+        List<Appointment> All() => ahead ??= Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore);
+        // With an order in hand or a goal to think about they don't look for places.
+        var promised = PromisesOf(mind, actor, identity, known, routes, All, hazardActive, hereHazardScore,
+            () => !carrying.ContainsKey(id) && !(hereSeverity == 0 && Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null));
+        List<Appointment> Later() => later ??= Followed(All(), promised, known);
         var (bestForNeeds, plan) = wants ? PlanForNeeds(mind, actor, identity, known, routes, Later, hazardActive, hereHazardScore) : default;
         var bigger = waitsFor;
         // The best thing for a need can wait for a commitment. Whatever doesn't leave time for that itself still has to be worth more than what waits.
@@ -668,9 +673,6 @@ internal sealed partial class Behavior
             ? Score(actor, p.First.Rule, tick + p.First.Route.Distance, p.First.Route.Distance, p.First.FamilyOverride) : p.Value;
         bool StepBack(string place, string? target) => (Routes(place, known, id).FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue) > (routes.FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue);
         if (plan is { First.Route: { Distance: > 0 } first } && mind.Place != mind.Profile.Home && bigger.Worth > Leaves(plan) && StepBack(first.Place, bigger.Place)) forGoal = plan = null;
-        // With an order in hand or a goal to think about they don't look for places.
-        var promised = PromisesOf(mind, actor, identity, known, routes, Later, hazardActive, hereHazardScore,
-            !carrying.ContainsKey(id) && !(hereSeverity == 0 && Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null));
         if (mind.Goals!=null)
         {
             var options=Options(mind,identity,known,routes,true);
@@ -1053,7 +1055,7 @@ internal sealed partial class Behavior
         }
         // The later commitment it's time to leave for. One that starts sooner must not make them miss one worth more.
         Appointment? ToLeaveFor() => Later().OrderByDescending(a => a.Value).FirstOrDefault(a => LeavesAt(a) <= tick && InTimeForOrder(a) && MayBegin(a, promised, known) &&
-            !Later().Any(b => b.Rule.GoalId != a.Rule.GoalId && ComesFirst(b, a, known) && !LeavesTimeFor(b, a.Route, known, a.Value, actions[a.Rule.ActionId].Duration)));
+            !Later().Any(b => b.Rule.GoalId != a.Rule.GoalId && ComesFirst(b, a, promised, known) && !LeavesTimeFor(b, a.Route, known, a.Value, actions[a.Rule.ActionId].Duration)));
         Route? LeaveForLater()
         {
             if (ToLeaveFor() is { } a)

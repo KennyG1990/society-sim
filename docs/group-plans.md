@@ -105,7 +105,7 @@ Work for a group can wait. Before somebody begins a share, they think through wh
 * If it would cost them any other commitment, they don't begin it as long as there's still time for the share afterwards. If there isn't, they do what's worth more to them, as with any two commitments.
 * If they'd be in time for everything, they begin with what's worth more to them.
 
-What they've only been told the place of, or still have to look for, counts as well. If something opens later and they don't know where, they want to be at home by then. A share that only opens later never keeps them from an agreement. It keeps them from anything else only if it's worth more to them, and either there'd be no time for the share after that or there's still time for the other thing after the share.
+What they've only been told the place of, or still have to look for, counts as well. If something opens later and they don't know where, they want to be at home by then, as long as there's a place left where they haven't looked. A share that only opens later never keeps them from an agreement. It keeps them from anything else only if it's worth more to them and they'd really begin it by these rules. Of two shares for different groups, the one that's worth more comes first.
 
 These lines go on with the example above. The camp has a plot now, and the game offers the sleeping places in a new version:
 
