@@ -68,7 +68,7 @@ Approval rechecks the choice before expiry and adds a single timed [commitment](
 
 Advance normally. No resource moves during consideration or approval. The scheduler can still choose an urgent need. A late host success requires reconciliation. Successful execution consumes the declared input and applies the signed effects once. These effects model the actor's side of the exchange. A separate settlement system must cover any counterparty payment. No automatic bilateral transfer occurs.
 
-A save holds 4,096 proposals, and an actor's agenda 32 entries, or 33 while they finish a share of a group's work that has been taken back. New approvals prune expired negotiated entries from that agenda.
+A save holds 4,096 proposals, and an actor's agenda 32 entries, and one more if that's a share of a group's work that was taken back while they were in the middle of it. That one goes when something new needs the place. New approvals prune expired negotiated entries from that agenda.
 
 When the list is full, a new offer drops the agreement that ended longest ago, with ties going by proposal ID. Only agreements that ended before the current tick can go:
 
