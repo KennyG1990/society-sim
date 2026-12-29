@@ -294,7 +294,7 @@ internal sealed partial class Behavior
     // Somewhere else they'd still be in time for the window that's open or comes next. If they do it here now, they come too late for that.
     private bool MissesItHere(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,long? hereHazardScore)
     {
-        if (distance==0) return false;
+        if (distance==0) return false; // Nothing is closer than here.
         long there=tick+distance, done=there+rule.Duration;
         var own=m.Goals!.Where(g=>Matches(g.Rule,rule.ActionId,target)).ToArray();
         return !own.Any(g=>Fits(g,there,done,identity)) && own.Any(g=>StillToCome(g) is {} opens && opens<done && !Fits(g,done,done+rule.Duration,identity) &&
@@ -317,7 +317,7 @@ internal sealed partial class Behavior
             foreach (var g in m.Goals!)
                 if (!goals.Contains(g.Rule.GoalId) && Matches(g.Rule,o.Rule.ActionId,o.Target.TargetId) && StillToCome(g) is {} opens &&
                     Ways(o.Route,m.Place,known,identity.ActorId,vary).Any(way=>Math.Max(opens,tick+way.Distance) is var start && Fits(g,start,start+o.Rule.Duration,identity) &&
-                        HasStrengthFor(actor,o.Rule,start+o.Rule.Duration) && (!danger || HazardAllows(way,WorthThen(m,actor,g,o,way),here))))
+                        (!danger || HazardAllows(way,WorthThen(m,actor,g,o,way),here))))
                     goals.Add(g.Rule.GoalId);
         }
         seen.InTime=(here,goals);

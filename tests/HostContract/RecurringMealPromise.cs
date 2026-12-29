@@ -48,32 +48,38 @@ internal static class RecurringMealPromiseContract
         }
     }
 
-    // They like the far table better, because they've eaten there before. But from there they'd be too late for the meal they've promised, and at the near one they're in time.
-    // If they'd be too late there as well, or if it burns there, nothing keeps them from the far one.
+    // They like the far table better, because they've eaten there before. The near one they've only seen. But from there they'd be too late for the meal they've promised, and at the near one they're in time.
+    // If they'd be too late there as well, or if it burns there, nothing keeps them from the far one. Neither does it if they're in time at the far one, or if there's still time left after they've eaten there.
     private static void TheNearTableInTime()
     {
-        foreach (var (period, near, fire, table) in new[] { (23, 5, false, "near"), (60, 5, false, "near"), (23, 12, false, "far"), (23, 5, true, "far") })
+        foreach (var (period, near, from, to, fire, table, keeps) in new[] { (23, 5, 11, 14, false, "near", true), (60, 5, 11, 14, false, "near", true), (23, 12, 11, 14, false, "far", false), (23, 5, 11, 14, true, "far", false),
+            (60, 5, 11, 22, false, "far", true), (60, 12, 20, 45, false, "far", true) })
         {
             using var game = EngineSession.Connect(new(1, "tables", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
             game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("bread", 100_000));
-            game.DefineAction(new("eat", 1, "bread", 1, 3, [new("food", 50)]));
+            game.DefineAction(new("eat", 1, "bread", 1, 3, [new("food", 50)], Cost: 10));
             foreach (string at in new[] { "far", "near" }) game.SupplyTarget(new($"{at} table", "bread", 90_000, 1));
-            game.SetupAutonomy(new([new("far", ["home"], ["far table"]), new("home", ["far", "near"], []), new("near", ["home"], ["near table"])], Retention: 5_000));
+            game.DefineNeed(new("calm", 100, 0)); game.DefineResource(new("bench", 100_000)); game.DefineAction(new("sit", 1, "bench", 1, 1, [new("calm", 1)])); game.SupplyTarget(new("near bench", "bench", 90_000, 1));
+            game.SetupAutonomy(new([new("far", ["home"], ["far table"]), new("home", ["far", "near"], []), new("near", ["home"], ["near bench", "near table"])], Retention: 5_000));
             int map = 0; foreach (var (at, way) in new[] { ("far", 19), ("near", near) }) { game.ReviseHabitat(new(++map, "connect", "home", at, way)); game.ReviseHabitat(new(++map, "connect", at, "home", way)); }
-            game.BindActor(new("ada", "ada", "person")); game.AddNeed(new("ada", "food", 100)); game.EnrollActor(new("ada", "home"));
+            game.BindActor(new("ada", "ada", "person")); game.AddNeed(new("ada", "food", 100)); game.AddNeed(new("ada", "calm", 99)); game.EnrollActor(new("ada", "home"));
             long batch = 0; var acts = new List<string>();
             void To(long tick) { foreach (var e in game.AdvanceAutonomy(new(tick, 512, ++batch)).Events) if (e.Kind is "act" or "completed") acts.Add($"{e.Tick} {e.Kind} {e.Step?.TargetId}"); }
             for (int i = 0; i < 3; i++) game.SetCommitment(new("ada", $"far-{i}", "camp", 1, "eat", 1 + 80 * i, 70 + 80 * i, 90, TargetId: "far table"));
-            game.SetCommitment(new("ada", "look", "camp", 1, "eat", 241, 300, 90, TargetId: "near table"));
+            game.SetCommitment(new("ada", "look", "camp", 1, "sit", 241, 300, 90, TargetId: "near bench"));
             Mind Ada() => game.ReadAutonomy(new("ada")).Actor!;
-            long now = 300; do { To(++now); if (game.ReadBehavior(new("ada")).Levels![0].Level < 90) game.ReportNeedDelta(new("tables", $"full-{now}", "ada", "food", 100 - game.ReadBehavior(new("ada")).Levels![0].Level, now, "camp", "test")); } while (Ada() is not { Place: "home", Step: null });
+            int Food() => game.ReadBehavior(new("ada")).Levels!.Single(l => l.NeedId == "food").Level;
+            void Feed(int food) { if (food != Food()) game.ReportNeedDelta(new("tables", $"food-{batch}-{food}", "ada", "food", food - Food(), batch == 0 ? 0 : game.ReadAutonomy(new()).Tick, "camp", "test")); }
+            // She's nearly full, so that until then she only eats because she has promised to.
+            long now = 0; do { if (now > 0) Feed(98); To(++now); } while (now < 300 || Ada() is not { Place: "home", Step: null });
+            Require(Ada().Experience.Where(e => e.ActionId == "eat").Select(e => $"{e.Wins} {e.TargetId}").SequenceEqual(["3 far table"]), $"Setup: she has eaten at {string.Join(" ", Ada().Experience)}");
             Require(now < 400, $"Setup: she isn't at home. {Ada()}");
-            game.ReportNeedDelta(new("tables", "hungry", "ada", "food", 25 - game.ReadBehavior(new("ada")).Levels![0].Level, now, "camp", "test"));
-            game.SetCommitment(new("ada", "supper", "guild", 1, "eat", now + 11, now + 14, 20, Period: period));
+            Feed(25);
+            game.SetCommitment(new("ada", "supper", "guild", 1, "eat", now + from, now + to, 20, Period: period));
             if (fire) Require(game.ReportHazard(new("fire", "site", 90, "fire", now, 1, "watch", ["near"])), "Setup: a fire.");
-            acts.Clear(); To(now + 25);
+            acts.Clear(); To(now + to + 11);
             var supper = Ada().Goals!.Single(g => g.Rule.GoalId == "supper"); bool first = acts.FirstOrDefault()?.EndsWith($"{table} table", StringComparison.Ordinal) == true;
-            Require(first && supper.Fulfilled == (table == "near" ? now + 11 : null), $"Every {period} ticks, the near table {near} ticks away, fire {fire}: at {now} {string.Join(", ", acts)}, kept {supper.Fulfilled}");
+            Require(first && supper.Fulfilled == (keeps ? now + from : null), $"Every {period} ticks from {from} to {to}, the near table {near} ticks away, fire {fire}: at {now} {string.Join(", ", acts)}, kept {supper.Fulfilled}");
         }
     }
 
