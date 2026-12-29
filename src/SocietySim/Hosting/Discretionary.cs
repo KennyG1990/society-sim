@@ -285,11 +285,9 @@ internal sealed partial class Behavior
             ? new DiscretionaryState(input.Revision, normalized)
             : curState with { Revision = input.Revision, Policy = normalized, Active = nextActive };
         var updated = m with { Discretionary = nextState };
-        if (m.Step == null && !m.Waiting && m.Due > tick && queue.Contains(Key(m)) &&
-            (normalized.Enabled || curState?.Active != null))
+        if (m.Step == null && !m.Waiting && queue.Remove(Key(m)))
         {
-            queue.Remove(Key(m));
-            updated = updated with { Due = tick, Priority = Urgency(updated.Profile, tick) };
+            if (m.Due > tick && (normalized.Enabled || curState?.Active != null)) updated = updated with { Due = tick, Priority = Urgency(updated.Profile, tick) };
             queue.Add(Key(updated));
         }
         minds[input.ActorId] = updated;
@@ -848,6 +846,7 @@ internal sealed partial class Behavior
         long departCap = Math.Min(depart, nextCommit);
         if (departCap <= tick) return (null, null, null);
 
+        Dictionary<string, List<(int Distance, long Danger)>>? back = null;
         var routes = DiscretionaryRoutes(mind.Place, known, id, policy, hazardActive);
         var routeMap = routes.ToDictionary(r => r.Place, StringComparer.Ordinal);
 
@@ -866,7 +865,7 @@ internal sealed partial class Behavior
                     updatedMind = mind = mind with { Discretionary = dState };
                 }
                 // The one they're with sets off, so they go too.
-                if (WayWith(mind, actor, friend, known, policy, hazardActive, departCap, inTime) is { } on)
+                if (WayWith(mind, actor, friend, known, policy, hazardActive, departCap, inTime, ref back) is { } on)
                 {
                     if (!along)
                     {
@@ -1370,7 +1369,7 @@ internal sealed partial class Behavior
         {
             foreach (string peerId in leaving)
             {
-                if (peerId == id || WayWith(mind, actor, peerId, known, policy, hazardActive, departCap, inTime) is not { } way) continue;
+                if (peerId == id || WayWith(mind, actor, peerId, known, policy, hazardActive, departCap, inTime, ref back) is not { } way) continue;
                 long raw = Drawn(peerId, much) + peerMemoryValence.GetValueOrDefault(peerId) + Standing(way.Place, peerId);
                 if (raw > 0) Consider(raw, way.Distance, 3, peerId, new("goAlong", way.Place, tick, Math.Clamp(raw, 1L, MaxDiscretionaryScore), PeerActorId: peerId), way, null);
             }

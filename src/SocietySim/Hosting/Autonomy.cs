@@ -79,8 +79,10 @@ internal sealed partial class Behavior
         return true;
     }
 
+    // In each tick, first everybody arrives or gets done with something. Then they think: whoever is with somebody after that one, and whoever has nothing to do and likes company last.
+    // Otherwise it would depend on their names who comes along.
     private static Wake Key(Mind mind) =>
-        new(mind.Due, mind.Step == null ? 1 : 0, mind.Priority, mind.Profile.ActorId);
+        new(mind.Due, mind.Step != null ? 0 : mind.Priority == LooksUp ? 3 : IsWithSomebody(mind) ? 2 : 1, mind.Priority, mind.Profile.ActorId);
 
     private int Urgency(Enrollment profile, long at)
     {
@@ -506,7 +508,7 @@ internal sealed partial class Behavior
                 if (!anyWake || queue.Count == 0 || queue.Min.Due > request.Until) break;
                 continue;
             }
-            var key = queue.Min;
+            var key = companions.Count > 0 ? InFront(queue.Min) : queue.Min;
             // Give the host a chance to settle before later events can consume a prerequisite.
             // A new batch deliberately defers any unanswered requests.
             if (awaiting && (key.Due != tick || key.Stage != 0)) break;
@@ -518,6 +520,12 @@ internal sealed partial class Behavior
             if (shortages.Count > 0) RefreshShortagePool(directory);
             if (assets.Count > 0) WakeDueAssetHolders();
             var mind = minds[key.Actor];
+            if (key.Stage == 1 && LooksUpLast(mind))
+            {
+                minds[key.Actor] = mind = mind with { Priority = LooksUp };
+                queue.Add(Key(mind));
+                continue;
+            }
             if (mind.Step == null)
             {
                 var next = Think(mind, request.ContextId, directory, memory);

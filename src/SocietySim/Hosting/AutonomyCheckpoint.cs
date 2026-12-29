@@ -236,7 +236,7 @@ internal sealed partial class Behavior
             RestoreTerminal(mind);
             string id = mind.Profile.ActorId;
             Require(!minds.ContainsKey(id) && sites.ContainsKey(mind.Place) && mind.Turns >= 0 &&
-                mind.Turns <= long.MaxValue - MaxTick && mind.Priority is >= 0 and <= 101000 &&
+                mind.Turns <= long.MaxValue - MaxTick && mind.Priority is >= LooksUp and <= 101000 &&
                 mind.Due >= 0 && mind.Due <= tick + MaxCost && (mind.RetiredAt!=null
                     ? mind.RetiredAt==mind.Due && mind.Due<=tick && mind.Step==null && !mind.Waiting && HostExecutes(mind)==(mind.Terminal!=null)
                     : mind.Waiting

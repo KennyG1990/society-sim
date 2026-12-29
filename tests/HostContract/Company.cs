@@ -9,7 +9,7 @@ internal static class CompanyContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { ToTheWell, WithWhom, HowLongTheyWait, TheHungryOne, NotSoHungry, TooLate, Cooldown, NoLongerFriends, HowMuchItCounts, BackInTime, FarAway, FromAVisit, SlowCompany, OnlyOneMayPass, AnyStep, FriendsAndStrangers, Lives, BrokenSaves }) scene(directory);
+        foreach (var scene in new[] { ToTheWell, WithWhom, HowLongTheyWait, TheHungryOne, NotSoHungry, TooLate, Cooldown, NoLongerFriends, HowMuchItCounts, BackInTime, FarAway, FromAVisit, SlowCompany, OnlyOneMayPass, AnyStep, WhateverTheirNames, FirstOneThenTheOther, WhatTheyWanted, WhileTheyreBusy, WhereTheyDontGo, TheirTurn, SwitchedOff, ManyAtOnce, FriendsAndStrangers, Lives, BrokenSaves }) scene(directory);
         Console.WriteLine("PASS: #668 going along with somebody they like");
     }
 
@@ -347,6 +347,207 @@ internal static class CompanyContract
             }
             string what = $"{name}, {weight}: {trips} ways, with the friend {friends * 100 / trips} %, of those possible {friends * 100 / Math.Max(1, could)} %, with each of the others {others * 1000 / trips / 10} per thousand, along with others {strangers}, hungry {hungry}";
             Require(strangers == 0 && hungry == 0 && others * 20 / 10 <= trips && (weight == null ? friends * 20 <= trips : name == "quiet" ? friends * 2 >= trips : friends * 4 >= could), what);
+        }
+    }
+
+    /// <summary>Whoever and whatever a scene needs. Roads go both ways. At each place there's something to play with, which nobody needs unless they've promised to.</summary>
+    private sealed class Town : IDisposable
+    {
+        internal readonly EngineSession Game;
+        internal readonly List<string> Seen = [];
+        internal readonly Dictionary<string, int> Late = [];
+        internal int Events;
+        private readonly HostManifest manifest; private readonly string slot; private readonly bool host; private readonly List<string> people = []; private long batch; private int map;
+        internal long Now => Game.ReadAutonomy(new()).Tick;
+
+        internal Town(string slot, (string A, string B, int Ticks)[] roads, bool host = false, int plays = 1, params string[] more)
+        {
+            (this.slot, this.host) = (slot, host);
+            manifest = new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social", .. more]);
+            Game = EngineSession.Connect(manifest, slot);
+            Game.DefineNeed(new("fun", 100, 0)); Game.DefineNeed(new("water", 100, 1)); Game.DefineResource(new("toy", 100_000)); Game.DefineAction(new("play", 1, "toy", 1, plays, [new("fun", 1)]));
+            string[] places = [.. roads.SelectMany(r => new[] { r.A, r.B }).Distinct().Order(StringComparer.Ordinal)];
+            foreach (string place in places) Game.SupplyTarget(new("toy-" + place, "toy", 90_000, 1));
+            Game.SetupAutonomy(new([.. places.Select(p => new Site(p, [.. roads.Where(r => r.A == p || r.B == p).Select(r => r.A == p ? r.B : r.A).Order(StringComparer.Ordinal)], ["toy-" + p]))], Retention: 5_000, Execution: host ? "host" : "sim"));
+            foreach (var (a, b, ticks) in roads) { Road(a, b, ticks); Road(b, a, ticks); }
+        }
+
+        internal void Road(string from, string to, int ticks) => Game.ReviseHabitat(new(++map, "connect", from, to, ticks));
+        internal void Close(string from, string to) => Game.ReviseHabitat(new(++map, "disconnect", from, to));
+        internal void Person(string who, string home, DiscretionaryPolicy? free = null, int importance = 0)
+        {
+            Game.BindActor(new(who, who, "person", Capabilities: ["witness"])); Game.AddNeed(new(who, "fun", 100)); Game.EnrollActor(new(who, home, Importance: importance) { Discretionary = free });
+            people.Add(who);
+        }
+        internal static DiscretionaryPolicy Free(int stays = 2, int? along = null, int visits = 0, int gathers = 0, bool explores = false, int rests = 4) =>
+            new(true, rests, stays, visits, gathers, 0, AllowExplore: explores) { CompanyWeight = along };
+        internal void Likes(string who, string other, int much) => Require(Game.RecordSocial(new($"{who}-{other}-{Now}", Now, who, "bond", other) { Affinity = much }), "Setup: who likes whom.");
+        internal void Promises(string who, string place, int start, int end) => Require(Game.SetCommitment(new(who, $"{place}-{start}", "guild", 1, "play", start, end, 50, "toy-" + place)), "Setup: a promise.");
+        internal Mind Of(string who) => Game.ReadAutonomy(new(who)).Actor!;
+        internal string At(string who) => Of(who) is { Step: { ActionId: null } step } mind && step.Destination != mind.Place ? $"{mind.Place}>{step.Destination}" : Of(who).Place;
+        internal Town To(long until)
+        {
+            while (Now < until)
+            {
+                long t = Now + 1;
+                for (AdvanceResult moved; ;) { moved = Game.AdvanceAutonomy(new(t, 512, ++batch)); Events += moved.Events.Length; if (moved.CaughtUp || host) break; }
+                if (host) foreach (string who in people) if (Of(who) is { Waiting: true, Step: { } step } && Now >= step.DueTick + (step.ActionId == null ? Late.GetValueOrDefault(who) : 0)) Game.RespondAutonomy(new(who, step.Token, true) { Work = step.Work is { } w ? new(w.OrderId, w.SubjectId, w.Quantity, w.Output, Of(who).Place, "guild") : null });
+                Seen.Add($"{t} " + string.Join(" ", people.Select(At)));
+            }
+            return this;
+        }
+        /// <summary>In how many ticks two of them were on the same way.</summary>
+        internal int Together(string one, string other, string way) => Seen.Count(row => row.Split(' ')[1 + people.IndexOf(one)] == way && row.Split(' ')[1 + people.IndexOf(other)] == way);
+        /// <summary>Saves, closes and opens it again.</summary>
+        internal EngineSession Again() { Game.Save(); Game.Dispose(); return EngineSession.Connect(manifest, slot); }
+        public void Dispose() => Game.Dispose();
+    }
+
+    // Two are at the square until the same tick, because one visits somebody there and the other one came along. Then they go home together, whatever their names are. So do three in a row.
+    private static void WhateverTheirNames(string directory)
+    {
+        string? first = null;
+        foreach (var (front, along, last) in new[] { ("ada", "zoe", "cleo"), ("zoe", "ada", "cleo"), ("mia", "zoe", "abe"), ("mia", "abe", "zoe"), ("zoe", "mia", "abe"), ("abe", "mia", "zoe") })
+        {
+            using var town = new Town(Path.Combine(directory, $"names-{front}-{along}-{last}.sim"), [("home", "square", 2)]);
+            town.Person("host", "square"); town.Person(front, "home", Town.Free(4, visits: 100, rests: 8)); town.Person(along, "home", Town.Free(4, along: 100)); town.Person(last, "home", Town.Free(4, along: 100));
+            town.Likes(front, "host", 90); town.Likes(along, front, 60); town.Likes(last, along, 60);
+            town.Promises(front, "square", 1, 12);
+            town.To(120);
+            int there = town.Together(front, along, "home>square"), back = town.Together(front, along, "square>home"), all = town.Together(front, last, "square>home");
+            string ways = string.Join(", ", town.Seen); first ??= ways;
+            Require(there >= 10 && back == there && all == town.Together(front, last, "home>square") && all >= 10 && ways == first, $"{front}, {along} and {last}: {there} ticks there together, {back} back, {all} with all three. {ways}");
+        }
+    }
+
+    // Two leave in the same tick for different places. Whoever has nothing to do goes with the one they like better, whatever they're called.
+    private static void FirstOneThenTheOther(string directory)
+    {
+        foreach (string idle in new[] { "aaa", "ben", "zoe" }) foreach (var (best, other) in new[] { ("mia", "ada"), ("ada", "mia") })
+        {
+            using var town = new Town(Path.Combine(directory, $"both-{idle}-{best}.sim"), [("home", "well", 4), ("home", "hill", 4)]);
+            town.Person("ada", "home"); town.Person("mia", "home"); town.Person(idle, "home", Town.Free(along: 100));
+            town.Likes(idle, best, 90); town.Likes(idle, other, 5);
+            foreach (string who in new[] { idle, "ada", "mia" }) { town.Promises(who, "well", 1, 40); town.Promises(who, "hill", 41, 80); }
+            town.Promises("ada", "well", 120, 124); town.Promises("mia", "hill", 120, 124);
+            town.To(130); if (Environment.GetEnvironmentVariable("SHOW") != null) Console.WriteLine(string.Join(", ", town.Seen) + Text(town.Of("ada")));
+            Require(town.Together(idle, best, best == "ada" ? "home>well" : "home>hill") >= 4 && town.Seen.Skip(100).All(row => row.Split(' ') is var at && at[3] is not ("home>well" or "home>hill") || at[3] == at[best == "ada" ? 1 : 2]), $"{idle} likes {best} better: {string.Join(", ", town.Seen.Skip(110))}");
+        }
+    }
+
+    // Somebody is late. The one in front waits, and then does what they wanted to do anyway. Whoever goes along with somebody themselves doesn't wait for a third one.
+    private static void WhatTheyWanted(string directory)
+    {
+        foreach (int late in new[] { 0, 1, 3 })
+        {
+            using var town = new Town(Path.Combine(directory, $"wanted-{late}.sim"), [("home", "well", 3), ("well", "hill", 3)], host: true);
+            town.Person("ada", "home", Town.Free(4, explores: true, rests: 2)); town.Person("ben", "home", Town.Free(6, along: 100));
+            town.Likes("ben", "ada", 60); town.Late["ben"] = late; town.Promises("ada", "well", 1, 9);
+            town.To(40);
+            Require(town.Seen.Any(row => row.Split(' ')[1] == "hill"), $"Ben is {late} late, and Ada wants to see the hill: {string.Join(", ", town.Seen)}");
+        }
+        foreach (int late in new[] { 0, 1, 2 })
+        {
+            using var town = new Town(Path.Combine(directory, $"three-{late}.sim"), [("home", "well", 3), ("well", "lake", 3)], host: true);
+            foreach (string who in new[] { "ada", "ben", "cleo" }) town.Person(who, "home", who == "ada" ? null : Town.Free(4, along: 100));
+            foreach (string who in new[] { "ada", "ben", "cleo" }) { town.Promises(who, "well", 1, 9); town.Promises(who, "lake", 10, 20); }
+            town.Likes("ben", "ada", 60); town.Likes("cleo", "ben", 60); town.Promises("ada", "lake", 60, 80);
+            town.To(50).Late["cleo"] = late;
+            town.To(75);
+            Require(town.Seen.Skip(50).Any(row => row.Split(' ') is [_, "lake", "lake", ..]), $"Cleo is {late} late, and Ben stays with Ada: {string.Join(", ", town.Seen.Skip(50))}");
+        }
+    }
+
+    // Ada works at the square, sits there for a long time or waits for Cleo herself. Ben stays until she's done, although two ticks are enough for him, and they go home together. When she lies down for a nap, he goes home.
+    private static void WhileTheyreBusy(string directory)
+    {
+        foreach (string what in new[] { "work", "visit", "waits", "nap" })
+        {
+            using var town = new Town(Path.Combine(directory, $"busy-{what}.sim"), [("home", "square", 2)], host: what is "work" or "waits");
+            town.Person("ada", "home", Town.Free(what is "visit" or "waits" ? 9 : 2, visits: what == "visit" ? 100 : 0)); town.Person("ben", "home", Town.Free(2, along: 100)); town.Person("host", "square"); town.Person("cleo", "home", Town.Free(2, along: 100));
+            town.Likes("ben", "ada", 60); if (what == "visit") town.Likes("ada", "host", 90);
+            town.Promises("ada", "square", 1, 8);
+            town.To(20);
+            if (what == "work") { town.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 10)])); town.Game.ReportFacility(new("ada", "square", "guild", 1, town.Now, true, true, [])); Require(town.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "square", "guild", 900, Importance: 30)), "Setup: an order."); }
+            if (what == "waits") { town.Likes("cleo", "ada", 60); town.Late["cleo"] = 6; town.Promises("ada", "square", 40, 50); }
+            if (what == "nap") { town.Game.AddNeed(new("ada", "water", 50)); town.Game.DefineSustainedActivity(new("nap", 1, "square", 1, 8, 8, [new("water", 9)], StopThreshold: 100)); town.Promises("ada", "square", 40, 50); }
+            town.To(70);
+            string all = string.Join(", ", town.Seen.Skip(20));
+            int there = town.Together("ada", "ben", "home>square"), back = town.Together("ada", "ben", "square>home"), stays = town.Seen.Skip(20).Count(row => row.Split(' ') is var at && at[1] == "square" && at[2] == "square"), alone = town.Seen.Skip(20).Count(row => row.Split(' ') is var at && (at[1] == "square>home") != (at[2] == "square>home"));
+            Require(there > 2 && back > 1 && (what == "nap" ? alone > 0 && stays < 4 : alone == 0 && stays > 6), $"{what}: {there} ticks there together, {back} back, {alone} alone, {stays} both at the square. {all}");
+        }
+    }
+
+    // Ben doesn't follow Ada to where it burns. If the road closes while they're on it, they're both still at home, and the world can be saved and opened again.
+    private static void WhereTheyDontGo(string directory)
+    {
+        foreach (bool burns in new[] { false, true })
+        {
+            using var v = new Village(Path.Combine(directory, $"fire-{burns}.sim"));
+            v.To(24);
+            if (burns) Require(v.Game.ReportHazard(new("fire", "site", 1, "fire", v.Now, 1, "watch", ["well"])), "Setup: a fire.");
+            int before = v.Seen.Count; v.To(60);
+            var ways = v.Seen.Skip(before).Select(row => row.Split(' ')).Where(at => at[1].StartsWith("home>well", StringComparison.Ordinal)).ToArray();
+            Require(ways.Length > 0 && ways.All(at => (at[2] == at[1]) != burns), $"A fire {burns}: {string.Join(", ", v.Seen.Skip(before))}");
+        }
+        using var town = new Town(Path.Combine(directory, "closed.sim"), [("home", "well", 4)]);
+        town.Person("ada", "home"); town.Person("ben", "home", Town.Free(along: 100)); town.Likes("ben", "ada", 60);
+        town.Promises("ada", "well", 1, 12); town.To(30); town.Promises("ada", "well", 40, 50);
+        while (town.At("ben") != "home>well" && town.Now < 50) town.To(town.Now + 1);
+        town.Close("home", "well"); town.To(town.Now + 6);
+        string seen = $"{town.At("ada")} {town.At("ben")} {Text(town.Game.DiscretionaryStatus(new("ben")).Actors.Single())}";
+        Require(town.At("ada") == "home" && town.At("ben") == "home" && town.Game.DiscretionaryStatus(new("ben")).Actors.Single() is { Active: null, Preferences: [{ Kind: "peer", Key: "ada", Wins: 1, Losses: 1 }] }, seen);
+        using var again = town.Again();
+        Require($"{again.ReadAutonomy(new("ada")).Actor!.Place} {again.ReadAutonomy(new("ben")).Actor!.Place} {Text(again.DiscretionaryStatus(new("ben")).Actors.Single())}" == seen, "The same after opening it again.");
+    }
+
+    // There's one toy left, and both have promised to play with it. Whoever is more important gets it, whether they like company or not.
+    private static void TheirTurn(string directory)
+    {
+        foreach (int? along in new int?[] { null, 100 }) foreach (var (first, other) in new[] { ("ada", "zoe"), ("zoe", "ada") })
+        {
+            using var town = new Town(Path.Combine(directory, $"turn-{first}-{along}.sim"), [("home", "well", 4)]);
+            town.Game.SupplyTarget(new("last", "toy", 1, 1)); town.Game.ReviseHabitat(new(3, "attach", "home", "last"));
+            town.Person(first, "home", Town.Free(along: along), importance: 50); town.Person(other, "home");
+            foreach (string who in new[] { first, other }) Require(town.Game.SetCommitment(new(who, "last", "guild", 1, "play", 10, 12, 50, "last")), "Setup: a promise.");
+            town.To(20);
+            Require(town.Of(first).Goals!.Single().Fulfilled == 10 && town.Of(other).Goals!.Single().Fulfilled == null, $"{first} is more important, {along}: {Text(town.Of(first).Goals)} {Text(town.Of(other).Goals)}");
+        }
+    }
+
+    // Ben's free time is switched off in the very tick in which he'd think about whether he goes on with Ada. The world goes on, and it's the same after opening it again.
+    private static void SwitchedOff(string directory)
+    {
+        foreach (bool reopen in new[] { false, true })
+        {
+            using var v = new Village(Path.Combine(directory, $"off-{reopen}.sim"));
+            long batch = 0; Mind Of() => v.Game.ReadAutonomy(new(Ben)).Actor!;
+            for (int i = 0; i < 200 && !(Of() is { Step: null, Discretionary.Active: not null } ben && ben.Due == v.Now); i++) v.Game.AdvanceAutonomy(new(20, 1, ++batch));
+            Require(Of() is { Step: null, Discretionary.Active: not null } due && due.Due == v.Now, "Setup: he's about to think.");
+            Require(v.Game.SetDiscretionaryPolicy(new(Ben, 1, Of().Discretionary!.Policy with { Enabled = false })), "Setup: switched off.");
+            Require(v.Game.ReportNeedDelta(new("camp", "bored", Ben, "fun", -60, v.Now, "watch", "bored")), "Setup: he needs something.");
+            var game = v.Game; EngineSession? again = null;
+            if (reopen) { game.Save(); game.Dispose(); game = again = EngineSession.Connect(v.Manifest, Path.Combine(directory, $"off-{reopen}.sim")); }
+            for (bool done = false; !done;) done = game.AdvanceAutonomy(new(30, 512, ++batch)).CaughtUp;
+            var now = game.ReadAutonomy(new(Ben)).Actor!; again?.Dispose();
+            Require(now is { Place: "home", Discretionary.Active: null } && now.LastResult is { Kind: "completed", Step.ActionId: "play" }, $"He plays at home from now on, opened again {reopen}: {Text(now)}");
+        }
+    }
+
+    // Many leave a place in the same tick, and many would like to go along. Each of them thinks about it once, whether they can go or not.
+    private static void ManyAtOnce(string directory)
+    {
+        foreach (bool can in new[] { true, false })
+        {
+            const int Many = 60;
+            using var town = new Town(Path.Combine(directory, $"many-{can}.sim"), [("home", "square", 4)]);
+            string[] leave = [.. Enumerable.Range(0, Many).Select(i => $"l{i:00}")], idle = [.. Enumerable.Range(0, Many).Select(i => $"i{i:00}")];
+            foreach (string who in leave) town.Person(who, "home"); foreach (string who in idle) { town.Person(who, "home", Town.Free(along: 100)); if (!can) town.Game.AddNeed(new(who, "water", 85)); }
+            foreach (string who in idle) foreach (string other in leave) town.Likes(who, other, 60);
+            foreach (string who in leave) town.Promises(who, "square", 2, 12);
+            int most = 0; for (int before = 0; town.Now < 4; most = Math.Max(most, town.Events - before)) { before = town.Events; town.To(town.Now + 1); }
+            int with = idle.Count(who => town.At(who) == "home>square");
+            Require(most <= 3 * Many && with == (can ? Many : 0), $"{can}: {most} decisions in one tick, {with} go along.");
         }
     }
 
