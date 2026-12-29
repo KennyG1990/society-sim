@@ -8,6 +8,7 @@ using SocietySim.Hosting;
 /// Set STORIES to a number for a longer run or to "from-to" for certain ones, and STORY to a file with a printed story to tell it again.
 /// STORYCOUNTS names a file that shows how often each call works out, and why the others are refused. STORYCIRCLES=1 also looks for people who walk to and fro for good.
 /// STORYMODULE names a module that every world has. STORYWITHOUT names a module, and prints what's different in the same worlds without it.
+/// STORYGRID=1 does that for every module in turn and only shows what's more than chance. STORYGRID=social,affect does it for these.
 /// </summary>
 internal static partial class RandomStoriesContract
 {
@@ -30,6 +31,11 @@ internal static partial class RandomStoriesContract
         if (Environment.GetEnvironmentVariable("STORYWITHOUT") is { Length: > 0 } module)
         {
             StoryTable.Print(module, from, to);
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("STORYGRID") is { Length: > 0 } rows)
+        {
+            Console.WriteLine(StoryGrid.Draw(rows == "1" ? [.. ModuleCatalog.Describe().Select(m => m.Id)] : rows.Split(','), from, to));
             return;
         }
         var counts = new ConcurrentDictionary<string, (int Yes, int No)>(StringComparer.Ordinal);

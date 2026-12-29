@@ -21,6 +21,7 @@ Without `-- stories` all contract tests run, and these are among them.
 | `STORYCIRCLES=1` | also looks for people who walk back and forth for good (see below) |
 | `STORYMODULE=deliberation` | every world has this module |
 | `STORYWITHOUT=social` | plays the same worlds with and without a module, and prints what's different |
+| `STORYGRID=1` | does that for every module in turn, and only shows what's more than chance. `STORYGRID=social,affect` does it for these |
 
 The same number always gives the same story, on every system. The last line has a digest of all of them, to compare two systems or two runs. It also says in how many stories somebody went without something for long and nothing kept them from looking for it. Only those can show whether people starve beside food.
 
@@ -79,3 +80,21 @@ STORYWITHOUT=social STORIES=100 dotnet run --project tests/HostContract -c Relea
 ```
 
 This plays each world twice, with the module and without it and everything that builds on it. Then it prints the sums side by side: what people did, how full their needs are, how many reports they've heard, how many died. It also says in how many worlds people act differently at all. That's for judging whether a feature makes a difference, not whether it's good.
+
+The other modules stay as they are. What the module did for them, the game does then, so `fire` still gets its reports without `witnessReports`.
+
+### All of them in turn
+
+```bash
+STORYGRID=1 STORIES=100 dotnet run --project tests/HostContract -c Release -- stories
+```
+
+This prints a table with a line for each module that was switched off, and a column for each thing that's counted: empty needs, deaths, things done, promises, news, trust, trades, prices and so on. "more" and "less" say what there is without the module, compared with the same worlds with it.
+
+A small change shifts nearly everything a little, as often up as down. So a field only says "more" or "less" if so many worlds went the same way that a coin would do it less than once in a thousand times. Worlds in which nothing changed don't count. Both halves of the worlds have to go that way too. It takes at least 11 worlds that differ, so with few worlds the table stays empty.
+
+**What it can't show:**
+- A field is empty if what it counts goes along with the module.
+- The same calls are made with the module and without it. If a game would act differently without the module, that isn't in the table.
+- These worlds are thrown together to find mistakes. Hardly anybody in them lives off something. A dot means that nothing showed up here, not that there's no link.
+- If two modules can stand in for each other, switching off one of them shows nothing.

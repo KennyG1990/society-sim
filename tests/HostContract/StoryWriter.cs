@@ -57,7 +57,7 @@ internal sealed partial class StoryWriter
         encoding ??= dice.Next(3) switch { 0 => null, 1 => "br1", _ => "br2" };
         string world = Name("world");
         var specs = ModuleCatalog.Describe();
-        Manifest = new(1, world, [.. specs.Where(s => modules.Contains(s.Id)).SelectMany(s => s.Requires).Distinct().Where(r => !specs.Any(s => modules.Contains(s.Id) && s.Owns.Contains(r)))], modules)
+        Manifest = new(1, world, Provides(modules), modules)
         {
             CheckpointEncoding = encoding,
             Compaction = encoding == "br2" ? Policy(modules) : null
@@ -73,6 +73,13 @@ internal sealed partial class StoryWriter
         goods = Several("good", 1, 3);
         actions = Several("action", 2, 5);
         Scenes();
+    }
+
+    /// <summary>What the game has to look after itself, because none of these modules does.</summary>
+    internal static string[] Provides(string[] modules)
+    {
+        var here = ModuleCatalog.Describe().Where(s => modules.Contains(s.Id)).ToArray();
+        return [.. here.SelectMany(s => s.Requires).Distinct().Where(r => !here.Any(s => s.Owns.Contains(r)))];
     }
 
     // A few modules, with everything they build on.
