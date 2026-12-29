@@ -507,20 +507,20 @@ internal static partial class PromisedOnceContract
         foreach (string promised in new[] { "stew", "both" })
         {
             using var front = new Land(directory, 20, "home=stew barn=bread", "home-barn:5");
-            front.See("barn", "snack", "bread").To(100).Promise("lunch", "eat", 400, 420, 100, target: "stew").Set("food", 20);
+            front.See("barn", "snack", "bread").To(100).Promise("lunch", "eat", 400, 420, importance: 100, target: "stew").Set("food", 20);
             front.To(103).Set("food", 0);
-            if (promised == "both") front.Promise("tea", "snack", 450, 460, 100, target: "bread");
+            if (promised == "both") front.Promise("tea", "snack", 450, 460, importance: 100, target: "bread");
             Require(front.To(108).Life(100).StartsWith("105>barn 105:snack"), $"Promised: {promised}. {front.Life(100)}");
         }
         // The bread is so far away that they'd be done with the stew long before. That's no reason to keep it for a lunch in 200 ticks.
         using (var far = new Land(directory, 20, "home=stew barn=bread", "home-barn:28"))
         {
-            far.See("barn", "snack", "bread").To(200).Promise("lunch", "eat", 400, 420, 100).Set("food", 0);
+            far.See("barn", "snack", "bread").To(200).Promise("lunch", "eat", 400, 420, importance: 100).Set("food", 0);
             Require(far.To(202).Life(200).StartsWith("200:eat") || far.Ada.Step?.ActionId == "eat", $"They eat what's here: {far.Life(200)}");
         }
         // Both are promised for later, and both are here. One of them is no reason not to touch the other.
         using var here = new Land(directory, 1, "home=stew,bread barn=", "home-barn:5");
-        here.Promise("lunch", "eat", 400, 420, 100).Promise("tea", "snack", 450, 460, 100).To(100).Set("food", 0);
+        here.Promise("lunch", "eat", 400, 420, importance: 100).Promise("tea", "snack", 450, 460, importance: 100).To(100).Set("food", 0);
         Require(here.To(103).Life(100).StartsWith("100:"), $"They eat at once: {here.Life(100)}");
     }
 }
