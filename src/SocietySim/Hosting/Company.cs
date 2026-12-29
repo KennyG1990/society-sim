@@ -58,15 +58,14 @@ internal sealed partial class Behavior
     }
 
     // How long they wait for the one in front: as long as they'd stay on a visit, or longer if that one is still busy or waits for somebody too, but not longer than MaxCompanyWait after they've come.
-    // Null if there's nobody to wait for. A sustained activity has no end that they know, so they don't wait for it.
+    // Null if there's nobody to wait for.
     private long? WaitsFor(Mind mind, DiscretionaryIntent active, DiscretionaryPolicy policy)
     {
-        if (!minds.TryGetValue(active.PeerActorId!, out var front) || front.RetiredAt != null || NetworkTransit?.Invoke(active.PeerActorId!) == true || HasSustainedOccupancy(active.PeerActorId!)) return null;
+        if (!minds.TryGetValue(active.PeerActorId!, out var front) || front.RetiredAt != null || NetworkTransit?.Invoke(active.PeerActorId!) == true) return null;
         long until = active.DwellUntil ?? tick + policy.DwellTicks;
         if (front.Place != mind.Place) return front.Step is { ActionId: null } coming && coming.Destination == mind.Place ? until : null;
         if (front.Step is { ActionId: null } going && going.Destination != mind.Place) return null;
-        long? ready = front.Step is { } doing ? doing.DueTick + policy.DwellTicks : front.Choice is { Reason: "company", WindowEnd: { } slow } ? slow
-            : front.Discretionary?.Active is { DwellUntil: { } theirs } there ? theirs + (there.Kind == "goAlong" ? 0 : policy.DwellTicks) : null;
+        long? ready = front.Step is { } doing ? doing.DueTick + policy.DwellTicks : front.Choice is { Reason: "company" } slow ? slow.WindowEnd : front.Discretionary?.Active?.DwellUntil;
         return ready > until && ready <= (mind.LastResult?.Tick ?? tick) + MaxCompanyWait ? ready : until;
     }
 
@@ -109,12 +108,11 @@ internal sealed partial class Behavior
         return key;
     }
 
-    // Until when they wait for somebody who's coming along and is still on the way to this place. Only if they have nothing else to do, and don't go along with anybody themselves.
+    // Until when somebody with free time waits for somebody who's coming along and is still on the way to this place. Not if they go along with somebody themselves.
     private (string Who, long Until)? SlowCompany(Mind mind)
     {
-        if (!IsDiscretionaryEnabled(mind) || mind.Discretionary!.Active != null || mind.LastResult is not { } last || last.SiteId != mind.Place || !company.TryGetValue(mind.Profile.ActorId, out var with)) return null;
+        if (mind.Discretionary!.Active != null || mind.LastResult is not { } last || last.SiteId != mind.Place || !company.TryGetValue(mind.Profile.ActorId, out var with)) return null;
         long until = last.Tick + mind.Discretionary!.Policy.DwellTicks;
-        if (until <= tick) return null;
         foreach (string who in with)
             if (minds.TryGetValue(who, out var m) && m.Discretionary?.Active is { Kind: "goAlong" } active && active.PeerActorId == mind.Profile.ActorId &&
                 m.Step is { ActionId: null } step && step.Destination == mind.Place) return (who, until);

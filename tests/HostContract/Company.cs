@@ -9,7 +9,7 @@ internal static class CompanyContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { ToTheWell, WithWhom, HowLongTheyWait, TheHungryOne, NotSoHungry, TooLate, Cooldown, NoLongerFriends, HowMuchItCounts, BackInTime, FarAway, FromAVisit, SlowCompany, OnlyOneMayPass, AnyStep, WhateverTheirNames, FirstOneThenTheOther, WhatTheyWanted, WhileTheyreBusy, WhereTheyDontGo, TheirTurn, SwitchedOff, ManyAtOnce, FriendsAndStrangers, Lives, BrokenSaves }) scene(directory);
+        foreach (var scene in new[] { ToTheWell, WithWhom, HowLongTheyWait, TheHungryOne, NotSoHungry, TooLate, Cooldown, NoLongerFriends, HowMuchItCounts, BackInTime, FarAway, FromAVisit, SlowCompany, OnlyOneMayPass, AnyStep, WhateverTheirNames, FirstOneThenTheOther, WhatTheyWanted, WhileTheyreBusy, WhereTheyDontGo, TheirTurn, InTheSameTick, SwitchedOff, ManyAtOnce, FriendsAndStrangers, Lives, BrokenSaves }) scene(directory);
         Console.WriteLine("PASS: #668 going along with somebody they like");
     }
 
@@ -458,7 +458,7 @@ internal static class CompanyContract
         }
     }
 
-    // Ada works at the square, sits there for a long time or waits for Cleo herself. Ben stays until she's done, although two ticks are enough for him, and they go home together. When she lies down for a nap, he goes home.
+    // Ada works at the square, sits there for a long time or waits for Cleo herself. Ben stays until she's done, although two ticks are enough for him, and they go home together. When she lies down for a nap, he only stays for as long as he always does.
     private static void WhileTheyreBusy(string directory)
     {
         foreach (string what in new[] { "work", "visit", "waits", "nap" })
@@ -501,18 +501,47 @@ internal static class CompanyContract
         Require($"{again.ReadAutonomy(new("ada")).Actor!.Place} {again.ReadAutonomy(new("ben")).Actor!.Place} {Text(again.DiscretionaryStatus(new("ben")).Actors.Single())}" == seen, "The same after opening it again.");
     }
 
-    // There's one toy left, and both have promised to play with it. Whoever is more important gets it, whether they like company or not.
+    // There's one left of something, and both have promised to use it, need it or have an order for which they need it. Whoever is more important gets it, whether they like company or not.
     private static void TheirTurn(string directory)
     {
-        foreach (int? along in new int?[] { null, 100 }) foreach (var (first, other) in new[] { ("ada", "zoe"), ("zoe", "ada") })
+        foreach (string why in new[] { "promise", "need", "order" }) foreach (int? along in new int?[] { null, 100 }) foreach (var (first, other) in new[] { ("ada", "zoe"), ("zoe", "ada") })
         {
-            using var town = new Town(Path.Combine(directory, $"turn-{first}-{along}.sim"), [("home", "well", 4)]);
-            town.Game.SupplyTarget(new("last", "toy", 1, 1)); town.Game.ReviseHabitat(new(3, "attach", "home", "last"));
+            using var town = new Town(Path.Combine(directory, $"turn-{why}-{first}-{along}.sim"), [("home", "well", 4)], host: why == "order");
+            town.Game.DefineResource(new("cup", 1_000)); town.Game.DefineAction(new("drink", 1, "cup", 1, 1, [new("water", 20)]));
+            town.Game.SupplyTarget(new("last", "cup", 1, 1)); town.Game.ReviseHabitat(new(3, "attach", "home", "last"));
+            if (why == "order") town.Game.DefineProcedure(new("filling", 1, [new("fill", "empty", "full", 2, Resource: "cup", Units: 1)]));
             town.Person(first, "home", Town.Free(along: along), importance: 50); town.Person(other, "home");
-            foreach (string who in new[] { first, other }) Require(town.Game.SetCommitment(new(who, "last", "guild", 1, "play", 10, 12, 50, "last")), "Setup: a promise.");
+            foreach (string who in new[] { first, other })
+            {
+                town.Game.AddNeed(new(who, "water", why == "need" ? 78 : 100));
+                if (why == "promise") Require(town.Game.SetCommitment(new(who, "last", "guild", 1, "drink", 10, 12, 50, "last")), "Setup: a promise.");
+                if (why == "order") { town.Game.ReportFacility(new(who, "home", "guild", 1, town.Now, true, true, [], ["cup"])); Require(town.Game.OpenOrder(new("jug-" + who, who, "jug-" + who, 1, "empty", "filling", 1, "full", "home", "guild", 900, Importance: 30)), "Setup: an order."); }
+            }
             town.To(20);
-            Require(town.Of(first).Goals!.Single().Fulfilled == 10 && town.Of(other).Goals!.Single().Fulfilled == null, $"{first} is more important, {along}: {Text(town.Of(first).Goals)} {Text(town.Of(other).Goals)}");
+            string got = why == "order" ? $"{town.Game.OrderStatus(new("jug-" + first)).Status} {town.Game.OrderStatus(new("jug-" + other)).Status}" : string.Join(" ", new[] { first, other }.Select(who => town.Of(who).Experience.Any(e => e.ActionId == "drink")));
+            Require(got == (why == "order" ? "delivered blocked" : "True False"), $"{first} is more important, {why}, company {along}: {got}");
         }
+    }
+
+    // Somebody lives at the square and leaves at some point. That can be in the very tick in which a visit ends, or a wait for the one with whom somebody has come along. What happens then doesn't depend on what they're called.
+    private static void InTheSameTick(string directory)
+    {
+        int together = 0;
+        for (int start = 30; start < 54; start++)
+        {
+            string? first = null;
+            foreach (var (front, visitor, last) in new[] { ("ada", "mia", "zoe"), ("ada", "zoe", "mia"), ("mia", "ada", "zoe"), ("mia", "zoe", "ada"), ("zoe", "ada", "mia"), ("zoe", "mia", "ada") })
+            {
+                using var town = new Town(Path.Combine(directory, $"tick-{start}-{front}-{visitor}.sim"), [("home", "square", 3), ("square", "hill", 2)]);
+                town.Person(front, "square"); town.Person(visitor, "home", Town.Free(4, along: 100, visits: 100, rests: 8)); town.Person(last, "home", Town.Free(4, along: 100));
+                town.Likes(visitor, front, 90); town.Likes(last, visitor, 60);
+                town.Promises(front, "hill", 1, 12); town.Promises(visitor, "square", 1, 12); town.Promises(front, "hill", start, start + 4); town.Promises(front, "hill", start + 11, start + 15);
+                town.To(start + 25);
+                string ways = string.Join(", ", town.Seen); first ??= ways; together += town.Together(front, visitor, "square>hill");
+                Require(ways == first, $"{front} leaves at {start - 2}, {visitor} visits them, and {last} has come along: {ways}\ninstead of {first}");
+            }
+        }
+        Require(together > 100, $"Setup: they go together, {together} ticks.");
     }
 
     // Ben's free time is switched off in the very tick in which he'd think about whether he goes on with Ada. The world goes on, and it's the same after opening it again.
