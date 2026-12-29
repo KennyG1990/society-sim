@@ -54,14 +54,24 @@ internal static class StoryTable
         return (with, Play(writer.Manifest with { Enable = left, Provides = StoryWriter.Provides(left) }, writer.People, _ => steps, also));
     }
 
+    /// <summary>The same village with a module and without it. The game goes by what happens in each of them.</summary>
+    internal static (Played With, Played Without) Villages(int seed, bool fails, HashSet<string> gone, Action<Step, Answer>? told = null)
+    {
+        var village = new StoryVillage(seed, fails);
+        string[] left = [.. village.Manifest.Enable.Where(m => !gone.Contains(m))];
+        return (Play(village.Manifest, village.People, game => village.Live(game, village.Manifest.Enable), null, told),
+            Play(village.Manifest with { Enable = left, Provides = StoryWriter.Provides(left) }, village.People, game => village.Live(game, left), null, told));
+    }
+
     internal sealed record Played(Dictionary<string, long> Sums, string Acts);
 
-    private static Played Play(HostManifest manifest, string[] people, Func<StoryGame, IEnumerable<Step>> steps, Func<StoryRule>? also)
+    // The steps of a village come out of what happens in it, so nobody tells it anything that's only right in the other one.
+    private static Played Play(HostManifest manifest, string[] people, Func<StoryGame, IEnumerable<Step>> steps, Func<StoryRule>? also, Action<Step, Answer>? told = null)
     {
         var sums = new Dictionary<string, long>(StringComparer.Ordinal);
         var acts = new System.Text.StringBuilder();
         void Add(string what, long much) => sums[what] = sums.GetValueOrDefault(what) + much;
-        StoryTeller.Tell(manifest, steps, [.. also == null ? new StoryRule[0] : [also()], new AtTheEnd(game =>
+        StoryTeller.Tell(manifest, steps, [.. also == null ? new StoryRule[0] : [also()], new Hungry(people, () => Add("times a need was at 0", 1)), new AtTheEnd(game =>
         {
             foreach (string who in people)
             {
@@ -82,6 +92,7 @@ internal static class StoryTable
             if (StoryGame.Peek(() => game.Session.LifecycleStatus(new())) is { } life) Add("people who died", life.Actors.Count(a => a.Status == "deceased"));
         })], (step, answer) =>
         {
+            told?.Invoke(step, answer);
             Add(answer.Accepted ? "calls that worked" : "calls that were refused", 1);
             if (answer.Worked && (step.Op == "marketTrade" || step.Op == "trade" && (string?)step.Data["kind"] is "buy" or "barter" or "deliver")) Add("trades", 1);
             if (step.Op != "advanceAutonomy" || !answer.Accepted) return;
@@ -94,6 +105,17 @@ internal static class StoryTable
             }
         });
         return new(sums, acts.ToString());
+    }
+
+    private sealed class Hungry(string[] people, Action count) : StoryRule
+    {
+        internal override string Name => "none";
+        internal override void After(Step step, Answer answer, StoryGame game)
+        {
+            if (step.Op != "advanceAutonomy" || !answer.Accepted) return;
+            foreach (string who in people)
+                foreach (var level in StoryGame.Peek(() => game.Session.ReadBehavior(new(who)))?.Levels ?? []) if (level.Level == 0) count();
+        }
     }
 
     private sealed class AtTheEnd(Action<StoryGame> look) : StoryRule

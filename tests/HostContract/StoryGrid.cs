@@ -13,13 +13,19 @@ internal static class StoryGrid
     // What's counted, and the module without which there's nothing to count.
     private static readonly (string Head, string Sum, string? Module)[] Columns =
     [
-        ("Empty needs", "needs at 0", "behavior"), ("Low needs", "needs below 30", "behavior"), ("Deaths", "people who died", null), ("Things done", "people: completed", "behavior"),
+        ("Time at 0", "times a need was at 0", "behavior"), ("Empty needs", "needs at 0", "behavior"), ("Low needs", "needs below 30", "behavior"), ("Deaths", "people who died", null), ("Things done", "people: completed", "behavior"),
         ("Places reached", "people: arrived", "behavior"), ("Promises kept", "promises kept", "behavior"), ("Promises missed", "promises missed", "behavior"), ("News heard", "news somebody has heard", "social"),
         ("Trust", "trust", "social"), ("Affinity", "affinity", "social"), ("Morale", "morale", "affect"), ("Trades", "trades", "commerce"), ("Price changes", "prices away from their base", "markets")
     ];
 
     /// <summary>One line for each module: in how many worlds people act differently without it, and what there's more or less of then.</summary>
-    internal static string Draw(string[] modules, int from, int to, Func<StoryRule>? also = null)
+    internal static string Draw(string[] modules, int from, int to, Func<StoryRule>? also = null) =>
+        Draw(modules, from, to, (seed, module, gone) => StoryTable.Both(seed, module, gone, also));
+
+    /// <summary>The same for villages in which everybody lives off something. In half of them the field stops giving halfway through, or in none.</summary>
+    internal static string DrawVillages(string[] modules, int from, int to, bool fails) => Draw([.. modules.Where(StoryVillage.Modules.Contains)], from, to, (seed, _, gone) => StoryTable.Villages(seed, fails, gone));
+
+    private static string Draw(string[] modules, int from, int to, Func<int, string, HashSet<string>, (StoryTable.Played With, StoryTable.Played Without)> play)
     {
         var text = new StringBuilder($"Without each module, {to - from} worlds each. \"more\" and \"less\": than with it. A dot: nothing that stands out from chance. Empty: can't be measured without it.\n\n")
             .Append("| Switched off | Act differently |").AppendJoin("", Columns.Select(c => $" {c.Head} |")).Append("\n| --- | --- |").AppendJoin("", Columns.Select(_ => " --- |"));
@@ -29,7 +35,7 @@ internal static class StoryGrid
             var worlds = new (bool Differs, int[] Way)[to - from];
             Parallel.For(from, to, new ParallelOptions { MaxDegreeOfParallelism = int.Parse(Environment.GetEnvironmentVariable("STORYTELLERS") ?? "4") }, seed =>
             {
-                var (with, without) = StoryTable.Both(seed, module, gone, also);
+                var (with, without) = play(seed, module, gone);
                 worlds[seed - from] = (with.Acts != without.Acts, [.. Columns.Select(c => without.Sums.GetValueOrDefault(c.Sum).CompareTo(with.Sums.GetValueOrDefault(c.Sum)))]);
             });
             string[] others = [.. gone.Where(m => m != module).Order(StringComparer.Ordinal)];

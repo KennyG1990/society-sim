@@ -9,6 +9,7 @@ using SocietySim.Hosting;
 /// STORYCOUNTS names a file that shows how often each call works out, and why the others are refused. STORYCIRCLES=1 also looks for people who walk to and fro for good.
 /// STORYMODULE names a module that every world has. STORYWITHOUT names a module, and prints what's different in the same worlds without it.
 /// STORYGRID=1 does that for every module in turn and only shows what's more than chance. STORYGRID=social,affect does it for these.
+/// With STORYVILLAGES=quiet or STORYVILLAGES=failing it does so in villages in which everybody lives off something.
 /// </summary>
 internal static partial class RandomStoriesContract
 {
@@ -35,7 +36,8 @@ internal static partial class RandomStoriesContract
         }
         if (Environment.GetEnvironmentVariable("STORYGRID") is { Length: > 0 } rows)
         {
-            Console.WriteLine(StoryGrid.Draw(rows == "1" ? [.. ModuleCatalog.Describe().Select(m => m.Id)] : rows.Split(','), from, to));
+            string[] modules = rows == "1" ? [.. ModuleCatalog.Describe().Select(m => m.Id)] : rows.Split(',');
+            Console.WriteLine(Environment.GetEnvironmentVariable("STORYVILLAGES") is { Length: > 0 } kind ? StoryGrid.DrawVillages(modules, from, to, kind == "failing") : StoryGrid.Draw(modules, from, to));
             return;
         }
         var counts = new ConcurrentDictionary<string, (int Yes, int No)>(StringComparer.Ordinal);
