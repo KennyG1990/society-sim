@@ -27,6 +27,8 @@ public sealed record Rubric(string RubricId, int Version)
 {
     public RubricLimit[]? Limits { get; init; }
     public RubricWeight[]? Weights { get; init; }
+    /// <summary>What counts about how a place relates to others.</summary>
+    public RubricRelation[]? Relations { get; init; }
     /// <summary>Per tick on the way.</summary>
     public int? Distance { get; init; }
     /// <summary>For somebody there with the highest affinity (100).</summary>
@@ -62,6 +64,7 @@ public sealed record PlaceOption(string OptionId)
     public Dictionary<string, int>? Attributes { get; init; }
     public string[]? Kinds { get; init; }
     public string[]? Peers { get; init; }
+    public SiteRelation[]? Relations { get; init; }
     public int? Ticks { get; init; }
 }
 
@@ -75,7 +78,11 @@ public sealed record PlaceQuery(string ActorId, string RubricId, int Urgency = 0
 }
 
 /// <summary>What speaks for the chosen place, compared with the average of the places looked at.</summary>
-public sealed record PlaceReason(string Kind, string Id, long Points);
+public sealed record PlaceReason(string Kind, string Id, long Points)
+{
+    /// <summary>For a relation: with which place.</summary>
+    public string? Other { get; init; }
+}
 public sealed record ScoredPlace(string Id, long Score, PlaceReason[] Parts);
 
 /// <param name="Known">The places that the actor knows and can reach, or the number of options.</param>
@@ -206,6 +213,7 @@ internal sealed partial class Behavior
         }
         return r with
         {
+            Relations = Checked(r.Relations),
             Limits = limits?.OrderBy(l => l.Attribute, StringComparer.Ordinal).ToArray(),
             Weights = weights?.OrderBy(w => w.Attribute, StringComparer.Ordinal).Select(w => w with { Leanings = Levels(w.Leanings, MaxLeanings, 1_000, "effects of leanings") }).ToArray()
         };
@@ -338,7 +346,10 @@ internal sealed partial class Behavior
             c.Home is { } home ? home with { Kinds = home.Kinds?.ToArray() } : null);
     }
 
-    private sealed record Candidate(string Id, Dictionary<string, int>? Attributes, string[]? Kinds, string[]? Peers, long Ticks);
+    private sealed record Candidate(string Id, Dictionary<string, int>? Attributes, string[]? Kinds, string[]? Peers, long Ticks)
+    {
+        internal IReadOnlyList<SiteRelation>? Relations { get; init; }
+    }
 
     private static bool OnTheWay(Mind m) => m.Step is { } step && step.Destination != m.Place;
 
@@ -347,39 +358,47 @@ internal sealed partial class Behavior
         ? m.Sightings.Where(s => s.SiteId == m.Place || tick - s.Tick < World.Retention) : Look(m).Sightings;
 
     // Only what the actor sees and remembers. A place that nobody showed them doesn't exist for them.
-    private IEnumerable<Candidate> KnownPlaces(Mind m, string[]? only, Social? society)
+    private IEnumerable<Candidate> KnownPlaces(Mind m, Dictionary<string, Sighting> known, string[]? only, bool relate, Social? society)
     {
         string who = m.Profile.ActorId;
         var asked = only?.ToHashSet(StringComparer.Ordinal);
-        var known = Seen(m).ToDictionary(s => s.SiteId, StringComparer.Ordinal);
+        var related = relate ? Related(known).ToLookup(r => r.Site, r => r.Relation, StringComparer.Ordinal) : null;
         var homes = (society?.KnownPeers(who) ?? []).Select(p => (Peer: p, Site: HomeFor(who, p))).Where(p => p.Site != null)
             .ToLookup(p => p.Site!, p => p.Peer, StringComparer.Ordinal);
         foreach (var route in Routes(m.Place, known, who))
             if (known.TryGetValue(route.Place, out var seen) && asked?.Contains(route.Place) != false &&
                 RegionOperationBlocked?.Invoke(who, route.Place) != true)
-                yield return new(route.Place, seen.Attributes, seen.Tags, [.. homes[route.Place]], route.Distance);
+                yield return new(route.Place, seen.Attributes, seen.Tags, [.. homes[route.Place]], route.Distance) { Relations = related == null ? null : [.. related[route.Place]] };
     }
 
     private string? HomeOf(string actor) => Gone(actor) ? null : characters.GetValueOrDefault(actor)?.Home is { } home ? home.SiteId : minds.GetValueOrDefault(actor)?.Profile.Home;
 
-    private static bool Within(Rubric r, Candidate c) => r.Limits?.All(l => c.Attributes?.TryGetValue(l.Attribute, out int value) == true &&
-        !(value < l.Min) && !(value > l.Max)) != false;
+    private static bool Within(Rubric r, Candidate c, Surroundings around) => r.Limits?.All(l => c.Attributes?.TryGetValue(l.Attribute, out int value) == true &&
+        !(value < l.Min) && !(value > l.Max)) != false && r.Relations?.All(a => (a.Min ?? a.Max) == null || Highest(a, c, around).Value is int most && !(most < a.Min) && !(most > a.Max)) != false;
 
     // The same number for the same two names, whenever and wherever somebody asks.
     private int Luck(string purpose, string actor, string rubric, string place, int sides) =>
         (int)(BinaryPrimitives.ReadUInt32LittleEndian(Convert.FromHexString(Hash(new[] { world, purpose, actor, rubric, place }).AsSpan(0, 8))) % (uint)sides);
 
-    private List<PlaceReason> Parts(Rubric r, Candidate c, string who, Dictionary<string, int> likings, Social? society)
+    private List<PlaceReason> Parts(Rubric r, Candidate c, string who, Dictionary<string, int> likings, Surroundings around, Social? society)
     {
         var parts = new List<PlaceReason>();
         void Add(string kind, string id, Int128 points) { if (points != 0) parts.Add(new(kind, id, (long)points)); }
         var leanings = characters.GetValueOrDefault(who)?.Given.Leanings;
+        long Percent(Dictionary<string, int>? effects) => 100_00 + (effects ?? []).Sum(e => (long)e.Value * (leanings?.GetValueOrDefault(e.Key) ?? 0));
         foreach (var w in r.Weights ?? [])
         {
             if (c.Attributes?.TryGetValue(w.Attribute, out int value) != true) continue;
-            long percent = 100_00;
-            foreach (var (leaning, effect) in w.Leanings ?? []) percent += (long)effect * (leanings?.GetValueOrDefault(leaning) ?? 0);
+            long percent = Percent(w.Leanings);
             Add("attribute", w.Attribute, (Int128)w.Points * value * percent / 100_00 * FamilyPreferenceBps(who, w.Family, tick) / 10_000);
+        }
+        // A rubric can ask about the same relation more than once. It's one reason, and the place that counts most stands for it.
+        foreach (var same in (r.Relations ?? []).Where(a => a.Points != null).GroupBy(a => (a.Relation, a.Incoming)))
+        {
+            var each = same.Select(a => (Most: Highest(a, c, around), a)).Select(m => (m.Most.Other, Points: (Int128)m.a.Points!.Value * m.Most.Value * Percent(m.a.Leanings) / 100_00)).Where(m => m.Points != 0).ToArray();
+            Int128 sum = 0;
+            foreach (var m in each) sum += m.Points;
+            if (sum != 0) parts.Add(new(same.Key.Incoming == true ? "relationFrom" : "relationTo", same.Key.Relation, (long)sum) { Other = each.MaxBy(m => Int128.Abs(m.Points)).Other });
         }
         Add("distance", "ticks", (Int128)(r.Distance ?? 0) * c.Ticks);
         if (r.Peers is int close && society != null)
@@ -397,7 +416,7 @@ internal sealed partial class Behavior
         ArgumentNullException.ThrowIfNull(o);
         ModuleCatalog.CheckId(o.OptionId, "optionId");
         Require(!(o.Ticks is < 0 or > MaxPoints), "Invalid ticks.");
-        return new(o.OptionId, Levels(o.Attributes, MaxSiteAttributes, MaxPoints, "attributes"), Names(o.Kinds, MaxHomeKinds, "kinds"), Names(o.Peers, 64, "peers"), o.Ticks ?? 0);
+        return new(o.OptionId, Levels(o.Attributes, MaxSiteAttributes, MaxPoints, "attributes"), Names(o.Kinds, MaxHomeKinds, "kinds"), Names(o.Peers, 64, "peers"), o.Ticks ?? 0) { Relations = Checked(o.Relations, o.OptionId) };
     }
 
     internal PlaceChoice ChoosePlace(PlaceQuery query, ActorIdentities ids, Social? society)
@@ -411,6 +430,10 @@ internal sealed partial class Behavior
         Require(query.SiteIds == null || query.Options == null, "Name sites or options, not both.");
         CheckPresent(who, ids);
         Candidate[] known;
+        // Only a rubric that asks about relations needs to know what's around.
+        bool relate = rubric.Relations != null;
+        var self = minds.GetValueOrDefault(who);
+        var seen = relate || query.Options == null ? self == null ? [] : Seen(self).ToDictionary(s => s.SiteId, StringComparer.Ordinal) : [];
         if (query.Options is { } options)
         {
             Require(options.Length <= MaxOptions, $"Up to {MaxOptions} options are allowed.");
@@ -419,12 +442,15 @@ internal sealed partial class Behavior
         }
         else
         {
-            var mind = minds.GetValueOrDefault(who) ?? throw new ArgumentException("Only an enrolled actor knows sites. Name the options.");
+            var mind = self ?? throw new ArgumentException("Only an enrolled actor knows sites. Name the options.");
             // An empty list leaves nothing to choose from. Only a missing one stands for every known site.
-            known = query.SiteIds is { Length: 0 } ? [] : [.. KnownPlaces(mind, Names(query.SiteIds, MaxSites, "sites"), society)];
+            known = query.SiteIds is { Length: 0 } ? [] : [.. KnownPlaces(mind, seen, Names(query.SiteIds, MaxSites, "sites"), relate, society)];
         }
+        var kinds = query.Options == null ? null : known.ToDictionary(k => k.Id, k => k.Kinds, StringComparer.Ordinal);
+        var around = new Surroundings(id => seen.TryGetValue(id, out var there) ? there.Tags : kinds?.GetValueOrDefault(id), rubric.Relations?.Any(r => r.Peers == true) == true && society != null
+            ? [.. society.KnownPeers(who).Where(p => society.RelationshipSignals(who, p, tick).Affinity > 0).Select(p => HomeFor(who, p)).OfType<string>()] : []);
 
-        var allowed = known.Where(k => Within(rubric, k)).ToArray();
+        var allowed = known.Where(k => Within(rubric, k, around)).ToArray();
         var state = characters.GetValueOrDefault(who);
         long? mark = null;
         int most = allowed.Length;
@@ -442,7 +468,7 @@ internal sealed partial class Behavior
         (string Id, long Score, List<PlaceReason> Parts)? pick = null;
         foreach (var place in order.Take(most))
         {
-            var parts = Parts(rubric, place, who, likings, society);
+            var parts = Parts(rubric, place, who, likings, around, society);
             var scored = (place.Id, Score: parts.Sum(p => p.Points), parts);
             looked.Add(scored);
             if (pick is not { } best || scored.Score > best.Score || scored.Score == best.Score && string.CompareOrdinal(scored.Id, best.Id) < 0) pick = scored;
@@ -459,8 +485,8 @@ internal sealed partial class Behavior
     private static PlaceReason[] Reasons(List<PlaceReason> chosen, List<(string Id, long Score, List<PlaceReason> Parts)> looked)
     {
         var total = looked.SelectMany(l => l.Parts).GroupBy(p => (p.Kind, p.Id)).ToDictionary(g => g.Key, g => g.Sum(p => p.Points));
-        var own = chosen.ToDictionary(p => (p.Kind, p.Id), p => p.Points);
-        return [.. total.Select(t => new PlaceReason(t.Key.Kind, t.Key.Id, own.GetValueOrDefault(t.Key) - (looked.Count == 1 ? 0 : t.Value / looked.Count)))
+        var own = chosen.ToDictionary(p => (p.Kind, p.Id));
+        return [.. total.Select(t => new PlaceReason(t.Key.Kind, t.Key.Id, (own.GetValueOrDefault(t.Key)?.Points ?? 0) - (looked.Count == 1 ? 0 : t.Value / looked.Count)) { Other = own.GetValueOrDefault(t.Key)?.Other })
             .Where(p => p.Kind != "chance" && p.Points > 0).OrderByDescending(p => p.Points).ThenBy(p => p.Kind, StringComparer.Ordinal)
             .ThenBy(p => p.Id, StringComparer.Ordinal).Take(3)];
     }

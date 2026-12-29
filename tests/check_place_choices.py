@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-OPS = ("defineRubric", "setCharacter", "reportHome", "characterStatus", "choosePlace")
+OPS = ("defineRubric", "setCharacter", "reportHome", "characterStatus", "choosePlace", "knownRelations")
 
 
 def blocks(guide, kind):
@@ -73,7 +73,7 @@ def main():
         from client import CLI, GameConnection
 
         behavior = next(m for m in json.loads(subprocess.check_output([dotnet, CLI, "modules"], text=True, encoding="utf-8"))["modules"] if m["id"] == "behavior")
-        assert behavior["placeChoiceVersion"] == 1 and all(op in behavior["operations"] for op in OPS)
+        assert behavior["placeChoiceVersion"] == 1 and behavior["placeRelationVersion"] == 1 and all(op in behavior["operations"] for op in OPS)
         guide = (root / "starter/place-choices.md").read_text(encoding="utf-8")
         check_example(root, GameConnection, guide)
         check_map(root, GameConnection)
