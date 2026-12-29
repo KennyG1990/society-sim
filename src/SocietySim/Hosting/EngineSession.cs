@@ -2151,7 +2151,8 @@ public sealed partial class EngineSession : IDisposable
         }
         var whereabouts = behavior?.WhereaboutsOf(request.MigrantIds?.Distinct(StringComparer.Ordinal) ?? []);
         bool applied = book.DispatchCaravan(request, identities!, ActiveDepSeq, CheckCaravanParticipantFree, CheckMigrantEligible,
-            economy, commerce, lifecycle, chronicle, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+            economy, commerce, lifecycle, chronicle, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount,
+            validatePendingLifecycle: events => ValidatePendingLifecycleWithCommunity(lifecycle, events));
         bool recorded = RecordApplied(
             applied, request.Tick, "network", "dispatchCaravan", eventId: request.EventId, actorId: request.LeaderId,
             siteId: request.FromSiteId, subjectId: request.ToSiteId, referenceId: request.CaravanId,
@@ -2182,7 +2183,8 @@ public sealed partial class EngineSession : IDisposable
         }
         var whereabouts = MigrantsNow(book, request.CaravanId);
         bool applied = book.ReportCaravanEvent(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
-            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount,
+            validatePendingLifecycle: events => ValidatePendingLifecycleWithCommunity(lifecycle, events));
         bool recorded = RecordApplied(
             applied,
             request.Tick, "network", "caravan_" + request.Kind, eventId: request.EventId,
@@ -2209,7 +2211,8 @@ public sealed partial class EngineSession : IDisposable
         }
         var whereabouts = MigrantsNow(book, request.CaravanId);
         bool applied = book.ArriveCaravan(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
-            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount,
+            validatePendingLifecycle: events => ValidatePendingLifecycleWithCommunity(lifecycle, events));
         bool recorded = RecordApplied(
             applied,
             request.Tick, "network", "arriveCaravan", eventId: request.EventId,

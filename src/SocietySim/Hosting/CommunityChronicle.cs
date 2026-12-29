@@ -202,6 +202,7 @@ internal sealed class CommunityChronicleBook
     private readonly HashSet<string> knownViewers = new(StringComparer.Ordinal);
 
     internal long LastTick { get; private set; }
+    internal bool HasFacts => ordered.Count > 0;
     internal bool IsDeceased(string actorId) => deceasedActors.Contains(actorId);
 
     private sealed record CursorToken(
@@ -328,7 +329,8 @@ internal sealed class CommunityChronicleBook
             else if (f.Kind == "leaveCommunity")
             {
                 bool viaFact = activeComm.Remove((f.CommunityId, f.ActorId!));
-                if (!viaFact && !WasLifecycleActiveOnTick(lifecycle, f.CommunityId, f.ActorId!, f.Tick))
+                if ((!viaFact && !WasLifecycleActiveOnTick(lifecycle, f.CommunityId, f.ActorId!, f.Tick)) ||
+                    (lifecycle != null && !CanCommunityFactOccurWithLifecycleOnTick(lifecycle, f.CommunityId, f.ActorId!, f.Tick)))
                     throw new InvalidDataException($"Invalid community departure for non-active actor '{f.ActorId}' in '{f.CommunityId}'.");
             }
         }
@@ -718,7 +720,8 @@ internal sealed class CommunityChronicleBook
                 string? curState = actorState.GetValueOrDefault((fact.CommunityId, fact.ActorId!));
                 if (curState is "departed" or "deceased")
                     throw new InvalidOperationException($"Actor '{fact.ActorId}' is not currently active in community '{fact.CommunityId}'.");
-                if (!restoring && curState != "active" && !IsCommunityMemberAt(fact.CommunityId, fact.ActorId!, fact.Tick, lifecycle))
+                if (!restoring && ((curState != "active" && !IsCommunityMemberAt(fact.CommunityId, fact.ActorId!, fact.Tick, lifecycle)) ||
+                                   HasLifecycleDepartedCommunity(lifecycle, fact.CommunityId, fact.ActorId!, fact.Tick)))
                     throw new InvalidOperationException($"Actor '{fact.ActorId}' is not currently active in community '{fact.CommunityId}'.");
                 actorState[(fact.CommunityId, fact.ActorId!)] = "departed";
                 break;
@@ -1025,27 +1028,153 @@ internal sealed class CommunityChronicleBook
         return latest;
     }
 
+    private static bool LifecycleTransitionChangesCommunity(
+        LifecycleEvent ev, string? prev, string? next, string communityId) =>
+        ev.Kind == "migrate" ||
+        (prev == communityId && next != communityId) ||
+        (ev.HomeSite != null && ev.HomeSite != communityId && ev.Kind is not ("seed" or "birth"));
+
     private bool IsCommunityMemberAt(string communityId, string actorId, long cutoffTick, LifecycleBook? lifecycle)
     {
-        string state = "none";
-        long stateTick = -1;
-        int stateSeq = -1;
+        var timeline = new List<(long Tick, int Layer, int Seq, bool IsLc, string Kind, string? HomeSite, string? PrevSite, string? NextSite)>();
+        var lastEntryLayerByTick = new Dictionary<long, int>();
+
+        if (lifecycle != null)
+        {
+            var lcEvents = lifecycle.EventsSnapshot();
+            string? lcSite = null;
+            long curLayerTick = -1;
+            int baseLayer = 0;
+
+            for (int i = 0; i < lcEvents.Length; i++)
+            {
+                var ev = lcEvents[i];
+                if (ev.Tick > cutoffTick) break;
+                if (ev.ActorId != actorId) continue;
+
+                string? prev = lcSite;
+                string? next = ev.HomeSite ?? prev;
+                lcSite = next;
+
+                if (ev.Tick != curLayerTick)
+                {
+                    curLayerTick = ev.Tick;
+                    baseLayer = 0;
+                }
+
+                bool relocOut = LifecycleTransitionChangesCommunity(ev, prev, next, communityId);
+                bool seedOrBirthReloc = ev.HomeSite != null && ev.HomeSite != communityId && ev.Kind is "seed" or "birth";
+                bool touchesComm = prev == communityId || next == communityId || relocOut || seedOrBirthReloc || ev.Kind == "death";
+
+                int layer;
+                if (ev.Kind == "death")
+                {
+                    layer = int.MaxValue - 1;
+                }
+                else if (relocOut)
+                {
+                    layer = baseLayer + 2;
+                    baseLayer += 3;
+                }
+                else
+                {
+                    layer = baseLayer;
+                    if (next == communityId)
+                        lastEntryLayerByTick[ev.Tick] = layer;
+                }
+
+                if (touchesComm)
+                    timeline.Add((ev.Tick, layer, i, true, ev.Kind, ev.HomeSite, prev, next));
+            }
+        }
+
         for (int i = 0; i < ordered.Count; i++)
         {
             var f = ordered[i];
             if (f.CommunityId != communityId || f.Tick > cutoffTick || f.ActorId != actorId)
                 continue;
-            if (f.Kind is not ("joinCommunity" or "leaveCommunity" or "death"))
+            if (f.Kind is not ("joinCommunity" or "leaveCommunity" or "death") || IsRetractedAt(f.EventId, cutoffTick))
                 continue;
-            if (f.Tick > stateTick || (f.Tick == stateTick && i > stateSeq))
+            int layer = f.Kind == "death"
+                ? int.MaxValue - 2
+                : lastEntryLayerByTick.GetValueOrDefault(f.Tick, 0) + 1;
+            timeline.Add((f.Tick, layer, i, false, f.Kind, null, null, null));
+        }
+
+        timeline.Sort(static (a, b) =>
+        {
+            int cmp = a.Tick.CompareTo(b.Tick);
+            if (cmp != 0) return cmp;
+            cmp = a.Layer.CompareTo(b.Layer);
+            return cmp != 0 ? cmp : a.Seq.CompareTo(b.Seq);
+        });
+
+        string state = "none";
+        foreach (var item in timeline)
+        {
+            if (state == "deceased") break;
+            if (!item.IsLc)
             {
-                stateTick = f.Tick;
-                stateSeq = i;
-                state = f.Kind == "joinCommunity" ? "active" : f.Kind == "leaveCommunity" ? "departed" : "deceased";
+                state = item.Kind switch
+                {
+                    "joinCommunity" => "active",
+                    "leaveCommunity" => "departed",
+                    "death" => "deceased",
+                    _ => state
+                };
+            }
+            else
+            {
+                bool inTarget = item.NextSite == communityId;
+                switch (item.Kind)
+                {
+                    case "seed":
+                    case "birth":
+                        if (inTarget) state = "active";
+                        else if (state == "active" && item.HomeSite != null) state = "departed";
+                        break;
+                    case "arrive":
+                        if (inTarget) state = "active";
+                        else if (state == "active" && item.HomeSite != null) state = "departed";
+                        break;
+                    case "stage":
+                    case "assignGuardian":
+                    case "handoffCare":
+                        if (item.PrevSite != item.NextSite)
+                        {
+                            if (inTarget) state = "active";
+                            else if (state == "active") state = "departed";
+                        }
+                        else if (state == "active" && !inTarget && item.HomeSite != null)
+                        {
+                            state = "departed";
+                        }
+                        break;
+                    case "migrate":
+                        if (state == "active") state = "departed";
+                        break;
+                    case "death":
+                        if (state == "active") state = "deceased";
+                        break;
+                }
             }
         }
-        if (state != "none") return state == "active";
-        return IsLifecycleActiveAt(lifecycle, communityId, actorId, cutoffTick);
+        return state == "active";
+    }
+
+    private long? EarliestJoinTick(string communityId, string actorId, long cutoffTick)
+    {
+        long? earliest = null;
+        foreach (var f in ordered)
+        {
+            if (f.CommunityId != communityId || f.ActorId != actorId || f.Tick > cutoffTick) continue;
+            if (f.Kind == "joinCommunity" && !IsRetractedAt(f.EventId, cutoffTick))
+            {
+                if (earliest == null || f.Tick < earliest.Value)
+                    earliest = f.Tick;
+            }
+        }
+        return earliest;
     }
 
     private static void ApplyLifecycleStep(LifecycleEvent ev, ref string lcStatus, ref string? lcSite)
@@ -1077,10 +1206,11 @@ internal sealed class CommunityChronicleBook
         }
     }
 
-    private static (string Status, string? Site, bool EverAtCommunity) LifecycleStateAt(
+    private (string Status, string? Site, bool EverAtCommunity) LifecycleStateAt(
         LifecycleBook? lifecycle, string communityId, string actorId, long cutoffTick)
     {
         if (lifecycle == null) return ("none", null, false);
+        long? earliestJoinTick = EarliestJoinTick(communityId, actorId, cutoffTick);
         var lcEvents = lifecycle.EventsSnapshot();
         string? lcSite = null;
         string lcStatus = "none";
@@ -1090,27 +1220,32 @@ internal sealed class CommunityChronicleBook
             if (ev.Tick > cutoffTick) break;
             if (ev.ActorId != actorId) continue;
             ApplyLifecycleStep(ev, ref lcStatus, ref lcSite);
-            if (lcSite == communityId) everAt = true;
+            if (lcSite == communityId ||
+                (earliestJoinTick is long jt &&
+                 (ev.Kind == "migrate" || (ev.HomeSite != null && ev.HomeSite != communityId)) &&
+                 (ev.Kind is "seed" or "birth" ? ev.Tick > jt : ev.Tick >= jt)))
+                everAt = true;
         }
         return (lcStatus, lcSite, everAt);
     }
 
-    private static bool IsLifecycleActiveAt(LifecycleBook? lifecycle, string communityId, string actorId, long cutoffTick)
+    private bool IsLifecycleActiveAt(LifecycleBook? lifecycle, string communityId, string actorId, long cutoffTick)
     {
         var (status, site, _) = LifecycleStateAt(lifecycle, communityId, actorId, cutoffTick);
         return status == "active" && site == communityId;
     }
 
-    private static bool HasLifecycleDepartedCommunity(LifecycleBook? lifecycle, string communityId, string actorId, long cutoffTick)
+    private bool HasLifecycleDepartedCommunity(LifecycleBook? lifecycle, string communityId, string actorId, long cutoffTick)
     {
         var (status, site, everAt) = LifecycleStateAt(lifecycle, communityId, actorId, cutoffTick);
         return status == "migrated" || (everAt && !(status == "active" && site == communityId));
     }
 
-    private static bool CanCommunityFactOccurWithLifecycleOnTick(
+    private bool CanCommunityFactOccurWithLifecycleOnTick(
         LifecycleBook? lifecycle, string communityId, string actorId, long tick)
     {
         if (lifecycle == null) return true;
+        long? earliestJoinTick = EarliestJoinTick(communityId, actorId, tick);
         var lcEvents = lifecycle.EventsSnapshot();
         string? lcSite = null;
         string lcStatus = "none";
@@ -1128,7 +1263,11 @@ internal sealed class CommunityChronicleBook
             if (ev.Tick == tick && IsOk())
                 okOnTick = true;
             ApplyLifecycleStep(ev, ref lcStatus, ref lcSite);
-            if (lcSite == communityId) everAt = true;
+            if (lcSite == communityId ||
+                (earliestJoinTick is long jt &&
+                 (ev.Kind == "migrate" || (ev.HomeSite != null && ev.HomeSite != communityId)) &&
+                 (ev.Kind is "seed" or "birth" ? ev.Tick > jt : ev.Tick >= jt)))
+                everAt = true;
             if (ev.Tick == tick && IsOk())
                 okOnTick = true;
         }
@@ -1480,13 +1619,24 @@ internal sealed class CommunityChronicleBook
 
     private List<TimelineItem> CollectCommunityTimeline(
         string communityId,
+        string audience,
+        string? viewerId,
         long asOfTick,
         LifecycleBook? lifecycle,
+        KnownThrough? through,
         Func<CommunityFact, bool> factFilter,
         Func<LifecycleEvent, bool> lcFilter)
     {
         var timeline = new List<TimelineItem>();
         var lastActorEntryLayer = new Dictionary<(string ActorId, long Tick), int>();
+        var commJoinedActors = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var f in ordered)
+        {
+            if (f.CommunityId == communityId && f.Tick <= asOfTick && f.ActorId != null &&
+                f.Kind == "joinCommunity" && !IsRetractedAt(f.EventId, asOfTick) &&
+                ResolveVisibilityBasis(audience, viewerId, f.Visibility, f.Witnesses!, f.EvidenceIds!, asOfTick, through) != null)
+                commJoinedActors.Add(f.ActorId);
+        }
         if (lifecycle != null)
         {
             var lcEvents = lifecycle.EventsSnapshot();
@@ -1499,7 +1649,11 @@ internal sealed class CommunityChronicleBook
                 string? prev = lcSite.GetValueOrDefault(ev.ActorId);
                 string? next = ev.HomeSite ?? prev;
                 lcSite[ev.ActorId] = next;
-                if (prev != communityId && next != communityId) continue;
+                bool relocOut = LifecycleTransitionChangesCommunity(ev, prev, next, communityId);
+                bool seedOrBirthReloc = ev.HomeSite != null && ev.HomeSite != communityId && ev.Kind is "seed" or "birth";
+                if (prev != communityId && next != communityId &&
+                    !(commJoinedActors.Contains(ev.ActorId) && (relocOut || seedOrBirthReloc || ev.Kind == "death")))
+                    continue;
 
                 int baseLayer = actorLayerState.TryGetValue(ev.ActorId, out var curState) && curState.Tick == ev.Tick
                     ? curState.BaseLayer
@@ -1509,7 +1663,7 @@ internal sealed class CommunityChronicleBook
                 {
                     layer = int.MaxValue - 1;
                 }
-                else if (ev.Kind == "migrate" || (prev == communityId && next != communityId))
+                else if (relocOut)
                 {
                     layer = baseLayer + 2;
                     actorLayerState[ev.ActorId] = (ev.Tick, baseLayer + 3);
@@ -1518,7 +1672,8 @@ internal sealed class CommunityChronicleBook
                 {
                     layer = baseLayer;
                     actorLayerState[ev.ActorId] = (ev.Tick, baseLayer);
-                    lastActorEntryLayer[(ev.ActorId, ev.Tick)] = layer;
+                    if (next == communityId)
+                        lastActorEntryLayer[(ev.ActorId, ev.Tick)] = layer;
                 }
                 if (lcFilter(ev))
                     timeline.Add(new(ev.Tick, layer, i, null, ev, prev, next));
@@ -1575,8 +1730,11 @@ internal sealed class CommunityChronicleBook
 
         var timeline = CollectCommunityTimeline(
             communityId,
+            audience,
+            viewerId,
             asOfTick,
             lifecycle,
+            through,
             static f => f.Kind is not ("setAccess" or "retract"),
             static _ => true);
 
@@ -1627,24 +1785,52 @@ internal sealed class CommunityChronicleBook
             {
                 if (!seenIds.Add(eventId)) continue;
                 bool inTarget = entry.NextSite == communityId;
+                bool wasAtTarget = entry.PrevSite == communityId;
+                if (!inTarget && !wasAtTarget && !map.ContainsKey(lc.ActorId))
+                    continue;
+                if (lc.Kind == "death")
+                {
+                    if (!map.TryGetValue(lc.ActorId, out var curSt))
+                    {
+                        if (!inTarget && !wasAtTarget) continue;
+                        curSt = Get(lc.ActorId);
+                    }
+                    if (curSt.Status is "departed" or "unknown" && !inTarget && !wasAtTarget) continue;
+                    if (curSt.Status == "departed") continue;
+                    curSt.LastStageBeforeDeath = curSt.Stage;
+                    curSt.Status = "deceased";
+                    curSt.DeathTick ??= lc.Tick;
+                    curSt.DeathEventId ??= lc.EventId;
+                    curSt.DeathSummary ??= lc.Reason ?? $"{lc.ActorId} died (confirmed).";
+                    continue;
+                }
                 var st = Get(lc.ActorId);
                 switch (lc.Kind)
                 {
                     case "seed":
                     case "birth":
-                        st.Status = "active";
-                        st.Stage = lc.Stage ?? (lc.Kind == "birth" ? "infant" : "adult");
-                        st.LastStageBeforeDeath = st.Stage;
+                        if (inTarget)
+                        {
+                            st.Status = "active";
+                            st.Stage = lc.Stage ?? (lc.Kind == "birth" ? "infant" : "adult");
+                            st.LastStageBeforeDeath = st.Stage;
+                        }
+                        else if (st.Status == "active" && lc.HomeSite != null)
+                        {
+                            st.Status = "departed";
+                        }
                         break;
                     case "arrive":
                         if (st.Status == "deceased") break;
                         st.Status = inTarget ? "active" : "departed";
-                        if (lc.Stage != null) { st.Stage = lc.Stage; st.LastStageBeforeDeath = lc.Stage; }
+                        if (inTarget && lc.Stage != null) { st.Stage = lc.Stage; st.LastStageBeforeDeath = lc.Stage; }
                         break;
                     case "stage":
                         if (st.Status == "deceased") break;
                         if (entry.PrevSite != entry.NextSite)
                             st.Status = inTarget ? "active" : "departed";
+                        else if (!inTarget && st.Status == "active" && lc.HomeSite != null)
+                            st.Status = "departed";
                         if (inTarget && lc.Stage != null) { st.Stage = lc.Stage; st.LastStageBeforeDeath = lc.Stage; }
                         break;
                     case "assignGuardian":
@@ -1652,20 +1838,14 @@ internal sealed class CommunityChronicleBook
                         if (st.Status == "deceased") break;
                         if (entry.PrevSite != entry.NextSite)
                             st.Status = inTarget ? "active" : "departed";
+                        else if (!inTarget && st.Status == "active" && lc.HomeSite != null)
+                            st.Status = "departed";
                         if (inTarget && lc.Stage != null) { st.Stage = lc.Stage; st.LastStageBeforeDeath = lc.Stage; }
                         if (lc.GuardianId != null && inTarget) _ = Get(lc.GuardianId);
                         break;
                     case "migrate":
                         if (st.Status == "deceased") break;
                         st.Status = "departed";
-                        break;
-                    case "death":
-                        if (st.Status == "departed") break;
-                        st.LastStageBeforeDeath = st.Stage;
-                        st.Status = "deceased";
-                        st.DeathTick ??= lc.Tick;
-                        st.DeathEventId ??= lc.EventId;
-                        st.DeathSummary ??= lc.Reason ?? $"{lc.ActorId} died (confirmed).";
                         break;
                 }
             }
@@ -1685,14 +1865,18 @@ internal sealed class CommunityChronicleBook
     {
         var events = CollectCommunityTimeline(
             communityId,
+            audience,
+            viewerId,
             asOfTick,
             lifecycle,
-            static f => f.Kind is "parent" or "partner" or "guardian" or "death",
+            through,
+            static f => f.Kind is "joinCommunity" or "leaveCommunity" or "parent" or "partner" or "guardian" or "death",
             static ev => ev.Kind is "seed" or "birth" or "arrive" or "stage" or "assignGuardian" or "handoffCare" or "migrate" or "death");
 
         List<FamilyLinkView> result = [];
         var activePartners = new Dictionary<string, int>(StringComparer.Ordinal);
         var activeGuardians = new Dictionary<string, int>(StringComparer.Ordinal);
+        var actorCommStatus = new Dictionary<string, string>(StringComparer.Ordinal);
         var seenEventIds = new HashSet<string>(StringComparer.Ordinal);
 
         void CloseLink(int idx, long tick)
@@ -1730,8 +1914,19 @@ internal sealed class CommunityChronicleBook
                 string? basis = ResolveVisibilityBasis(audience, viewerId, f.Visibility, f.Witnesses!, f.EvidenceIds!, asOfTick, through);
                 if (basis == null) continue;
                 if (!seenEventIds.Add(eventId)) continue;
+                if (f.Kind == "joinCommunity")
+                {
+                    actorCommStatus[f.ActorId!] = "active";
+                    continue;
+                }
+                if (f.Kind == "leaveCommunity")
+                {
+                    actorCommStatus[f.ActorId!] = "departed";
+                    continue;
+                }
                 if (f.Kind == "death")
                 {
+                    actorCommStatus[f.ActorId!] = "deceased";
                     CloseAllForActor(f.ActorId!, f.Tick);
                     continue;
                 }
@@ -1781,10 +1976,41 @@ internal sealed class CommunityChronicleBook
             else if (item.Lc is { } lc)
             {
                 if (!seenEventIds.Add(eventId)) continue;
+                bool inTarget = item.NextSite == communityId;
+                bool wasAtTarget = item.PrevSite == communityId;
                 if (lc.Kind is "death")
                 {
+                    string curCommStatus = actorCommStatus.GetValueOrDefault(lc.ActorId, "unknown");
+                    if (curCommStatus == "departed" || (!inTarget && !wasAtTarget && curCommStatus != "active"))
+                        continue;
+                    actorCommStatus[lc.ActorId] = "deceased";
                     CloseAllForActor(lc.ActorId, lc.Tick);
                     continue;
+                }
+                switch (lc.Kind)
+                {
+                    case "seed":
+                    case "birth":
+                        if (inTarget) actorCommStatus[lc.ActorId] = "active";
+                        else if (actorCommStatus.GetValueOrDefault(lc.ActorId) == "active" && lc.HomeSite != null)
+                            actorCommStatus[lc.ActorId] = "departed";
+                        break;
+                    case "arrive":
+                        if (inTarget) actorCommStatus[lc.ActorId] = "active";
+                        else if (wasAtTarget || (actorCommStatus.GetValueOrDefault(lc.ActorId) == "active" && lc.HomeSite != null))
+                            actorCommStatus[lc.ActorId] = "departed";
+                        break;
+                    case "stage":
+                    case "assignGuardian":
+                    case "handoffCare":
+                        if (item.PrevSite != item.NextSite)
+                            actorCommStatus[lc.ActorId] = inTarget ? "active" : "departed";
+                        else if (!inTarget && actorCommStatus.GetValueOrDefault(lc.ActorId) == "active" && lc.HomeSite != null)
+                            actorCommStatus[lc.ActorId] = "departed";
+                        break;
+                    case "migrate":
+                        actorCommStatus[lc.ActorId] = "departed";
+                        break;
                 }
                 string basis = audience == "world" ? "world" : "public";
                 if (lc.Kind is "migrate") continue;
@@ -1910,8 +2136,11 @@ internal sealed class CommunityChronicleBook
 
         var timeline = CollectCommunityTimeline(
             query.CommunityId,
+            query.Audience,
+            query.ViewerId,
             asOf,
             lifecycle,
+            through,
             static f => f.Kind is "joinCommunity" or "leaveCommunity" or "death" or "setStage" or "setOccupation",
             static _ => true);
 
@@ -1989,27 +2218,29 @@ internal sealed class CommunityChronicleBook
                     case "seed":
                         if (entry.NextSite == query.CommunityId)
                             Enter(lc.ActorId, "seed", lc.Tick, lc.Stage ?? "adult", null);
+                        else if (lc.HomeSite != null)
+                            Exit(lc.ActorId, isDeath: false, lc.Tick);
                         break;
                     case "birth":
                         if (entry.NextSite == query.CommunityId)
                             Enter(lc.ActorId, "birth", lc.Tick, lc.Stage ?? "infant", null);
+                        else if (lc.HomeSite != null)
+                            Exit(lc.ActorId, isDeath: false, lc.Tick);
                         break;
                     case "arrive":
                         if (entry.NextSite == query.CommunityId)
                             Enter(lc.ActorId, "arrival", lc.Tick, lc.Stage, null);
-                        else if (entry.PrevSite == query.CommunityId)
+                        else if (entry.PrevSite == query.CommunityId || lc.HomeSite != null)
                             Exit(lc.ActorId, isDeath: false, lc.Tick);
                         break;
                     case "stage":
                     case "assignGuardian":
                     case "handoffCare":
-                        if (entry.PrevSite != entry.NextSite)
-                        {
-                            if (entry.NextSite == query.CommunityId)
-                                Enter(lc.ActorId, "arrival", lc.Tick, lc.Stage, null);
-                            else if (entry.PrevSite == query.CommunityId)
-                                Exit(lc.ActorId, isDeath: false, lc.Tick);
-                        }
+                        if (entry.NextSite == query.CommunityId && entry.PrevSite != entry.NextSite)
+                            Enter(lc.ActorId, "arrival", lc.Tick, lc.Stage, null);
+                        else if (entry.NextSite != query.CommunityId &&
+                                 (entry.PrevSite == query.CommunityId || lc.HomeSite != null))
+                            Exit(lc.ActorId, isDeath: false, lc.Tick);
                         if (entry.NextSite == query.CommunityId && lc.Stage != null)
                             stageMap[lc.ActorId] = lc.Stage;
                         break;

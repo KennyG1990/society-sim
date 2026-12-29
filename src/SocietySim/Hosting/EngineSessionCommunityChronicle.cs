@@ -9,6 +9,46 @@ public sealed partial class EngineSession
         return (ids, lc);
     }
 
+    private bool IsCommunityChronicleDeceased(string aid) =>
+        chronicle?.Community.IsDeceased(aid) == true ||
+        (chronicle == null && image.Chronicle?.Community?.Facts.Any(f => f.Kind == "death" && f.ActorId == aid) == true);
+
+    private void ValidatePendingLifecycleWithCommunity(
+        LifecycleBook? book,
+        IEnumerable<LifecycleEvent> pendingEvents,
+        Func<string, bool>? hasBlockingCommitments = null,
+        Func<string, bool>? hasWorkBlockers = null)
+    {
+        if (book == null) return;
+        var communityBook = chronicle?.Community;
+        if (communityBook == null && image.Chronicle?.Community != null)
+        {
+            communityBook = new CommunityChronicleBook();
+            communityBook.RestoreFrom(image.Chronicle.Community);
+        }
+        if (communityBook == null || !communityBook.HasFacts) return;
+
+        LifecycleBook? candidateLc = null;
+        foreach (var ev in pendingEvents)
+        {
+            if (book.HasEvent(ev.EventId)) continue;
+            if (IsCommunityChronicleDeceased(ev.ActorId))
+                throw new InvalidOperationException($"Death was already recorded for actor '{ev.ActorId}' in community chronicle.");
+            if (ev.GuardianId != null && IsCommunityChronicleDeceased(ev.GuardianId))
+                throw new InvalidOperationException($"Death was already recorded for actor '{ev.GuardianId}' in community chronicle.");
+            candidateLc ??= book.Capture() is { } lcImg
+                ? LifecycleBook.Restore(lcImg, identities!)
+                : new LifecycleBook();
+            candidateLc.Record(ev, identities!, hasBlockingCommitments ?? (_ => false),
+                hasWorkBlockers: hasWorkBlockers);
+        }
+        if (candidateLc != null)
+        {
+            try { communityBook.ValidateWithLifecycle(candidateLc); }
+            catch (InvalidDataException ex) { throw new InvalidOperationException(ex.Message, ex); }
+        }
+    }
+
     public bool RecordCommunityFact(CommunityFact fact)
     {
         ArgumentNullException.ThrowIfNull(fact);

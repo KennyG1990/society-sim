@@ -49,6 +49,7 @@ internal static class CommunityChronicleContract
         Round2ChallengerRegressions(directory);
         Round3ChallengerRegressions(directory);
         Round4ChallengerRegressions(directory);
+        LifecycleDepartureRevokesAccessAndBackdatedLifecycleRejected(directory);
         Console.WriteLine("PASS: #684 community chronicle projections, epistemic boundaries, lifecycle/census reconciliation, legacy upgrade, and tamper checks");
     }
 
@@ -1115,6 +1116,348 @@ internal static class CommunityChronicleContract
         using (var s = EngineSession.Connect(manifest, slot))
         {
             CheckViews(s, "reopened");
+        }
+    }
+
+    private static void LifecycleDepartureRevokesAccessAndBackdatedLifecycleRejected(string directory)
+    {
+        var manifest = WorldManifest("codex-p1-w");
+
+        // P1-1: joinCommunity followed by lifecycle migrate / relocation / death must immediately revoke implicit member access,
+        // including backdated queries and reused cursors.
+        using (var s = EngineSession.Connect(manifest, Path.Combine(directory, "p1-access.sim")))
+        {
+            foreach (string id in new[] { "a", "a2", "b", "b2", "c", "watcher" })
+                s.BindActor(new(id, id, "person", Capabilities: ["witness"]));
+
+            s.RecordLifecycle(new("lc-sa", 1, "a", "seed", HomeSite: "oak"));
+            s.RecordLifecycle(new("lc-sa2", 1, "a2", "seed")); // HomeSite intentionally null
+            s.RecordLifecycle(new("lc-sb", 1, "b", "seed", HomeSite: "oak"));
+            s.RecordLifecycle(new("lc-sb2", 1, "b2", "seed", HomeSite: "elm"));
+            s.RecordLifecycle(new("lc-sc", 1, "c", "seed"));
+            s.RecordLifecycle(new("lc-sw", 1, "watcher", "seed", HomeSite: "oak"));
+
+            s.RecordCommunityFact(new("cf-ja", 1, "oak", "joinCommunity", ActorId: "a", Outcome: "seed"));
+            s.RecordCommunityFact(new("cf-ja2", 1, "oak", "joinCommunity", ActorId: "a2", Outcome: "seed"));
+            s.RecordCommunityFact(new("cf-jb", 1, "oak", "joinCommunity", ActorId: "b", Outcome: "seed"));
+            s.RecordCommunityFact(new("cf-jc", 1, "oak", "joinCommunity", ActorId: "c", Outcome: "seed"));
+            s.RecordCommunityFact(new("cf-jw", 1, "oak", "joinCommunity", ActorId: "watcher", Outcome: "seed"));
+            s.RecordCommunityFact(new("cf-jb2", 2, "oak", "joinCommunity", ActorId: "b2", Outcome: "arrival"));
+
+            s.RecordCommunityFact(new("cf-sec", 2, "oak", "event", ActorId: "watcher", TargetId: "well", Outcome: "cracked",
+                Visibility: "witnessed", Witnesses: ["a", "a2", "b", "b2", "c", "watcher"]));
+
+            var aCursor = s.CommunityHistory(new("codex-p1-w", "oak", "authorized", "a", Limit: 1)).NextCursor;
+            var a2Cursor = s.CommunityHistory(new("codex-p1-w", "oak", "authorized", "a2", Limit: 1)).NextCursor;
+            Require(aCursor != null && a2Cursor != null, "Expected cursors while active members.");
+
+            // Migrate both "a" (with HomeSite) and "a2" (seeded without HomeSite) at tick 5.
+            s.RecordLifecycle(new("lc-ma", 5, "a", "migrate", HomeSite: "oak"));
+            s.RecordLifecycle(new("lc-ma2", 5, "a2", "migrate"));
+
+            foreach (string dep in new[] { "a", "a2" })
+            {
+                string? cur = dep == "a" ? aCursor : a2Cursor;
+                Require(s.CommunityHistory(new("codex-p1-w", "oak", "authorized", dep)) is { Authorized: false, DeniedReason: "unauthorized_viewer" },
+                    $"Migrated actor '{dep}' retained authorized history access.");
+                Require(s.CommunityHistory(new("codex-p1-w", "oak", "authorized", dep, AsOfTick: 2)) is { Authorized: false, DeniedReason: "unauthorized_viewer" },
+                    $"Migrated actor '{dep}' retained backdated history access.");
+                Require(s.CommunityHistory(new("codex-p1-w", "oak", "authorized", dep, Limit: 1, Cursor: cur)) is { Authorized: false, DeniedReason: "unauthorized_viewer" },
+                    $"Migrated actor '{dep}' reused cursor after departure.");
+                Require(s.CommunityFamilies(new("codex-p1-w", "oak", "authorized", dep)) is { Authorized: false, DeniedReason: "unauthorized_viewer" },
+                    $"Migrated actor '{dep}' retained Families access.");
+                Require(s.CommunityCensus(new("codex-p1-w", "oak", "authorized", dep)) is { Authorized: false, DeniedReason: "unauthorized_viewer" },
+                    $"Migrated actor '{dep}' retained Census access.");
+                Require(s.CommunityMemorials(new("codex-p1-w", "oak", "authorized", dep)) is { Authorized: false, DeniedReason: "unauthorized_viewer" },
+                    $"Migrated actor '{dep}' retained Memorials access.");
+            }
+
+            // Relocation via stage to "elm" immediately revokes implicit access in "oak" (both from oak and when PrevSite==NextSite==elm).
+            s.RecordLifecycle(new("lc-mvb", 5, "b", "stage", Stage: "elder", HomeSite: "elm"));
+            s.RecordLifecycle(new("lc-mvb2", 5, "b2", "stage", Stage: "elder", HomeSite: "elm"));
+            foreach (string rel in new[] { "b", "b2" })
+            {
+                Require(s.CommunityHistory(new("codex-p1-w", "oak", "authorized", rel)) is { Authorized: false, DeniedReason: "unauthorized_viewer" },
+                    $"Relocated actor '{rel}' retained access.");
+                Require(s.CommunityHistory(new("codex-p1-w", "oak", "authorized", rel, AsOfTick: 2)) is { Authorized: false, DeniedReason: "unauthorized_viewer" },
+                    $"Relocated actor '{rel}' retained backdated access.");
+            }
+
+            // Lifecycle death immediately revokes implicit access in "oak" and leaves memorial for "c".
+            s.RecordLifecycle(new("lc-dc", 5, "c", "death"));
+            Require(s.CommunityHistory(new("codex-p1-w", "oak", "authorized", "c")) is { Authorized: false, DeniedReason: "unauthorized_viewer" },
+                "Deceased actor retained access.");
+            Require(s.CommunityHistory(new("codex-p1-w", "oak", "authorized", "c", AsOfTick: 2)) is { Authorized: false, DeniedReason: "unauthorized_viewer" },
+                "Deceased actor retained backdated access.");
+
+            var wCen = s.CommunityCensus(new("codex-p1-w", "oak", "authorized", "watcher"));
+            Require(wCen.Reconciled && wCen.Closing == 1 && wCen.Departures == 4 && wCen.Deaths == 1,
+                $"Unexpected P1-1 census: O={wCen.Opening} D={wCen.Deaths} Dep={wCen.Departures} C={wCen.Closing}");
+            Require(s.CommunityMemorials(new("codex-p1-w", "oak", "authorized", "watcher")).Memorials.Select(m => m.ActorId).SequenceEqual(["c"]),
+                "Expected memorial only for deceased actor c.");
+        }
+
+        // P1-2: With only ["identity", "chronicle"] enabled (and when chronicle is parked), backdated lifecycle departure/death/relocation
+        // that invalidates future community facts is rejected live before mutating lifecycle state, so Save() always reopens cleanly.
+        string p12Slot = Path.Combine(directory, "p1-backdated-lc.sim");
+        var minManifest = new HostManifest(1, "p12-w", ["actorIds"], ["identity", "chronicle"])
+        {
+            RequiresCapabilities = new() { ["communityChronicle"] = 1 }
+        };
+        var parkedManifest = new HostManifest(1, "p12-w", ["actorIds"], ["identity"]);
+        using (var s = EngineSession.Connect(minManifest, p12Slot))
+        {
+            s.BindActor(new("x", "x", "person"));
+            s.RecordLifecycle(new("lc-sx", 1, "x", "seed", HomeSite: "oak"));
+            s.RecordCommunityFact(new("cf-occ", 10, "oak", "setOccupation", ActorId: "x", Occupation: "smith"));
+
+            Reject<InvalidOperationException>(() => s.RecordLifecycle(new("lc-dx", 5, "x", "death", HomeSite: "oak")),
+                "conflicts with prior lifecycle death");
+            Reject<InvalidOperationException>(() => s.RecordLifecycle(new("lc-mx", 5, "x", "migrate", HomeSite: "oak")),
+                "conflicts with lifecycle departure");
+            Reject<InvalidOperationException>(() => s.RecordLifecycle(new("lc-stx", 5, "x", "stage", Stage: "elder", HomeSite: "elm")),
+                "conflicts with lifecycle departure");
+
+            s.Save();
+        }
+        using (var s = EngineSession.Connect(minManifest, p12Slot))
+        {
+            var cen = s.CommunityCensus(new("p12-w", "oak", "world"));
+            Require(cen.Closing == 1 && cen.ByOccupation.Single() == new CensusCountBucket("smith", 1),
+                "Rejected lifecycle transitions corrupted saved community state.");
+
+            // Disabling (parking) chronicle must still guard against backdated lifecycle transitions before Save.
+            s.Configure(parkedManifest);
+            Reject<InvalidOperationException>(() => s.RecordLifecycle(new("lc-dx-parked", 5, "x", "death", HomeSite: "oak")),
+                "conflicts with prior lifecycle death");
+            s.Save();
+        }
+        using (var s = EngineSession.Connect(minManifest, p12Slot))
+        {
+            var cen = s.CommunityCensus(new("p12-w", "oak", "world"));
+            Require(cen.Closing == 1 && cen.ByOccupation.Single() == new CensusCountBucket("smith", 1),
+                "Re-enabled checkpoint failed clean reopen after parked lifecycle rejection.");
+        }
+
+        // Blocker 1: Same-site stage progression (HomeSite: oak or null) and handoffCare must NOT count as departures in Census.
+        using (var s = EngineSession.Connect(WorldManifest("b1-w"), Path.Combine(directory, "b1-same-site-census.sim")))
+        {
+            foreach (string id in new[] { "s1", "s2", "g1", "g2", "kid" })
+                s.BindActor(new(id, id, "person"));
+            s.RecordLifecycle(new("lc-s1", 1, "s1", "seed", Stage: "adult", HomeSite: "oak"));
+            s.RecordLifecycle(new("lc-s2", 1, "s2", "seed", Stage: "adult", HomeSite: "oak"));
+            s.RecordLifecycle(new("lc-g1", 1, "g1", "seed", Stage: "adult", HomeSite: "oak"));
+            s.RecordLifecycle(new("lc-g2", 1, "g2", "seed", Stage: "adult", HomeSite: "oak"));
+            s.RecordLifecycle(new("lc-kid", 2, "kid", "birth", Stage: "infant", GuardianId: "g1", HomeSite: "oak", NeedsCare: true, CanWork: false));
+
+            s.RecordLifecycle(new("lc-st1", 5, "s1", "stage", Stage: "elder")); // HomeSite null
+            s.RecordLifecycle(new("lc-st2", 5, "s2", "stage", Stage: "elder", HomeSite: "oak"));
+            s.RecordLifecycle(new("lc-hc", 5, "kid", "handoffCare", GuardianId: "g2", HomeSite: "oak"));
+            s.RecordCommunityFact(new("cf-ds2", 5, "oak", "death", ActorId: "s2", Outcome: "confirmed"));
+
+            var cen = s.CommunityCensus(new("b1-w", "oak", "world", PeriodStart: 3, AsOfTick: 5));
+            Require(cen.Reconciled && cen.Opening == 5 && cen.Departures == 0 && cen.Deaths == 1 && cen.Closing == 4 &&
+                    cen.ByStage.Single(b => b.Key == "elder").Count == 1,
+                $"Same-site stage/handoffCare miscounted Census: O={cen.Opening} Dep={cen.Departures} D={cen.Deaths} C={cen.Closing}");
+            Require(s.CommunityMemorials(new("b1-w", "oak", "world")).Memorials.Single().ActorId == "s2",
+                "s2 same-site stage + cf.death lost memorial.");
+        }
+
+        // Blocker 2: Witnessed-only joinCommunity + later out-of-site lifecycle event must NOT leak actor or hidden closure into public/non-witness Families.
+        using (var s = EngineSession.Connect(WorldManifest("b2-w"), Path.Combine(directory, "b2-vis-leak.sim")))
+        {
+            foreach (string id in new[] { "secret-m", "ext-p", "watcher" })
+                s.BindActor(new(id, id, "person", Capabilities: ["witness"]));
+            s.RecordLifecycle(new("lc-sm", 1, "secret-m", "seed", HomeSite: "elm"));
+            s.RecordLifecycle(new("lc-ep", 1, "ext-p", "seed", HomeSite: "elm"));
+            s.RecordLifecycle(new("lc-sw", 1, "watcher", "seed", HomeSite: "oak"));
+            s.RecordCommunityFact(new("cf-jsm", 2, "oak", "joinCommunity", ActorId: "secret-m", Outcome: "arrival",
+                Visibility: "witnessed", Witnesses: ["secret-m"]));
+            s.RecordCommunityFact(new("cf-part-ep", 3, "oak", "partner", ActorId: "ext-p", RelatedActorId: "watcher", Outcome: "begin"));
+            s.RecordCommunityFact(new("cf-jep", 3, "oak", "joinCommunity", ActorId: "ext-p", Outcome: "arrival",
+                Visibility: "witnessed", Witnesses: ["ext-p"]));
+            s.RecordLifecycle(new("lc-msm", 5, "secret-m", "migrate", HomeSite: "elm"));
+            s.RecordLifecycle(new("lc-dep", 5, "ext-p", "death", HomeSite: "elm"));
+
+            var pubFam = s.CommunityFamilies(new("b2-w", "oak", "public"));
+            var watFam = s.CommunityFamilies(new("b2-w", "oak", "authorized", "watcher"));
+            Require(pubFam.Members.All(m => m.ActorId != "secret-m"),
+                "Witnessed-only joinCommunity leaked into public CommunityFamilies via lc.migrate.");
+            Require(watFam.Members.All(m => m.ActorId != "secret-m"),
+                "Witnessed-only joinCommunity leaked to non-witness watcher via lc.migrate.");
+            Require(pubFam.Members.Single(m => m.ActorId == "ext-p") is { Status: "unknown", Partners: [{ Active: true, EndedTick: null }] },
+                "Witnessed-only joinCommunity leaked out-of-site lc.death partner closure into public view.");
+            var wldFam = s.CommunityFamilies(new("b2-w", "oak", "world"));
+            Require(wldFam.Members.Any(m => m.ActorId == "secret-m" && m.Status == "departed"),
+                "World view lost secret-m departure.");
+            Require(wldFam.Members.Single(m => m.ActorId == "ext-p") is { Status: "deceased", Partners: [{ Active: false, EndedTick: 5 }] },
+                "World view missed ext-p closure.");
+        }
+
+        // Blocker 3: DispatchCaravan (with active OR parked chronicle) rejects migrant lifecycle transitions that conflict with community facts.
+        string b3Slot = Path.Combine(directory, "b3-caravan-p12.sim");
+        var netMin = new HostManifest(1, "b3-w", ["actorIds"], ["identity", "network", "chronicle"])
+        {
+            RequiresCapabilities = new() { ["communityChronicle"] = 1 }
+        };
+        var netParked = new HostManifest(1, "b3-w", ["actorIds"], ["identity", "network"]);
+        using (var s = EngineSession.Connect(netMin, b3Slot))
+        {
+            foreach (string id in new[] { "leader", "x", "y" })
+                s.BindActor(new(id, id, "person"));
+            s.DefineSettlement(new("set-oak", 0, "oak"));
+            s.DefineSettlement(new("set-elm", 0, "elm"));
+            s.DefineRoute(new("rt-1", 0, "road", "oak", "elm", 5, 5));
+            s.RecordLifecycle(new("lc-l", 1, "leader", "seed", HomeSite: "oak"));
+            s.RecordLifecycle(new("lc-x", 1, "x", "seed", HomeSite: "oak"));
+            s.RecordLifecycle(new("lc-y", 1, "y", "seed", HomeSite: "oak"));
+
+            s.RecordCommunityFact(new("cf-dy", 4, "oak", "death", ActorId: "y", Outcome: "confirmed"));
+            s.RecordCommunityFact(new("cf-occ-x", 10, "oak", "setOccupation", ActorId: "x", Occupation: "smith"));
+            Reject<InvalidOperationException>(() => s.DispatchCaravan(
+                new("dc-y", 5, "c-y", "road", "oak", "elm", "leader", MigrantIds: ["y"])),
+                "community chronicle");
+            Reject<InvalidOperationException>(() => s.DispatchCaravan(
+                new("dc-x", 5, "c-x", "road", "oak", "elm", "leader", MigrantIds: ["x"])),
+                "conflicts with lifecycle departure");
+            Require(s.NetworkStatus().Caravans.Length == 0, "Failed DispatchCaravan mutated caravan state.");
+
+            s.Save();
+        }
+        using (var s = EngineSession.Connect(netMin, b3Slot))
+        {
+            s.Configure(netParked);
+            Reject<InvalidOperationException>(() => s.DispatchCaravan(
+                new("dc-x-p", 5, "c-x-p", "road", "oak", "elm", "leader", MigrantIds: ["x"])),
+                "conflicts with lifecycle departure");
+            s.Save();
+        }
+        using (var s = EngineSession.Connect(netMin, b3Slot))
+        {
+            var cen = s.CommunityCensus(new("b3-w", "oak", "world"));
+            Require(cen.Closing == 2 && cen.Deaths == 1 && cen.ByOccupation.Single(b => b.Key == "smith").Count == 1,
+                "Re-opened checkpoint after caravan rejection lost community state.");
+        }
+
+        // Minor 1 & 3 + Round 2 Blockers 1 & 2: HomeSite:null preservation, strictly later lc.seed across all views, BuildFamilyLinks departed guard, and leaveCommunity post-departure rejection.
+        using (var s = EngineSession.Connect(WorldManifest("m13-w"), Path.Combine(directory, "m13-everat.sim")))
+        {
+            s.BindActor(new("u", "u", "person"));
+            s.BindActor(new("u2", "u2", "person"));
+            s.RecordLifecycle(new("lc-su", 1, "u", "seed", HomeSite: "elm"));
+            s.RecordLifecycle(new("lc-su2", 1, "u2", "seed", HomeSite: "elm"));
+            s.RecordCommunityFact(new("cf-ju", 2, "oak", "joinCommunity", ActorId: "u", Outcome: "arrival"));
+            s.RecordCommunityFact(new("cf-ju2", 2, "oak", "joinCommunity", ActorId: "u2", Outcome: "arrival"));
+
+            // R2-B1: Non-relocating HomeSite:null stage keeps u active across History/Families/Census and allows subsequent setOccupation;
+            // reverse ordering allows stage(HomeSite:null) at tick 5 when cf.setOccupation@6 already exists!
+            s.RecordLifecycle(new("lc-st-null", 5, "u", "stage", Stage: "elder"));
+            Require(s.CommunityHistory(new("m13-w", "oak", "authorized", "u")).Authorized, "HomeSite:null stage wrongly revoked u access.");
+            Require(s.CommunityCensus(new("m13-w", "oak", "world")) is { Reconciled: true, Closing: 2, Departures: 0 }, "HomeSite:null stage wrongly departed u in Census.");
+            Require(s.RecordCommunityFact(new("cf-occ-u-ok", 6, "oak", "setOccupation", ActorId: "u", Occupation: "smith")), "HomeSite:null stage wrongly blocked setOccupation.");
+
+            s.RecordCommunityFact(new("cf-occ-u2-pre", 8, "oak", "setOccupation", ActorId: "u2", Occupation: "baker"));
+            s.RecordLifecycle(new("lc-mvu", 7, "u", "stage", Stage: "elder", HomeSite: "elm"));
+            Reject<InvalidOperationException>(() => s.RecordCommunityFact(new("cf-occ-u-elm", 9, "oak", "setOccupation", ActorId: "u", Occupation: "tanner")),
+                "departed");
+
+            s.Save();
+        }
+        using (var s = EngineSession.Connect(WorldManifest("m13-rev"), Path.Combine(directory, "m13-homesite-null-rev.sim")))
+        {
+            s.BindActor(new("u2", "u2", "person"));
+            s.RecordLifecycle(new("lc-su2r", 1, "u2", "seed", HomeSite: "elm"));
+            s.RecordCommunityFact(new("cf-ju2r", 2, "oak", "joinCommunity", ActorId: "u2", Outcome: "arrival"));
+            s.RecordCommunityFact(new("cf-occ-u2r", 6, "oak", "setOccupation", ActorId: "u2", Occupation: "baker"));
+            s.RecordLifecycle(new("lc-st-u2r", 5, "u2", "stage", Stage: "elder")); // HomeSite null must succeed!
+            s.Save();
+        }
+        using (var s = EngineSession.Connect(WorldManifest("m13-rev"), Path.Combine(directory, "m13-homesite-null-rev.sim")))
+        {
+            Require(s.CommunityCensus(new("m13-rev", "oak", "world")) is { Reconciled: true, Closing: 1, Departures: 0 },
+                "Reopened reverse HomeSite:null stage checkpoint failed.");
+        }
+
+        // R2-B2: Strictly later lc.seed at another site revokes access, marks departed in Families & Census, and avoids false Memorial on later death.
+        using (var s = EngineSession.Connect(WorldManifest("m13-w2"), Path.Combine(directory, "m13-seed-later.sim")))
+        {
+            s.BindActor(new("v", "v", "person"));
+            s.RecordCommunityFact(new("cf-jv", 0, "pine", "joinCommunity", ActorId: "v", Outcome: "seed"));
+            s.RecordLifecycle(new("lc-sv", 1, "v", "seed", HomeSite: "elm"));
+            Require(s.CommunityHistory(new("m13-w2", "pine", "authorized", "v")) is { Authorized: false, DeniedReason: "unauthorized_viewer" },
+                "Strictly later lc.seed at elm did not revoke prior pine joinCommunity access.");
+            Require(s.CommunityFamilies(new("m13-w2", "pine", "world")).Members.Single(m => m.ActorId == "v").Status == "departed",
+                "Strictly later lc.seed at elm did not mark v departed in Families.");
+            var cen1 = s.CommunityCensus(new("m13-w2", "pine", "world", PeriodStart: 1, AsOfTick: 1));
+            Require(cen1.Reconciled && cen1.Opening == 1 && cen1.Departures == 1 && cen1.Closing == 0,
+                $"Strictly later lc.seed at elm missed Census departure: O={cen1.Opening} Dep={cen1.Departures} C={cen1.Closing}");
+
+            s.RecordLifecycle(new("lc-dv", 2, "v", "death", HomeSite: "elm"));
+            Require(s.CommunityMemorials(new("m13-w2", "pine", "world")).TotalCount == 0,
+                "Departed-via-seed actor falsely created a Memorial in pine on out-of-site death.");
+            Require(s.CommunityCensus(new("m13-w2", "pine", "world")) is { Reconciled: true, Deaths: 0, Departures: 1, Closing: 0 },
+                "Departed-via-seed actor miscounted death in pine.");
+        }
+
+        // Minor 1 & Minor 2: departed public member does not close oak partner link on out-of-site death; post-migrate leaveCommunity refused live & on save reload.
+        string m12Slot = Path.Combine(directory, "r3-minors.sim");
+        using (var s = EngineSession.Connect(WorldManifest("r3m-w"), m12Slot))
+        {
+            foreach (string id in new[] { "ext", "res", "w" })
+                s.BindActor(new(id, id, "person"));
+            s.RecordLifecycle(new("lc-ext", 1, "ext", "seed", HomeSite: "elm"));
+            s.RecordLifecycle(new("lc-res", 1, "res", "seed", HomeSite: "oak"));
+            s.RecordLifecycle(new("lc-w", 1, "w", "seed", HomeSite: "oak"));
+            s.RecordCommunityFact(new("cf-jext", 2, "oak", "joinCommunity", ActorId: "ext", Outcome: "arrival"));
+            s.RecordCommunityFact(new("cf-part", 2, "oak", "partner", ActorId: "ext", RelatedActorId: "res", Outcome: "begin"));
+            s.RecordCommunityFact(new("cf-lext", 3, "oak", "leaveCommunity", ActorId: "ext", Outcome: "move"));
+            s.RecordLifecycle(new("lc-dext", 5, "ext", "death", HomeSite: "elm"));
+
+            var fam = s.CommunityFamilies(new("r3m-w", "oak", "world"));
+            Require(fam.Members.Single(m => m.ActorId == "ext") is { Status: "departed", Partners: [{ Active: true, EndedTick: null }] },
+                "Out-of-site death for already-departed actor closed oak partner link inconsistently.");
+
+            s.RecordCommunityFact(new("cf-jw-1", 4, "oak", "joinCommunity", ActorId: "w", Outcome: "seed"));
+            s.RecordLifecycle(new("lc-mw", 5, "w", "migrate", HomeSite: "oak"));
+            Reject<InvalidOperationException>(() => s.RecordCommunityFact(new("cf-lw-bad", 6, "oak", "leaveCommunity", ActorId: "w", Outcome: "move")),
+                "not currently active");
+            s.Save();
+        }
+        SaveEdits.Refuse(WorldManifest("r3m-w"), m12Slot, "Invalid community departure", save =>
+        {
+            save["chronicle"]!["community"]!["facts"]!.AsArray().Add(new JsonObject
+            {
+                ["eventId"] = "cf-lw-tamper",
+                ["tick"] = 6,
+                ["communityId"] = "oak",
+                ["kind"] = "leaveCommunity",
+                ["actorId"] = "w",
+                ["outcome"] = "move"
+            });
+        });
+
+        // Caravan abort & arrive paths with chronicle active complete cleanly and survive Save/reopen.
+        string carSlot = Path.Combine(directory, "caravan-abort-arrive.sim");
+        using (var s = EngineSession.Connect(netMin, carSlot))
+        {
+            foreach (string id in new[] { "ld1", "m1", "ld2", "m2" })
+                s.BindActor(new(id, id, "person"));
+            s.DefineSettlement(new("s-oak", 0, "oak"));
+            s.DefineSettlement(new("s-elm", 0, "elm"));
+            s.DefineRoute(new("r-main", 0, "road", "oak", "elm", 4, 4));
+            foreach (string id in new[] { "ld1", "m1", "ld2", "m2" })
+                s.RecordLifecycle(new("lc-s-" + id, 1, id, "seed", HomeSite: "oak"));
+            s.DispatchCaravan(new("dc-1", 2, "car-1", "road", "oak", "elm", "ld1", MigrantIds: ["m1"]));
+            s.ReportCaravanEvent(new("ce-abort", 3, "car-1", "abort"));
+            s.DispatchCaravan(new("dc-2", 4, "car-2", "road", "oak", "elm", "ld2", MigrantIds: ["m2"]));
+            s.ArriveCaravan(new("ca-2", 8, "car-2"));
+            s.Save();
+        }
+        using (var s = EngineSession.Connect(netMin, carSlot))
+        {
+            var lc = s.LifecycleStatus().Actors;
+            Require(lc.Single(a => a.ActorId == "m1").HomeSite == "oak", "Aborted migrant did not return to oak.");
+            Require(lc.Single(a => a.ActorId == "m2").HomeSite == "elm", "Arrived migrant did not land at elm.");
         }
     }
 }
