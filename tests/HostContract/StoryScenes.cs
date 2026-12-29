@@ -66,9 +66,18 @@ internal sealed partial class StoryWriter
         if (plan.Lacks.Length > 0 && Often(40))
         {
             string id = One(Words["offerProject.projectId"]);
-            return Step.Of("offerProject", new ProjectOffer(group, id, (plan.Projects.FirstOrDefault(p => p.ProjectId == id)?.Revision ?? 0) + 1, [One(plan.Lacks).LackId]) { Effort = Often(30) ? dice.Next(0, 60) : null });
+            return Step.Of("offerProject", ByThemselves(new ProjectOffer(group, id, (plan.Projects.FirstOrDefault(p => p.ProjectId == id)?.Revision ?? 0) + 1, [One(plan.Lacks).LackId]) { Effort = Often(30) ? dice.Next(0, 60) : null }));
         }
         return With("reviseHabitat", new { kind = "measure", siteId = One(places), other = One(Words["attribute"]), value = dice.Next(0, 4) });
+    }
+
+    // Often the members can do the work by themselves.
+    private ProjectOffer ByThemselves(ProjectOffer offer)
+    {
+        var fits = works.SelectMany(w => wares.Where(x => x.Good == w.Good).Select(x => (w.Action, x.Target))).ToArray();
+        if (fits.Length == 0 || !Often(70)) return offer;
+        var (action, target) = One(fits);
+        return offer with { ActionId = action, TargetId = target, Within = dice.Next(4, 40), Most = Often(20) ? dice.Next(1, 4) : null, Family = Often(50) ? "trade" : null };
     }
 
     // Somebody has to do something somewhere in a while.
@@ -165,7 +174,7 @@ internal sealed partial class StoryWriter
     }
 
     private readonly List<(string Id, string From, string To)> offers = [];
-    private readonly List<(string Action, string Good)> duties = [];
+    private readonly List<(string Action, string Good)> duties = [], works = [];
     private readonly List<(string Target, string Good)> wares = [];
 
     // What the game may do with an order that's open.

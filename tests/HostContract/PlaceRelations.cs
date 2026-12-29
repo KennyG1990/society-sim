@@ -241,6 +241,7 @@ internal static class PlaceRelationsContract
         Require(Use() is { Used: 128, Allowed: 128, Owner: "site", OwnerId: "hill" }, $"Both ends count: {Use()}");
         foreach (var (from, to) in new[] { ("hill", "camp"), ("camp", "hill") })
             Refuse("'siteRelations' of site 'hill'", () => land.Game.ReviseHabitat(new(land.Map + 1, "relate", from, to) { Relation = "more", Value = 5 }));
+        land.Relate("hill", "more", "camp", 0); land.Relate("camp", "more", "hill", 0); Require(Use().Used == 128, "Taking away what isn't there needs no room.");
         land.Relate("hill", "r0", "road", 9); land.Relate("hill", "r0", "road", 0); land.Relate("hill", "r0", "road", 0); land.Relate("camp", "more", "hill", 5);
         Require(Use().Used == 128, $"One less, one more: {Use()}"); land.Again(); Require(Use().Used == 128, "Opened again.");
     }

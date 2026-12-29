@@ -145,7 +145,7 @@ internal sealed partial class Behavior
                 var other = known.GetValueOrDefault(r.Other);
                 if (other?.Tick > seen.Tick) continue;
                 yield return (seen.SiteId, r, seen.Tick);
-                if (other == null || other.Tick < seen.Tick)
+                if (other?.Tick < seen.Tick)
                     yield return (r.Other, new(r.Relation, seen.SiteId, r.Value) { Incoming = r.Incoming == true ? null : true }, seen.Tick);
             }
     }

@@ -104,12 +104,12 @@ internal static class StoryGridContract
     }
 
     // Whoever plays these worlds lets one person deceive another every now and then as long as there's this module. That can only cost trust, so there's more of it without it.
-    // People get on with their lives in all of these worlds, even in those that were made up without that.
+    // People get on with their lives in all of these worlds, even in those that were made up without that. Only in some of them does anybody trust anybody, so it takes this many to be clear of chance.
     private static void WhichWay()
     {
         foreach (string module in new[] { "chronicle", "behavior" })
         {
-            string grid = StoryGrid.Draw([module], 0, 100, () => new Deceit(module));
+            string grid = StoryGrid.Draw([module], 0, 250, () => new Deceit(module));
             if (Field(grid, module, "Trust") != "more") throw new Exception($"There has to be more trust without it:\n{grid}");
         }
     }
