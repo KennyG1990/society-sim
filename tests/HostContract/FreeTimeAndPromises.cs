@@ -9,7 +9,7 @@ internal static class FreeTimeAndPromisesContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { BackInTime, OutOfReach, FirstLook, OneOfTwo, GivenUpAnyway, LongWayBack, TurnsRound, NothingIsLost }) scene(directory);
+        foreach (var scene in new[] { BackInTime, OutOfReach, FirstLook, OneOfTwo, GivenUpAnyway, OnTheWay, LongWayBack, TurnsRound, NothingIsLost }) scene(directory);
         Console.WriteLine("PASS: free time ends in time for what they've promised");
     }
 
@@ -115,6 +115,33 @@ internal static class FreeTimeAndPromisesContract
                 }
                 Require(away && done.SequenceEqual(["play@31", "play@34"]), $"{act}, {importance}: on the square {away}, {string.Join(" ", done)}");
             }
+    }
+
+    // As before, but home is three places away, and something he can't keep opens while he's on his way. That ends his free time, but he goes on.
+    private static void OnTheWay(string directory)
+    {
+        foreach (bool free in new[] { true, false }) foreach (int other in new[] { 0, 33, 34, 35, 36, 37, 38, 39 })
+        {
+            using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]), Path.Combine(directory, $"way-{free}-{other}.sim"));
+            game.DefineNeed(new("fun", 100, 0)); game.DefineResource(new("toy", 100_000));
+            foreach (string what in new[] { "play", "sing", "swim" }) game.DefineAction(new(what, 1, "toy", 1, 1, [new("fun", 1)]));
+            string[] row = ["home", "m1", "m2", "square"]; foreach (string at in row) game.SupplyTarget(new($"toy-{at}", "toy", 90_000, 1));
+            game.SetupAutonomy(new([.. row.Select((at, i) => new Site(at, [.. row.Where((_, k) => Math.Abs(k - i) == 1)], [$"toy-{at}"]) { Tags = at == "square" ? ["plaza"] : null })], Retention: 5_000));
+            int map = 0; for (int i = 0; i < 3; i++) { game.ReviseHabitat(new(++map, "connect", row[i], row[i + 1], 3)); game.ReviseHabitat(new(++map, "connect", row[i + 1], row[i], 3)); }
+            game.BindActor(new(Ben, Ben, "person")); game.AddNeed(new(Ben, "fun", 100));
+            game.EnrollActor(new(Ben, "home") { Discretionary = new(free, Cooldown: 0, DwellTicks: 32, SocialWeight: 0, GatheringWeight: 100, SelfMaintenanceWeight: 0, GatheringTags: ["plaza"]) });
+            // He's at the square until 10, and then in his free time.
+            void Promise(string name, string what, string at, int start, int end, int much) => Require(game.SetCommitment(new(Ben, name, "guild", 1, what, start, end, much, $"toy-{at}")), "Setup: a promise.");
+            Promise("tour", "play", "square", 1, 20, 90); Promise("first", "sing", "home", 41, 42, 50); Promise("middle", "swim", "m2", 42, 43, 60); Promise("last", "sing", "home", 44, 45, 90);
+            var done = new List<string>(); long batch = 0;
+            for (long t = 1; t <= 50; t++)
+            {
+                done.AddRange(game.AdvanceAutonomy(new(t, 512, ++batch)).Events.Where(e => e is { Kind: "completed", Step.ActionId: not null }).Select(e => $"{e.Step!.ActionId}@{e.Tick}"));
+                // He leaves the square at 32 and is at home at 41. He hears of the other one just before.
+                if (t == 31 && other > 0) Promise("late", "swim", "home", other, other + 1, 10);
+            }
+            Require(done.Contains("sing@42") && done.Contains("sing@45"), $"Free time {free}, another one at {other}: {string.Join(" ", done)}");
+        }
     }
 
     // To the place in the middle it's one tick, and back it's nine. He's walked both. One tick behind it there's a place he's never seen.
