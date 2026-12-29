@@ -616,21 +616,21 @@ internal static class CompanyContract
     // Somebody visits Mia without liking her much. If she leaves in the tick in which the visit is over, they see that and don't start another one, whatever they're called and however important they are.
     private static void WhenTheHostLeaves(string directory)
     {
-        int saw = 0;
+        int saw = 0, free = 0;
         for (int late = 0; late < 8; late++) for (int stays = 1; stays < 7; stays++)
             foreach (var (visitor, importance) in new[] { ("ada", 0), ("zoe", 0), ("ada", 50), ("zoe", 50) })
             {
                 using var town = new Town(Path.Combine(directory, $"host-{late}-{stays}-{visitor}-{importance}.sim"), [("hill", "lake", 3)]);
                 town.Person(visitor, "lake", Town.Free(along: 100, visits: 100, stays: stays, rests: 0), importance); town.Person("mia", "lake", Town.Free(along: 100, visits: 100, stays: 5, rests: 0)); town.Person("hal", "hill");
-                town.Likes(visitor, "mia", 0); town.Likes("mia", "hal", 90); town.Promises("mia", "hill", 5, 15); town.Promises("mia", "lake", 24 + late, 25 + late);
+                town.Likes(visitor, "mia", -9); town.Likes("mia", "hal", 90); town.Promises("mia", "hill", 5, 15); town.Promises("mia", "lake", 24 + late, 25 + late);
                 for (bool visits = false, there = true; town.Now < 80;)
                 {
                     long turns = town.Of(visitor).Turns; town.To(town.Now + 1); bool leaves = there && town.At("mia") == "lake>hill"; var now = town.Of(visitor).Discretionary!.Active;
-                    if (visits && leaves && town.Of(visitor).Turns > turns) { saw++; Require(now == null, $"{visitor}, {importance}, {late}, {stays}: Mia leaves in tick {town.Now}, and they start {Text(now)}."); }
+                    if (visits && leaves && town.Of(visitor).Turns > turns) { saw++; if (town.Of("mia").Discretionary!.Active is { PeerActorId: "hal" }) free++; Require(now == null, $"{visitor}, {importance}, {late}, {stays}: Mia leaves in tick {town.Now}, and they start {Text(now)}."); }
                     (visits, there) = (now is { Kind: "socialVisit", PeerActorId: "mia" }, town.At("mia") == "lake");
                 }
             }
-        Require(saw >= 8, $"Setup: only {saw} times Mia left just when a visit was over.");
+        Require(saw >= 8 && free >= 8, $"Setup: {saw} times Mia left just when a visit was over, {free} of them to see Hal.");
     }
 
     // Mia sets off for something that she has promised. Somebody more important doesn't start a visit to her in the same tick.

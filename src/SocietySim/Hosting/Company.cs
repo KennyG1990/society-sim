@@ -107,8 +107,8 @@ internal sealed partial class Behavior
             var mind = minds[key.Actor];
             if (!SeeksCompany(mind)) yield break;
             var likes = new List<Wake>();
-            foreach (string? other in (society?.LikedBy(key.Actor, tick) ?? []).Append(mind.Discretionary!.Active?.PeerActorId))
-                if (other != null && minds.TryGetValue(other, out var m) && m.Place == mind.Place && !m.Waiting && Key(m) is { Stage: 2 } then && then.Due == first.Due) likes.Add(then);
+            foreach (string other in society?.LikedBy(key.Actor, tick) ?? [])
+                if (minds.TryGetValue(other, out var m) && m.Place == mind.Place && !m.Waiting && Key(m) is { Stage: 2 } then && then.Due == first.Due) likes.Add(then);
             likes.Sort();
             foreach (var other in likes) yield return other;
         }
