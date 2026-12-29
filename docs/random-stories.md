@@ -83,7 +83,9 @@ This plays each world twice, with the module and without it and everything that 
 
 The other modules stay as they are. If one of them builds on what the module did, the game is responsible for that then. The stories don't make up for it. But a call that was refused before, because the module did it, can work now. Without `witnessReports`, for example, `fire` gets no reports from witnesses any more, but it takes some from the game that it refused before.
 
-A promise that comes again and again counts by the last time that's over. Trust and morale count from 50, where everybody starts. An order counts as a trade once it has arrived.
+All the stories are made up while the world with the module goes on, so its calls fit that world a bit better, and the sums lean a little. The table below doesn't have that problem.
+
+A promise that comes again and again counts by the last time that's over, or by the one that's going on if it has already been kept. The world only remembers the last time it was kept. Trust and morale count from 50, where everybody starts. An order counts as a trade once it has arrived.
 
 ### All of them in turn
 
@@ -97,7 +99,7 @@ A small change shifts nearly everything a little, one way or the other. So a fie
 
 A story is made up while its world goes on, so its calls fit that world a bit better than the other one. That alone would show up with some hundreds of worlds. So every other story is made up in the world without the module, and both halves have to go the same way.
 
-Two columns are plain counts, without a test for chance. "Used in" says in how many worlds a command of the module worked at least once. If that's only a few, a dot says little. "Act differently" says in how many worlds people did something else, or at another time.
+Two columns are plain counts, without a test for chance. "Used in" says in how many worlds a command of the module worked at least once. If that's only a few, a dot says little. "Act differently" says in how many worlds somebody did something else, or at another time or place.
 
 **What it can't show:**
 - A field is empty if what it counts goes along with the module.

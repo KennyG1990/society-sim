@@ -108,19 +108,25 @@ internal static class StoryTable
         {
             Add(answer.Accepted ? "calls that worked" : "calls that were refused", 1);
             if (answer.Worked) worked.Add(step.Op);
-            // An order only counts once it has arrived.
-            if (answer.Worked && (step.Op == "marketTrade" || step.Op == "trade" && (string?)step.Data["kind"] is "barter" or "deliver")) Add("trades", 1);
+            if (answer.Worked && IsTrade(step)) Add("trades", 1);
             if (step.Op != "advanceAutonomy" || !answer.Accepted) return;
             foreach (var e in answer.Result!["events"]!.AsArray())
             {
                 string kind = (string)e!["kind"]!;
                 if (kind is "idle" or "awaiting") continue;
                 Add("people: " + kind, 1);
-                acts.Append(e["tick"]).Append(kind).Append(e["actorId"]).Append(' ');
+                acts.Append(Act(e.AsObject())).Append(' ');
             }
         });
         return new(sums, acts.ToString(), worked);
     }
+
+    /// <summary>An order only counts once it has arrived.</summary>
+    internal static bool IsTrade(Step step) => step.Op == "marketTrade" || step.Op == "trade" && (string?)step.Data["kind"] is "barter" or "deliver";
+
+    /// <summary>Who does what, when and where, and where they're heading. Tokens and other names for the same thing don't count.</summary>
+    internal static string Act(System.Text.Json.Nodes.JsonObject life) =>
+        string.Join('/', life["tick"], life["kind"], life["actorId"], life["siteId"], life["step"]?["actionId"], life["step"]?["targetId"], life["step"]?["destination"]);
 
     private sealed class AtTheEnd(Action<StoryGame> look) : StoryRule
     {

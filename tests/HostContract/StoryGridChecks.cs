@@ -9,6 +9,8 @@ internal static class StoryGridContract
         WhatsMoreThanChance();
         TheSameInBothHalves();
         KeptOrMissed();
+        WhatATradeIs();
+        SomethingElse();
         EveryModuleCanGo();
         WhatCantBeMeasured();
         WhichWay();
@@ -45,6 +47,23 @@ internal static class StoryGridContract
             if (StoryTable.Kept(new(rule, done), now) != kept) throw new Exception($"{rule} done in {done}, at {now}: {StoryTable.Kept(new(rule, done), now)}");
     }
 
+    // Whoever orders something doesn't have it yet.
+    private static void WhatATradeIs()
+    {
+        foreach (var (op, kind, trade) in new[] { ("trade", "buy", false), ("trade", "deliver", true), ("trade", "barter", true), ("trade", "cancel", false), ("marketTrade", "", true), ("recordSocial", "barter", false) })
+            if (StoryTable.IsTrade(Step.Of(op, new { kind })) != trade) throw new Exception($"{op} {kind}: {!trade}");
+    }
+
+    // Two lives are the same if everybody does the same thing at the same time and place. What a step is called doesn't matter.
+    private static void SomethingElse()
+    {
+        string Act(string change = "", string to = "") => StoryTable.Act(System.Text.Json.Nodes.JsonNode.Parse(
+            """{"tick":3,"kind":"act","actorId":"ada","siteId":"well","step":{"token":"7","actionId":"drink","targetId":"water-1","destination":"well"}}""".Replace(change == "" ? "nothing" : change, to, StringComparison.Ordinal))!.AsObject());
+        foreach (var (change, to, same) in new[] { ("3", "4", false), ("\"act\"", "\"seek\"", false), ("ada", "bob", false), ("\"siteId\":\"well\"", "\"siteId\":\"home\"", false), ("drink", "wash", false), ("water-1", "water-2", false), ("\"destination\":\"well\"", "\"destination\":\"home\"", false), ("\"7\"", "\"8\"", true) })
+            if (Act() == Act(change, to) != same) throw new Exception($"{to} instead of {change}: {Act(change, to)}");
+        if (StoryTable.Act(System.Text.Json.Nodes.JsonNode.Parse("""{"tick":3,"kind":"stopped","actorId":"ada","siteId":"well"}""")!.AsObject()) == Act()) throw new Exception("Somebody without a step does the same as somebody with one.");
+    }
+
     // Whatever builds on a module goes with it, and what it did is up to the game then. So each of these worlds opens.
     private static void EveryModuleCanGo()
     {
@@ -63,9 +82,10 @@ internal static class StoryGridContract
 
     private static void WhatCantBeMeasured()
     {
-        string grid = StoryGrid.Draw(["social", "memory"], 0, 12);
+        string grid = StoryGrid.Draw(["social", "memory", "identity"], 0, 12);
         foreach (string head in new[] { "News heard", "Trust", "Affinity" })
             if (Field(grid, "social", head) != "" || Field(grid, "memory", head) == "") throw new Exception($"{head} can only be measured with social:\n{grid}");
+        if (Field(grid, "social", "Deaths") == "" || Field(grid, "identity", "Deaths") != "") throw new Exception($"Nobody is known to have died without identity:\n{grid}");
         if (!Row(grid, "social")[1].Contains("coalitions", StringComparison.Ordinal) || int.Parse(Field(grid, "social", "Used in")) is 0 or > 12) throw new Exception($"What goes with it, and where it did something:\n{grid}");
     }
 
@@ -83,11 +103,15 @@ internal static class StoryGridContract
         internal override void Begin(HostManifest manifest) => seen(manifest);
     }
 
-    // Whoever plays these worlds lets one person deceive another whenever there's a chronicle. That can only cost trust, so there's more of it without one.
+    // Whoever plays these worlds lets one person deceive another every now and then as long as there's this module. That can only cost trust, so there's more of it without it.
+    // People get on with their lives in all of these worlds, even in those that were made up without that.
     private static void WhichWay()
     {
-        string grid = StoryGrid.Draw(["chronicle"], 0, 100, () => new Deceit());
-        if (Field(grid, "chronicle", "Trust") != "more") throw new Exception($"Trust is the wrong way round:\n{grid}");
+        foreach (string module in new[] { "chronicle", "behavior" })
+        {
+            string grid = StoryGrid.Draw([module], 0, 100, () => new Deceit(module));
+            if (Field(grid, module, "Trust") != "more") throw new Exception($"There has to be more trust without it:\n{grid}");
+        }
     }
 
     // Whoever plays these worlds makes everybody needier whenever there's a chronicle. Nothing in the engine does that. So only that row may show it, and only in what follows from it.
@@ -107,7 +131,7 @@ internal static class StoryGridContract
         if (Row(grid, "chronicle").Any(f => f is "more" or "less") || int.Parse(Field(grid, "chronicle", "Act differently")) < 20) throw new Exception($"It goes both ways:\n{grid}");
     }
 
-    private sealed class Deceit : StoryRule
+    private sealed class Deceit(string module) : StoryRule
     {
         private HostManifest world = null!;
         private int times;
@@ -115,7 +139,9 @@ internal static class StoryGridContract
         internal override void Begin(HostManifest manifest) => world = manifest;
         internal override void After(Step step, Answer answer, StoryGame game)
         {
-            if (!world.Enable.Contains("chronicle") || !world.Enable.Contains("social") || !game.Lives || ++times % 20 != 0) return;
+            if (!world.Enable.Contains(module) || !world.Enable.Contains("social") || !game.Lives) return;
+            times++;
+            if (module == "behavior" ? step.Op != "advanceAutonomy" || !answer.Worked : times % 20 != 0) return;
             string[] people = [.. (StoryGame.Peek(() => game.Session.ReadAutonomyStatuses())?.Actors ?? []).Select(a => a.ActorId).Order(StringComparer.Ordinal)];
             foreach (string who in people.Take(1)) foreach (string other in people.Skip(1)) StoryGame.Peek(() => (object)game.Session.RecordSocial(new($"deceit-{times}-{other}", game.Now, who, "deception", other)));
         }
