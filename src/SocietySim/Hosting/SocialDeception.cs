@@ -343,6 +343,18 @@ internal sealed partial class Social
             null, contradictedOrigin, knownTruth, claimed, false, honesty);
     }
 
+    private static bool IsSensitiveDirectEvent(SocialEvent ev) =>
+        ev.Private || ev.Entry != null || ev.FalseClaim == true ||
+        ev.Kind is "lie" or "deception" or "personality";
+
+    internal bool IsSensitiveEvent(string eventId) =>
+        IsDeception(eventId) ||
+        (events.TryGetValue(eventId, out var ev) &&
+         (IsSensitiveDirectEvent(ev) ||
+          (ev.Kind == "withdraw" && ev.Reference != null &&
+           (IsDeception(ev.Reference) ||
+            (events.TryGetValue(ev.Reference, out var refEv) && IsSensitiveDirectEvent(refEv))))));
+
     internal bool IsEventPrivate(string eventId) =>
         events.TryGetValue(eventId, out var ev) &&
         (ev.Private || ev.FalseClaim == true || ev.Kind is "lie" or "deception" or "personality");

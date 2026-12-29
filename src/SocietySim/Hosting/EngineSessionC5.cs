@@ -145,6 +145,13 @@ public sealed partial class EngineSession
             if (terminalActors.Contains(input.ActorId) ||
                 (social != null ? !social.Present(input.ActorId) : parkedExits?.ContainsKey(input.ActorId) == true))
                 throw new ArgumentException("Actor has permanently retired, exited, or died.");
+            bool IsCommunityChronicleDeceased(string aid) =>
+                chronicle?.Community.IsDeceased(aid) == true ||
+                (chronicle == null && image.Chronicle?.Community?.Facts.Any(f => f.Kind == "death" && f.ActorId == aid) == true);
+            if (IsCommunityChronicleDeceased(input.ActorId))
+                throw new InvalidOperationException($"Death was already recorded for actor '{input.ActorId}' in community chronicle.");
+            if (input.GuardianId != null && IsCommunityChronicleDeceased(input.GuardianId))
+                throw new InvalidOperationException($"Death was already recorded for actor '{input.GuardianId}' in community chronicle.");
             if (input.GuardianId != null && Departed(input.GuardianId))
                 throw new ArgumentException("Guardian has departed, exited, or died.");
             if (input.GuardianId != null && NetworkInTransit(input.GuardianId))
