@@ -900,19 +900,28 @@ internal sealed partial class Behavior
                     return when.Done?.At;
                 }
             }
+            int stepDuration = choice?.Op != null && b.OperationProgress is { View.State: "ready" } rp && rp.View.OperationId == choice.Op.Id
+                ? rp.View.RemainingDuration : (choice?.Op?.Duration ?? 1);
+            bool orderWins = works && choice != null &&
+                (bestSus == null || bestSus.Score <= value || b.Order.Importance >= bestSus.Rule.Importance || WaitsUp(bestSus));
+            var susDetour = !orderWins && bestSus != null && bestSus.Score > Math.Max(Math.Max(plan?.Value ?? 0, waiting), assetValue) && !WaitsUp(bestSus)
+                ? bestSus : null;
             if (mind.Directions!=null &&
-                Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,
-                    told => works ? 0 : Unmet(lacks || waiting==0 && b.Deposit!=null, kept, told),plan) is {} lead)
+                Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,
+                    orderWins ? choice!.Path : (susDetour?.Route ?? assetOffer?.Path),hazardActive,hereHazardScore,Later,
+                    told => orderWins ? 0 : Unmet(lacks || waiting==0 && b.Deposit!=null, kept, told),plan,
+                    orderWins ? stepDuration : (susDetour != null ? 0 : (assetOffer != null ? 1 : 0)),
+                    orderWins ? value : (susDetour?.Score ?? assetOffer?.Score ?? 0)) is {} lead)
             {
                 carryingRoute=lead;
                 plan=null;
                 bestSus=null;
             }
-            else if (works && choice!=null)
+            else if (orderWins && choice != null)
             {
                 // A higher-valued lead may have a later opening but an earlier last departure.
                 // Do not start a non-interruptible step across that departure.
-                if (depart<MaxTick && (choice.Path.Distance>0 || depart<tick+(choice.Op?.Duration??1)))
+                if (depart<MaxTick && (choice.Path.Distance>0 || depart<tick+stepDuration))
                 {
                     long wakeAt=depart;
                     if (b.ShortageTicketId is string depTid && shortages.TryGetValue(depTid,out var depTicket) &&
@@ -927,15 +936,12 @@ internal sealed partial class Behavior
                 }
                 orderScore = value;
                 orderActionable = true;
-                if (bestSus == null || bestSus.Score <= value || b.Order.Importance >= bestSus.Rule.Importance)
-                {
-                    bestSus = null;
-                    mind=(hazardActive && hereSeverity>0 ? StopLooking(mind, stays: true) : mind) with { Choice=new(tick,"order",key,bDeadline,value) };
-                    if (choice.Path.Distance==0)
-                        return BeginWork(ClearDiscretionaryForPreemption(mind,workReason),b,choice,identity,hereHazard,memory);
-                    carryingRoute=choice.Path;
-                    plan=null;
-                }
+                bestSus = null;
+                mind=(hazardActive && hereSeverity>0 ? StopLooking(mind, stays: true) : mind) with { Choice=new(tick,"order",key,bDeadline,value) };
+                if (choice.Path.Distance==0)
+                    return BeginWork(ClearDiscretionaryForPreemption(mind,workReason),b,choice,identity,hereHazard,memory);
+                carryingRoute=choice.Path;
+                plan=null;
             }
             else if (plan!=null && mind.Goals==null && assetOffer==null)
                 mind=mind with { Choice=new(tick,"need",Value:plan.Own??plan.Value) };
@@ -965,7 +971,8 @@ internal sealed partial class Behavior
             search = null;
         string? searchGoalId = null;
         Route? trip = assigned || carryingRoute!=null || mind.Directions==null ? null
-            : Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,told => Unmet(true, commitmentProtected, told),plan);
+            : Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,bestSus?.Route ?? assetOffer?.Path,hazardActive,hereHazardScore,Later,told => Unmet(true, commitmentProtected, told),plan,
+                bestSus != null ? 0 : (assetOffer != null ? 1 : 0), bestSus?.Score ?? assetOffer?.Score ?? 0);
         // The search already leaves time for everything later that is worth more. Only a lead worth more that they can follow now comes first.
         if (search!=null && trip==null)
         {
