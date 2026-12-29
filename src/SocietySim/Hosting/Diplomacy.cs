@@ -302,7 +302,9 @@ internal sealed record DiplomacyImage(
     CohesionStateView[] CohesionStates,
     DiplomacyTransition[] RecentTransitions,
     DiplomacyEventRecord[] Events,
-    string StateDigest);
+    string StateDigest,
+    long? FoldedEncountersThroughTick = null,
+    string[]? FoldedWitnessedEncounterIds = null);
 
 internal sealed class DiplomacyWakeTargets
 {
@@ -379,6 +381,7 @@ internal sealed class DiplomacyBook
     private readonly SortedSet<(long Ended, string Id)> evictableRules = new(EndedIdOrder);
     private readonly Dictionary<string, EncounterView> encounters = new(StringComparer.Ordinal);
     private readonly SortedSet<(long Tick, string Id)> encountersByTick = new(TickIdOrder);
+    private readonly HashSet<string> foldedWitnessedEncounterIds = new(StringComparer.Ordinal);
     private readonly SortedSet<(long Tick, string Id)> breachesByTick = new(TickIdOrder);
     private readonly Dictionary<(string Scope, string ScopeId), CohesionStateView> cohesion = new();
     private readonly SortedSet<(string Scope, string ScopeId)> activeCohesion = new(CohesionKeyOrder);
@@ -402,6 +405,7 @@ internal sealed class DiplomacyBook
     private long foldedCohesionStates;
     private long foldedEvents;
     private long foldedThroughTick = -1;
+    private long foldedEncountersThroughTick = -1;
     private int cachedAdvanceTransitionCount;
 
     private sealed class UndoLog(DiplomacyBook b)
@@ -415,6 +419,7 @@ internal sealed class DiplomacyBook
         public readonly long FoldedCohesionStates = b.foldedCohesionStates;
         public readonly long FoldedEvents = b.foldedEvents;
         public readonly long FoldedThroughTick = b.foldedThroughTick;
+        public readonly long FoldedEncountersThroughTick = b.foldedEncountersThroughTick;
         public readonly int CachedAdvanceTransitionCount = b.cachedAdvanceTransitionCount;
         public readonly int InitialRecentCount = b.recentTransitions.Count;
         public List<DiplomacyTransition>? ShiftedInitial;
@@ -444,6 +449,7 @@ internal sealed class DiplomacyBook
         foldedCohesionStates = undo.FoldedCohesionStates;
         foldedEvents = undo.FoldedEvents;
         foldedThroughTick = undo.FoldedThroughTick;
+        foldedEncountersThroughTick = undo.FoldedEncountersThroughTick;
         cachedAdvanceTransitionCount = undo.CachedAdvanceTransitionCount;
     }
 
@@ -1061,6 +1067,13 @@ internal sealed class DiplomacyBook
             throw new InvalidOperationException("Maximum encounter capacity reached on the current tick.");
         Require(foldedEncounters < MaxFolded, "Folded encounter counter exceeded bounds.");
         var oldest = encountersByTick.Min;
+        if (encounters.TryGetValue(oldest.Id, out var oldestView) &&
+            oldestView.WitnessActorIds.Length > 0 &&
+            foldedWitnessedEncounterIds.Add(oldest.Id))
+        {
+            undo.Steps.Add(() => foldedWitnessedEncounterIds.Remove(oldest.Id));
+        }
+        if (oldest.Tick > foldedEncountersThroughTick) foldedEncountersThroughTick = oldest.Tick;
         RemoveEncounter(oldest.Id, undo);
         foldedEncounters++;
     }
@@ -1714,7 +1727,7 @@ internal sealed class DiplomacyBook
             EnsureEventCapacity(req.Tick, undo);
             transitions = AdvanceTo(req.Tick, computeWakeups, wake, undo);
 
-            Require(!encounters.ContainsKey(req.EncounterId), $"Encounter '{req.EncounterId}' already exists.");
+            Require(!encounters.ContainsKey(req.EncounterId) && !foldedWitnessedEncounterIds.Contains(req.EncounterId), $"Encounter '{req.EncounterId}' already exists.");
             if (encounters.Count >= MaxEncounters) EvictOneEncounterBefore(req.Tick, undo);
 
             var touchedScopes = new HashSet<(string Scope, string ScopeId)>();
@@ -2241,19 +2254,36 @@ internal sealed class DiplomacyBook
         EncounterView[] encounters,
         CohesionStateView[] cohesionStates,
         DiplomacyTransition[] recentTransitions,
-        DiplomacyEventRecord[] events) =>
+        DiplomacyEventRecord[] events,
+        long? foldedEncountersThroughTick = null,
+        string[]? foldedWitnessedEncounterIds = null) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             CheckpointVersion, tick, transitionSequence, foldedTreaties, foldedPostureRules,
             foldedEncounters, foldedBreaches, foldedCohesionStates, foldedEvents, foldedThroughTick,
-            treaties, breaches, postureRules, encounters, cohesionStates, recentTransitions, events
+            treaties, breaches, postureRules, encounters, cohesionStates, recentTransitions, events,
+            foldedEncountersThroughTick, foldedWitnessedEncounterIds
         }, EngineSession.Json))).ToLowerInvariant();
+
+    internal (EncounterView[] Encounters, long FoldedEncounters, long FoldedThroughTick) CommunityEncounterSnapshot() =>
+        (encountersByTick.Select(k => CloneEncounter(encounters[k.Id])).ToArray(), foldedEncounters, foldedEncountersThroughTick);
+
+    internal bool IsWitnessedEncounter(string encounterId) =>
+        (encounters.TryGetValue(encounterId, out var enc) && enc.WitnessActorIds.Length > 0) ||
+        foldedWitnessedEncounterIds.Contains(encounterId);
+
+    internal bool CanViewerSeeEncounter(string encounterId, string viewerId, long asOfTick) =>
+        encounters.TryGetValue(encounterId, out var enc) &&
+        enc.Tick <= asOfTick &&
+        enc.WitnessActorIds.Length > 0 &&
+        Array.BinarySearch(enc.WitnessActorIds, viewerId, StringComparer.Ordinal) >= 0;
 
     internal static string ComputeImageDigest(DiplomacyImage image) => ComputeDigest(
         image.Tick, image.TransitionSequence, image.FoldedTreaties, image.FoldedPostureRules,
         image.FoldedEncounters, image.FoldedBreaches, image.FoldedCohesionStates, image.FoldedEvents,
         image.FoldedThroughTick, image.Treaties, image.Breaches, image.PostureRules,
-        image.Encounters, image.CohesionStates, image.RecentTransitions, image.Events);
+        image.Encounters, image.CohesionStates, image.RecentTransitions, image.Events,
+        image.FoldedEncountersThroughTick, image.FoldedWitnessedEncounterIds);
 
     internal DiplomacyImage Capture()
     {
@@ -2264,14 +2294,18 @@ internal sealed class DiplomacyBook
         var cArr = cohesion.Values.OrderBy(c => c.Scope, StringComparer.Ordinal).ThenBy(c => c.ScopeId, StringComparer.Ordinal).ToArray();
         var rtArr = recentTransitions.ToArray();
         var evArr = eventLog.Values.OrderBy(ev => ev.EventId, StringComparer.Ordinal).ToArray();
+        long? fet = foldedEncountersThroughTick >= 0 ? foldedEncountersThroughTick : null;
+        string[]? fwArr = foldedWitnessedEncounterIds.Count == 0
+            ? null
+            : foldedWitnessedEncounterIds.Order(StringComparer.Ordinal).ToArray();
         string digest = ComputeDigest(
             Tick, transitionSequence, foldedTreaties, foldedPostureRules, foldedEncounters,
             foldedBreaches, foldedCohesionStates, foldedEvents, foldedThroughTick,
-            tArr, bArr, rArr, eArr, cArr, rtArr, evArr);
+            tArr, bArr, rArr, eArr, cArr, rtArr, evArr, fet, fwArr);
         return new(
             CheckpointVersion, Tick, transitionSequence, foldedTreaties, foldedPostureRules,
             foldedEncounters, foldedBreaches, foldedCohesionStates, foldedEvents, foldedThroughTick,
-            tArr, bArr, rArr, eArr, cArr, rtArr, evArr, digest);
+            tArr, bArr, rArr, eArr, cArr, rtArr, evArr, digest, fet, fwArr);
     }
 
     internal static DiplomacyBook Restore(DiplomacyImage image, ActorIdentities ids)
@@ -2290,6 +2324,9 @@ internal sealed class DiplomacyBook
             image.FoldedThroughTick is < -1 or > MaxTick ||
             image.FoldedThroughTick > image.Tick ||
             (image.FoldedEvents > 0) != (image.FoldedThroughTick >= 0) ||
+            (image.FoldedEncounters == 0 && image.FoldedEncountersThroughTick != null) ||
+            (image.FoldedEncounters > 0 && (image.FoldedEncountersThroughTick is not long fet || fet < 0 || fet > MaxTick || fet > image.Tick)) ||
+            (image.FoldedEncounters > 0 && image.Encounters?.Length != MaxEncounters) ||
             (image.FoldedEvents > 0 && image.Events?.Length != MaxEvents) ||
             image.Treaties == null || image.Treaties.Length > MaxTreaties ||
             image.Breaches == null || image.Breaches.Length > MaxBreaches ||
@@ -2304,7 +2341,8 @@ internal sealed class DiplomacyBook
             image.Tick, image.TransitionSequence, image.FoldedTreaties, image.FoldedPostureRules,
             image.FoldedEncounters, image.FoldedBreaches, image.FoldedCohesionStates, image.FoldedEvents,
             image.FoldedThroughTick, image.Treaties, image.Breaches, image.PostureRules,
-            image.Encounters, image.CohesionStates, image.RecentTransitions, image.Events);
+            image.Encounters, image.CohesionStates, image.RecentTransitions, image.Events,
+            image.FoldedEncountersThroughTick, image.FoldedWitnessedEncounterIds);
         if (!string.Equals(image.StateDigest, expectedDigest, StringComparison.Ordinal))
             throw new InvalidDataException("Diplomacy checkpoint digest mismatch.");
 
@@ -2318,8 +2356,19 @@ internal sealed class DiplomacyBook
             foldedBreaches = image.FoldedBreaches,
             foldedCohesionStates = image.FoldedCohesionStates,
             foldedEvents = image.FoldedEvents,
-            foldedThroughTick = image.FoldedThroughTick
+            foldedThroughTick = image.FoldedThroughTick,
+            foldedEncountersThroughTick = image.FoldedEncountersThroughTick ?? -1
         };
+        if (image.FoldedWitnessedEncounterIds != null)
+        {
+            if (image.FoldedWitnessedEncounterIds.Length == 0 ||
+                image.FoldedEncounters == 0 ||
+                image.FoldedWitnessedEncounterIds.Length > image.FoldedEncounters)
+                throw new InvalidDataException("Invalid folded witnessed encounter metadata in diplomacy checkpoint.");
+            ValidateSortedIds(image.FoldedWitnessedEncounterIds);
+            foreach (string wid in image.FoldedWitnessedEncounterIds)
+                book.foldedWitnessedEncounterIds.Add(wid);
+        }
 
         string? prevId = null;
         foreach (var t in image.Treaties)
@@ -2401,6 +2450,8 @@ internal sealed class DiplomacyBook
             if (e == null || !ModuleCatalog.ValidId(e.EncounterId) ||
                 (prevId != null && string.CompareOrdinal(prevId, e.EncounterId) >= 0) ||
                 e.Tick < 0 || e.Tick > image.Tick ||
+                (image.FoldedEncounters > 0 && e.Tick < image.FoldedEncountersThroughTick!.Value) ||
+                book.foldedWitnessedEncounterIds.Contains(e.EncounterId) ||
                 !ModuleCatalog.ValidId(e.Category) ||
                 e.Outcome is not ("victory" or "draw" or "stalemate" or "repelled" or "withdrawn" or "aborted" or "incident") ||
                 e.Sides == null || e.Sides.Length is < 2 or > MaxSides ||

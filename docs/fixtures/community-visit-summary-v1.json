@@ -1,0 +1,1759 @@
+{
+  "contractVersion": 1,
+  "description": "Verified CLI probe and session fixture for CommunityVisitSummary (communityVisitSummary: 1).",
+  "probe": {
+    "command": "modules",
+    "capabilityKey": "communityVisitSummary",
+    "capability": {
+      "module": "chronicle",
+      "version": 1
+    }
+  },
+  "manifest": {
+    "version": 1,
+    "world": "visit-fixture",
+    "provides": [
+      "actorIds",
+      "witnesses",
+      "significantEvents",
+      "incidentReports",
+      "ruleDefinitions",
+      "opportunities",
+      "actionOutcomes"
+    ],
+    "enable": [
+      "identity",
+      "memory",
+      "social",
+      "diplomacy",
+      "chronicle"
+    ],
+    "requiresCapabilities": {
+      "communityChronicle": 1,
+      "communityVisitSummary": 1
+    }
+  },
+  "steps": [
+    {
+      "label": "bind-ada",
+      "op": "bindActor",
+      "data": {
+        "actorId": "ada",
+        "hostKey": "ada",
+        "kind": "person",
+        "displayName": "Ada",
+        "capabilities": [
+          "witness"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "bind-bo",
+      "op": "bindActor",
+      "data": {
+        "actorId": "bo",
+        "hostKey": "bo",
+        "kind": "person",
+        "displayName": "Bo",
+        "capabilities": [
+          "witness"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "bind-child",
+      "op": "bindActor",
+      "data": {
+        "actorId": "child",
+        "hostKey": "child",
+        "kind": "person",
+        "displayName": "Pip",
+        "capabilities": [
+          "witness"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "bind-carer",
+      "op": "bindActor",
+      "data": {
+        "actorId": "carer",
+        "hostKey": "carer",
+        "kind": "person",
+        "displayName": "Wren",
+        "capabilities": [
+          "witness"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "bind-newcomer",
+      "op": "bindActor",
+      "data": {
+        "actorId": "newcomer",
+        "hostKey": "newcomer",
+        "kind": "person",
+        "displayName": "Reed",
+        "capabilities": [
+          "witness"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "bind-raider",
+      "op": "bindActor",
+      "data": {
+        "actorId": "raider",
+        "hostKey": "raider",
+        "kind": "person",
+        "displayName": "Raider",
+        "capabilities": [
+          "witness"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "seed-ada",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "j-ada",
+        "tick": 1,
+        "communityId": "north",
+        "kind": "joinCommunity",
+        "actorId": "ada",
+        "stage": "adult",
+        "occupation": "baker",
+        "outcome": "seed"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "seed-bo",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "j-bo",
+        "tick": 1,
+        "communityId": "north",
+        "kind": "joinCommunity",
+        "actorId": "bo",
+        "stage": "adult",
+        "occupation": "mason",
+        "outcome": "seed"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "seed-carer",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "j-carer",
+        "tick": 1,
+        "communityId": "north",
+        "kind": "joinCommunity",
+        "actorId": "carer",
+        "stage": "adult",
+        "outcome": "seed"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "acc-target",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "acc-1",
+        "tick": 2,
+        "communityId": "north",
+        "kind": "accomplishment",
+        "actorId": "ada",
+        "targetId": "hearth",
+        "summary": "Built communal bread oven."
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "reject-plan-work-outcome",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "bad-plan",
+        "tick": 2,
+        "communityId": "north",
+        "kind": "workOutcome",
+        "actorId": "ada",
+        "targetId": "mill",
+        "outcome": "plan"
+      },
+      "ok": false,
+      "error": "Only host-attested work outcomes are admissible; a plan or intent is not an outcome. (Parameter 'outcome')"
+    },
+    {
+      "label": "market-5",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "zz-market",
+        "tick": 5,
+        "communityId": "north",
+        "kind": "event",
+        "targetId": "square",
+        "outcome": "market",
+        "summary": "Morning market opened."
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "visit1-ada-page1",
+      "op": "communityVisitSummary",
+      "data": {
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "viewerId": "ada",
+        "limit": 3
+      },
+      "ok": true,
+      "response": {
+        "contractVersion": 1,
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "baselineTick": 0,
+        "asOfTick": 5,
+        "authorized": true,
+        "unchanged": false,
+        "historyGap": false,
+        "totalItems": 5,
+        "hasMore": true,
+        "populationNet": {
+          "baselineTick": 0,
+          "asOfTick": 5,
+          "baselinePopulation": 0,
+          "seeds": 3,
+          "births": 0,
+          "arrivals": 0,
+          "deaths": 0,
+          "departures": 0,
+          "closingPopulation": 3,
+          "netDelta": 3,
+          "reconciled": true
+        },
+        "summary": {
+          "significantEventsCount": 5,
+          "movesCount": 0,
+          "birthsCount": 0,
+          "deathsCount": 0,
+          "partnershipChangesCount": 0,
+          "adoptionChangesCount": 0,
+          "guardianChangesCount": 0,
+          "workOutcomesCount": 0,
+          "buildingOutcomesCount": 0,
+          "householdDeltasCount": 0,
+          "occupationDeltasCount": 2,
+          "defenseOutcomesCount": 0,
+          "householdDeltas": [],
+          "occupationDeltas": [
+            {
+              "actorId": "ada",
+              "displayName": "Ada",
+              "currentOccupation": "baker",
+              "tick": 1,
+              "eventId": "j-ada"
+            },
+            {
+              "actorId": "bo",
+              "displayName": "Bo",
+              "currentOccupation": "mason",
+              "tick": 1,
+              "eventId": "j-bo"
+            }
+          ],
+          "retractedEventIds": []
+        },
+        "items": [
+          {
+            "eventId": "j-ada",
+            "tick": 1,
+            "source": "community",
+            "category": "significant",
+            "kind": "joinCommunity",
+            "salience": 50,
+            "summary": "ada joined north (seed).",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "ada"
+            ],
+            "evidenceIds": [],
+            "outcome": "seed"
+          },
+          {
+            "eventId": "j-bo",
+            "tick": 1,
+            "source": "community",
+            "category": "significant",
+            "kind": "joinCommunity",
+            "salience": 50,
+            "summary": "bo joined north (seed).",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "bo"
+            ],
+            "evidenceIds": [],
+            "outcome": "seed"
+          },
+          {
+            "eventId": "j-carer",
+            "tick": 1,
+            "source": "community",
+            "category": "significant",
+            "kind": "joinCommunity",
+            "salience": 50,
+            "summary": "carer joined north (seed).",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "carer"
+            ],
+            "evidenceIds": [],
+            "outcome": "seed"
+          }
+        ],
+        "nextCursor": "eyJ2IjoxLCJzY29wZSI6InZpc2l0U3VtbWFyeSIsIndvcmxkIjoidmlzaXQtZml4dHVyZSIsImNvbW11bml0eUlkIjoibm9ydGgiLCJhdWRpZW5jZSI6ImF1dGhvcml6ZWQiLCJhbmNob3JUaWNrIjowLCJjb21tVG90YWxFdmVyIjowLCJjb21tRm9sZGVkU2VlbiI6MCwiY2hyb25Db3VudCI6MCwibGNDb3VudCI6MCwiaGhDb3VudCI6MCwiZGlwVG90YWxFdmVyIjowLCJkaXBGb2xkZWRTZWVuIjowLCJwcmVmaXhGaW5nZXJwcmludCI6IiIsImlzUGFnZUN1cnNvciI6dHJ1ZSwicGFnZUlzSW5pdGlhbFZpc2l0Ijp0cnVlLCJ2aWV3ZXJJZCI6ImFkYSIsInBhZ2VCYXNlbGluZVRpY2siOjAsInBhZ2VBc09mVGljayI6NSwicGFnZUxhc3RUaWNrIjoxLCJwYWdlTGFzdElkIjoiai1jYXJlciIsInBhZ2VMYXN0U291cmNlIjoiY29tbXVuaXR5IiwiYW5jaG9yUGVybVN0cnVjdHVyYWxDb3VudCI6MH0"
+      }
+    },
+    {
+      "label": "visit1-ada-page2",
+      "op": "communityVisitSummary",
+      "data": {
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "viewerId": "ada",
+        "limit": 3,
+        "cursor": "eyJ2IjoxLCJzY29wZSI6InZpc2l0U3VtbWFyeSIsIndvcmxkIjoidmlzaXQtZml4dHVyZSIsImNvbW11bml0eUlkIjoibm9ydGgiLCJhdWRpZW5jZSI6ImF1dGhvcml6ZWQiLCJhbmNob3JUaWNrIjowLCJjb21tVG90YWxFdmVyIjowLCJjb21tRm9sZGVkU2VlbiI6MCwiY2hyb25Db3VudCI6MCwibGNDb3VudCI6MCwiaGhDb3VudCI6MCwiZGlwVG90YWxFdmVyIjowLCJkaXBGb2xkZWRTZWVuIjowLCJwcmVmaXhGaW5nZXJwcmludCI6IiIsImlzUGFnZUN1cnNvciI6dHJ1ZSwicGFnZUlzSW5pdGlhbFZpc2l0Ijp0cnVlLCJ2aWV3ZXJJZCI6ImFkYSIsInBhZ2VCYXNlbGluZVRpY2siOjAsInBhZ2VBc09mVGljayI6NSwicGFnZUxhc3RUaWNrIjoxLCJwYWdlTGFzdElkIjoiai1jYXJlciIsInBhZ2VMYXN0U291cmNlIjoiY29tbXVuaXR5IiwiYW5jaG9yUGVybVN0cnVjdHVyYWxDb3VudCI6MH0",
+        "asOfTick": 5
+      },
+      "ok": true,
+      "response": {
+        "contractVersion": 1,
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "baselineTick": 0,
+        "asOfTick": 5,
+        "authorized": true,
+        "unchanged": false,
+        "historyGap": false,
+        "totalItems": 5,
+        "hasMore": false,
+        "populationNet": {
+          "baselineTick": 0,
+          "asOfTick": 5,
+          "baselinePopulation": 0,
+          "seeds": 3,
+          "births": 0,
+          "arrivals": 0,
+          "deaths": 0,
+          "departures": 0,
+          "closingPopulation": 3,
+          "netDelta": 3,
+          "reconciled": true
+        },
+        "summary": {
+          "significantEventsCount": 5,
+          "movesCount": 0,
+          "birthsCount": 0,
+          "deathsCount": 0,
+          "partnershipChangesCount": 0,
+          "adoptionChangesCount": 0,
+          "guardianChangesCount": 0,
+          "workOutcomesCount": 0,
+          "buildingOutcomesCount": 0,
+          "householdDeltasCount": 0,
+          "occupationDeltasCount": 2,
+          "defenseOutcomesCount": 0,
+          "householdDeltas": [],
+          "occupationDeltas": [
+            {
+              "actorId": "ada",
+              "displayName": "Ada",
+              "currentOccupation": "baker",
+              "tick": 1,
+              "eventId": "j-ada"
+            },
+            {
+              "actorId": "bo",
+              "displayName": "Bo",
+              "currentOccupation": "mason",
+              "tick": 1,
+              "eventId": "j-bo"
+            }
+          ],
+          "retractedEventIds": []
+        },
+        "items": [
+          {
+            "eventId": "acc-1",
+            "tick": 2,
+            "source": "community",
+            "category": "significant",
+            "kind": "accomplishment",
+            "salience": 50,
+            "summary": "Built communal bread oven.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "ada"
+            ],
+            "evidenceIds": [],
+            "targetId": "hearth"
+          },
+          {
+            "eventId": "zz-market",
+            "tick": 5,
+            "source": "community",
+            "category": "significant",
+            "kind": "event",
+            "salience": 50,
+            "summary": "Morning market opened.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [],
+            "evidenceIds": [],
+            "targetId": "square",
+            "outcome": "market"
+          }
+        ],
+        "nextCursor": "eyJ2IjoxLCJzY29wZSI6InZpc2l0U3VtbWFyeSIsIndvcmxkIjoidmlzaXQtZml4dHVyZSIsImNvbW11bml0eUlkIjoibm9ydGgiLCJhdWRpZW5jZSI6ImF1dGhvcml6ZWQiLCJhbmNob3JUaWNrIjo1LCJjb21tVG90YWxFdmVyIjo1LCJjb21tRm9sZGVkU2VlbiI6MCwiY2hyb25Db3VudCI6MCwibGNDb3VudCI6MCwiaGhDb3VudCI6MCwiZGlwVG90YWxFdmVyIjowLCJkaXBGb2xkZWRTZWVuIjowLCJwcmVmaXhGaW5nZXJwcmludCI6ImRkYzg5ZDllNjZiYmUwMzg5ZGYxZTZlMzZlNjMwZGExMTdmNTQzZDA5YzFkZTU0YTYyZTFhMzQxYmMwNDllNTciLCJpc1BhZ2VDdXJzb3IiOmZhbHNlLCJwYWdlSXNJbml0aWFsVmlzaXQiOmZhbHNlLCJ2aWV3ZXJJZCI6ImFkYSIsImFuY2hvclRpY2tFdmVudElkcyI6WyJ6ei1tYXJrZXQiXSwiYW5jaG9yUGVybVN0cnVjdHVyYWxDb3VudCI6MX0"
+      }
+    },
+    {
+      "label": "visit-unchanged",
+      "op": "communityVisitSummary",
+      "data": {
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "viewerId": "ada",
+        "cursor": "eyJ2IjoxLCJzY29wZSI6InZpc2l0U3VtbWFyeSIsIndvcmxkIjoidmlzaXQtZml4dHVyZSIsImNvbW11bml0eUlkIjoibm9ydGgiLCJhdWRpZW5jZSI6ImF1dGhvcml6ZWQiLCJhbmNob3JUaWNrIjo1LCJjb21tVG90YWxFdmVyIjo1LCJjb21tRm9sZGVkU2VlbiI6MCwiY2hyb25Db3VudCI6MCwibGNDb3VudCI6MCwiaGhDb3VudCI6MCwiZGlwVG90YWxFdmVyIjowLCJkaXBGb2xkZWRTZWVuIjowLCJwcmVmaXhGaW5nZXJwcmludCI6ImRkYzg5ZDllNjZiYmUwMzg5ZGYxZTZlMzZlNjMwZGExMTdmNTQzZDA5YzFkZTU0YTYyZTFhMzQxYmMwNDllNTciLCJpc1BhZ2VDdXJzb3IiOmZhbHNlLCJwYWdlSXNJbml0aWFsVmlzaXQiOmZhbHNlLCJ2aWV3ZXJJZCI6ImFkYSIsImFuY2hvclRpY2tFdmVudElkcyI6WyJ6ei1tYXJrZXQiXSwiYW5jaG9yUGVybVN0cnVjdHVyYWxDb3VudCI6MX0"
+      },
+      "ok": true,
+      "response": {
+        "contractVersion": 1,
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "baselineTick": 5,
+        "asOfTick": 5,
+        "authorized": true,
+        "unchanged": true,
+        "historyGap": false,
+        "totalItems": 0,
+        "hasMore": false,
+        "populationNet": {
+          "baselineTick": 5,
+          "asOfTick": 5,
+          "baselinePopulation": 3,
+          "seeds": 0,
+          "births": 0,
+          "arrivals": 0,
+          "deaths": 0,
+          "departures": 0,
+          "closingPopulation": 3,
+          "netDelta": 0,
+          "reconciled": true
+        },
+        "summary": {
+          "significantEventsCount": 0,
+          "movesCount": 0,
+          "birthsCount": 0,
+          "deathsCount": 0,
+          "partnershipChangesCount": 0,
+          "adoptionChangesCount": 0,
+          "guardianChangesCount": 0,
+          "workOutcomesCount": 0,
+          "buildingOutcomesCount": 0,
+          "householdDeltasCount": 0,
+          "occupationDeltasCount": 0,
+          "defenseOutcomesCount": 0,
+          "householdDeltas": [],
+          "occupationDeltas": [],
+          "retractedEventIds": []
+        },
+        "items": [],
+        "nextCursor": "eyJ2IjoxLCJzY29wZSI6InZpc2l0U3VtbWFyeSIsIndvcmxkIjoidmlzaXQtZml4dHVyZSIsImNvbW11bml0eUlkIjoibm9ydGgiLCJhdWRpZW5jZSI6ImF1dGhvcml6ZWQiLCJhbmNob3JUaWNrIjo1LCJjb21tVG90YWxFdmVyIjo1LCJjb21tRm9sZGVkU2VlbiI6MCwiY2hyb25Db3VudCI6MCwibGNDb3VudCI6MCwiaGhDb3VudCI6MCwiZGlwVG90YWxFdmVyIjowLCJkaXBGb2xkZWRTZWVuIjowLCJwcmVmaXhGaW5nZXJwcmludCI6ImRkYzg5ZDllNjZiYmUwMzg5ZGYxZTZlMzZlNjMwZGExMTdmNTQzZDA5YzFkZTU0YTYyZTFhMzQxYmMwNDllNTciLCJpc1BhZ2VDdXJzb3IiOmZhbHNlLCJwYWdlSXNJbml0aWFsVmlzaXQiOmZhbHNlLCJ2aWV3ZXJJZCI6ImFkYSIsImFuY2hvclRpY2tFdmVudElkcyI6WyJ6ei1tYXJrZXQiXSwiYW5jaG9yUGVybVN0cnVjdHVyYWxDb3VudCI6MX0"
+      }
+    },
+    {
+      "label": "tied-bell-5",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "aa-bell",
+        "tick": 5,
+        "communityId": "north",
+        "kind": "event",
+        "targetId": "bell",
+        "outcome": "rung",
+        "summary": "Second bell at dusk."
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "arrival-newcomer",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "mv-newcomer",
+        "tick": 6,
+        "communityId": "north",
+        "kind": "joinCommunity",
+        "actorId": "newcomer",
+        "stage": "adult",
+        "occupation": "smith",
+        "outcome": "arrival"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "birth-child",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "birth-child",
+        "tick": 7,
+        "communityId": "north",
+        "kind": "joinCommunity",
+        "actorId": "child",
+        "stage": "infant",
+        "outcome": "birth"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "adopt-child",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "adopt-child",
+        "tick": 7,
+        "communityId": "north",
+        "kind": "parent",
+        "actorId": "child",
+        "relatedActorId": "ada",
+        "relationKind": "adoptive"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "partner-ab",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "part-ab",
+        "tick": 8,
+        "communityId": "north",
+        "kind": "partner",
+        "actorId": "ada",
+        "relatedActorId": "bo",
+        "outcome": "begin"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "guardian-child",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "guard-child",
+        "tick": 8,
+        "communityId": "north",
+        "kind": "guardian",
+        "actorId": "child",
+        "relatedActorId": "carer",
+        "outcome": "assign"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "work-mill",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "work-1",
+        "tick": 9,
+        "communityId": "north",
+        "kind": "workOutcome",
+        "actorId": "ada",
+        "targetId": "mill",
+        "occupation": "miller",
+        "outcome": "completed",
+        "summary": "Milled winter rye."
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "build-granary",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "build-1",
+        "tick": 9,
+        "communityId": "north",
+        "kind": "constructionComplete",
+        "actorId": "bo",
+        "targetId": "granary",
+        "outcome": "completed",
+        "summary": "Granary roof finished."
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "occ-bo",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "occ-bo",
+        "tick": 10,
+        "communityId": "north",
+        "kind": "setOccupation",
+        "actorId": "bo",
+        "occupation": "master-mason"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "hh-form",
+      "op": "recordHousehold",
+      "data": {
+        "eventId": "hh-1",
+        "tick": 10,
+        "householdId": "hearth-north",
+        "kind": "form",
+        "actorId": "ada",
+        "site": "north"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "hh-join",
+      "op": "recordHousehold",
+      "data": {
+        "eventId": "hh-2",
+        "tick": 10,
+        "householdId": "hearth-north",
+        "kind": "join",
+        "actorId": "bo"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "defense-wall",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "def-1",
+        "tick": 11,
+        "communityId": "north",
+        "kind": "defenseOutcome",
+        "actorId": "carer",
+        "targetId": "palisade",
+        "outcome": "repelled",
+        "summary": "Repelled night wolves."
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "enc-skirmish",
+      "op": "recordEncounter",
+      "data": {
+        "eventId": "enc-1",
+        "tick": 11,
+        "encounterId": "enc-1",
+        "category": "skirmish",
+        "outcome": "victory",
+        "sides": [
+          {
+            "affiliationId": "watch",
+            "result": "win",
+            "participantActorIds": [
+              "carer"
+            ]
+          },
+          {
+            "affiliationId": "pack",
+            "result": "loss"
+          }
+        ],
+        "siteId": "north",
+        "witnessActorIds": [
+          "ada"
+        ],
+        "reason": "Watch held north gate."
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "retract-acc",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "ret-acc",
+        "tick": 12,
+        "communityId": "north",
+        "kind": "retract",
+        "retractsEventId": "acc-1"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "visit2-ada-return",
+      "op": "communityVisitSummary",
+      "data": {
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "viewerId": "ada",
+        "cursor": "eyJ2IjoxLCJzY29wZSI6InZpc2l0U3VtbWFyeSIsIndvcmxkIjoidmlzaXQtZml4dHVyZSIsImNvbW11bml0eUlkIjoibm9ydGgiLCJhdWRpZW5jZSI6ImF1dGhvcml6ZWQiLCJhbmNob3JUaWNrIjo1LCJjb21tVG90YWxFdmVyIjo1LCJjb21tRm9sZGVkU2VlbiI6MCwiY2hyb25Db3VudCI6MCwibGNDb3VudCI6MCwiaGhDb3VudCI6MCwiZGlwVG90YWxFdmVyIjowLCJkaXBGb2xkZWRTZWVuIjowLCJwcmVmaXhGaW5nZXJwcmludCI6ImRkYzg5ZDllNjZiYmUwMzg5ZGYxZTZlMzZlNjMwZGExMTdmNTQzZDA5YzFkZTU0YTYyZTFhMzQxYmMwNDllNTciLCJpc1BhZ2VDdXJzb3IiOmZhbHNlLCJwYWdlSXNJbml0aWFsVmlzaXQiOmZhbHNlLCJ2aWV3ZXJJZCI6ImFkYSIsImFuY2hvclRpY2tFdmVudElkcyI6WyJ6ei1tYXJrZXQiXSwiYW5jaG9yUGVybVN0cnVjdHVyYWxDb3VudCI6MX0"
+      },
+      "ok": true,
+      "response": {
+        "contractVersion": 1,
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "baselineTick": 5,
+        "asOfTick": 12,
+        "authorized": true,
+        "unchanged": false,
+        "historyGap": false,
+        "totalItems": 13,
+        "hasMore": false,
+        "populationNet": {
+          "baselineTick": 5,
+          "asOfTick": 12,
+          "baselinePopulation": 3,
+          "seeds": 0,
+          "births": 1,
+          "arrivals": 1,
+          "deaths": 0,
+          "departures": 0,
+          "closingPopulation": 5,
+          "netDelta": 2,
+          "reconciled": true
+        },
+        "summary": {
+          "significantEventsCount": 1,
+          "movesCount": 1,
+          "birthsCount": 1,
+          "deathsCount": 0,
+          "partnershipChangesCount": 1,
+          "adoptionChangesCount": 1,
+          "guardianChangesCount": 1,
+          "workOutcomesCount": 1,
+          "buildingOutcomesCount": 1,
+          "householdDeltasCount": 1,
+          "occupationDeltasCount": 2,
+          "defenseOutcomesCount": 2,
+          "householdDeltas": [
+            {
+              "householdId": "hearth-north",
+              "action": "formed",
+              "joinedActors": [
+                "ada",
+                "bo"
+              ],
+              "leftActors": [],
+              "memberNetDelta": 2,
+              "tick": 10,
+              "eventIds": [
+                "hh-1",
+                "hh-2"
+              ]
+            }
+          ],
+          "occupationDeltas": [
+            {
+              "actorId": "newcomer",
+              "displayName": "Reed",
+              "currentOccupation": "smith",
+              "tick": 6,
+              "eventId": "mv-newcomer"
+            },
+            {
+              "actorId": "bo",
+              "displayName": "Bo",
+              "previousOccupation": "mason",
+              "currentOccupation": "master-mason",
+              "tick": 10,
+              "eventId": "occ-bo"
+            }
+          ],
+          "retractedEventIds": [
+            "acc-1"
+          ]
+        },
+        "items": [
+          {
+            "eventId": "aa-bell",
+            "tick": 5,
+            "source": "community",
+            "category": "significant",
+            "kind": "event",
+            "salience": 50,
+            "summary": "Second bell at dusk.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [],
+            "evidenceIds": [],
+            "targetId": "bell",
+            "outcome": "rung"
+          },
+          {
+            "eventId": "mv-newcomer",
+            "tick": 6,
+            "source": "community",
+            "category": "move",
+            "kind": "joinCommunity",
+            "salience": 50,
+            "summary": "newcomer joined north (arrival).",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "newcomer"
+            ],
+            "evidenceIds": [],
+            "outcome": "arrival"
+          },
+          {
+            "eventId": "adopt-child",
+            "tick": 7,
+            "source": "community",
+            "category": "adoption",
+            "kind": "parent",
+            "salience": 50,
+            "summary": "ada recorded as adoptive parent of child.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "ada",
+              "child"
+            ],
+            "evidenceIds": []
+          },
+          {
+            "eventId": "birth-child",
+            "tick": 7,
+            "source": "community",
+            "category": "birth",
+            "kind": "joinCommunity",
+            "salience": 50,
+            "summary": "child joined north (birth).",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "child"
+            ],
+            "evidenceIds": [],
+            "outcome": "birth"
+          },
+          {
+            "eventId": "guard-child",
+            "tick": 8,
+            "source": "community",
+            "category": "guardian",
+            "kind": "guardian",
+            "salience": 50,
+            "summary": "Guardian assign for child: carer.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "carer",
+              "child"
+            ],
+            "evidenceIds": [],
+            "outcome": "assign"
+          },
+          {
+            "eventId": "part-ab",
+            "tick": 8,
+            "source": "community",
+            "category": "partnership",
+            "kind": "partner",
+            "salience": 50,
+            "summary": "Partnership begin between ada and bo.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "ada",
+              "bo"
+            ],
+            "evidenceIds": [],
+            "outcome": "begin"
+          },
+          {
+            "eventId": "build-1",
+            "tick": 9,
+            "source": "community",
+            "category": "building",
+            "kind": "constructionComplete",
+            "salience": 50,
+            "summary": "Granary roof finished.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "bo"
+            ],
+            "evidenceIds": [],
+            "targetId": "granary",
+            "outcome": "completed"
+          },
+          {
+            "eventId": "work-1",
+            "tick": 9,
+            "source": "community",
+            "category": "work",
+            "kind": "workOutcome",
+            "salience": 50,
+            "summary": "Milled winter rye.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "ada"
+            ],
+            "evidenceIds": [],
+            "targetId": "mill",
+            "outcome": "completed"
+          },
+          {
+            "eventId": "hh-1",
+            "tick": 10,
+            "source": "household",
+            "category": "household",
+            "kind": "household.form",
+            "salience": 40,
+            "summary": "Household hearth-north form.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "ada"
+            ],
+            "evidenceIds": [],
+            "targetId": "hearth-north",
+            "outcome": "form"
+          },
+          {
+            "eventId": "hh-2",
+            "tick": 10,
+            "source": "household",
+            "category": "household",
+            "kind": "household.join",
+            "salience": 40,
+            "summary": "Household hearth-north join.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "bo"
+            ],
+            "evidenceIds": [],
+            "targetId": "hearth-north",
+            "outcome": "join"
+          },
+          {
+            "eventId": "occ-bo",
+            "tick": 10,
+            "source": "community",
+            "category": "occupation",
+            "kind": "setOccupation",
+            "salience": 50,
+            "summary": "bo began work as master-mason.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "bo"
+            ],
+            "evidenceIds": []
+          },
+          {
+            "eventId": "def-1",
+            "tick": 11,
+            "source": "community",
+            "category": "defense",
+            "kind": "defenseOutcome",
+            "salience": 50,
+            "summary": "Repelled night wolves.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "carer"
+            ],
+            "evidenceIds": [],
+            "targetId": "palisade",
+            "outcome": "repelled"
+          },
+          {
+            "eventId": "enc-1",
+            "tick": 11,
+            "source": "diplomacy",
+            "category": "defense",
+            "kind": "diplomacy.skirmish",
+            "salience": 75,
+            "summary": "Watch held north gate.",
+            "visibility": "witnessed",
+            "basis": "witnessed",
+            "actors": [
+              "ada",
+              "carer"
+            ],
+            "evidenceIds": [],
+            "targetId": "north",
+            "outcome": "victory"
+          }
+        ],
+        "nextCursor": "eyJ2IjoxLCJzY29wZSI6InZpc2l0U3VtbWFyeSIsIndvcmxkIjoidmlzaXQtZml4dHVyZSIsImNvbW11bml0eUlkIjoibm9ydGgiLCJhdWRpZW5jZSI6ImF1dGhvcml6ZWQiLCJhbmNob3JUaWNrIjoxMiwiY29tbVRvdGFsRXZlciI6MTYsImNvbW1Gb2xkZWRTZWVuIjowLCJjaHJvbkNvdW50IjowLCJsY0NvdW50IjowLCJoaENvdW50IjoyLCJkaXBUb3RhbEV2ZXIiOjEsImRpcEZvbGRlZFNlZW4iOjAsInByZWZpeEZpbmdlcnByaW50IjoiMmQ2OTg1ODdjMGM3ZWFiMjVmNGRlZjVhYTRhOTYxYWIxZDU0YzdlYTJhZThjYWU1MDQ2YjA3ZmFhYzIwOGU5NyIsImlzUGFnZUN1cnNvciI6ZmFsc2UsInBhZ2VJc0luaXRpYWxWaXNpdCI6ZmFsc2UsInZpZXdlcklkIjoiYWRhIiwiYW5jaG9yV2l0bmVzc2VkSWRzIjpbImVuYy0xIl0sImFuY2hvclRpY2tFdmVudElkcyI6W10sImFuY2hvclJldHJhY3RlZElkcyI6WyJhY2MtMSJdLCJhbmNob3JQZXJtU3RydWN0dXJhbENvdW50IjoxfQ"
+      }
+    },
+    {
+      "label": "grant-chron",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "acc-g",
+        "tick": 12,
+        "communityId": "north",
+        "kind": "setAccess",
+        "actorId": "chron-1",
+        "authorized": true
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "visit-chron1-v1",
+      "op": "communityVisitSummary",
+      "data": {
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "viewerId": "chron-1"
+      },
+      "ok": true,
+      "response": {
+        "contractVersion": 1,
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "baselineTick": 0,
+        "asOfTick": 12,
+        "authorized": true,
+        "unchanged": false,
+        "historyGap": false,
+        "totalItems": 16,
+        "hasMore": false,
+        "populationNet": {
+          "baselineTick": 0,
+          "asOfTick": 12,
+          "baselinePopulation": 0,
+          "seeds": 3,
+          "births": 1,
+          "arrivals": 1,
+          "deaths": 0,
+          "departures": 0,
+          "closingPopulation": 5,
+          "netDelta": 5,
+          "reconciled": true
+        },
+        "summary": {
+          "significantEventsCount": 5,
+          "movesCount": 1,
+          "birthsCount": 1,
+          "deathsCount": 0,
+          "partnershipChangesCount": 1,
+          "adoptionChangesCount": 1,
+          "guardianChangesCount": 1,
+          "workOutcomesCount": 1,
+          "buildingOutcomesCount": 1,
+          "householdDeltasCount": 1,
+          "occupationDeltasCount": 4,
+          "defenseOutcomesCount": 1,
+          "householdDeltas": [
+            {
+              "householdId": "hearth-north",
+              "action": "formed",
+              "joinedActors": [
+                "ada",
+                "bo"
+              ],
+              "leftActors": [],
+              "memberNetDelta": 2,
+              "tick": 10,
+              "eventIds": [
+                "hh-1",
+                "hh-2"
+              ]
+            }
+          ],
+          "occupationDeltas": [
+            {
+              "actorId": "ada",
+              "displayName": "Ada",
+              "currentOccupation": "baker",
+              "tick": 1,
+              "eventId": "j-ada"
+            },
+            {
+              "actorId": "bo",
+              "displayName": "Bo",
+              "currentOccupation": "mason",
+              "tick": 1,
+              "eventId": "j-bo"
+            },
+            {
+              "actorId": "newcomer",
+              "displayName": "Reed",
+              "currentOccupation": "smith",
+              "tick": 6,
+              "eventId": "mv-newcomer"
+            },
+            {
+              "actorId": "bo",
+              "displayName": "Bo",
+              "previousOccupation": "mason",
+              "currentOccupation": "master-mason",
+              "tick": 10,
+              "eventId": "occ-bo"
+            }
+          ],
+          "retractedEventIds": []
+        },
+        "items": [
+          {
+            "eventId": "j-ada",
+            "tick": 1,
+            "source": "community",
+            "category": "significant",
+            "kind": "joinCommunity",
+            "salience": 50,
+            "summary": "ada joined north (seed).",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "ada"
+            ],
+            "evidenceIds": [],
+            "outcome": "seed"
+          },
+          {
+            "eventId": "j-bo",
+            "tick": 1,
+            "source": "community",
+            "category": "significant",
+            "kind": "joinCommunity",
+            "salience": 50,
+            "summary": "bo joined north (seed).",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "bo"
+            ],
+            "evidenceIds": [],
+            "outcome": "seed"
+          },
+          {
+            "eventId": "j-carer",
+            "tick": 1,
+            "source": "community",
+            "category": "significant",
+            "kind": "joinCommunity",
+            "salience": 50,
+            "summary": "carer joined north (seed).",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "carer"
+            ],
+            "evidenceIds": [],
+            "outcome": "seed"
+          },
+          {
+            "eventId": "aa-bell",
+            "tick": 5,
+            "source": "community",
+            "category": "significant",
+            "kind": "event",
+            "salience": 50,
+            "summary": "Second bell at dusk.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [],
+            "evidenceIds": [],
+            "targetId": "bell",
+            "outcome": "rung"
+          },
+          {
+            "eventId": "zz-market",
+            "tick": 5,
+            "source": "community",
+            "category": "significant",
+            "kind": "event",
+            "salience": 50,
+            "summary": "Morning market opened.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [],
+            "evidenceIds": [],
+            "targetId": "square",
+            "outcome": "market"
+          },
+          {
+            "eventId": "mv-newcomer",
+            "tick": 6,
+            "source": "community",
+            "category": "move",
+            "kind": "joinCommunity",
+            "salience": 50,
+            "summary": "newcomer joined north (arrival).",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "newcomer"
+            ],
+            "evidenceIds": [],
+            "outcome": "arrival"
+          },
+          {
+            "eventId": "adopt-child",
+            "tick": 7,
+            "source": "community",
+            "category": "adoption",
+            "kind": "parent",
+            "salience": 50,
+            "summary": "ada recorded as adoptive parent of child.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "ada",
+              "child"
+            ],
+            "evidenceIds": []
+          },
+          {
+            "eventId": "birth-child",
+            "tick": 7,
+            "source": "community",
+            "category": "birth",
+            "kind": "joinCommunity",
+            "salience": 50,
+            "summary": "child joined north (birth).",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "child"
+            ],
+            "evidenceIds": [],
+            "outcome": "birth"
+          },
+          {
+            "eventId": "guard-child",
+            "tick": 8,
+            "source": "community",
+            "category": "guardian",
+            "kind": "guardian",
+            "salience": 50,
+            "summary": "Guardian assign for child: carer.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "carer",
+              "child"
+            ],
+            "evidenceIds": [],
+            "outcome": "assign"
+          },
+          {
+            "eventId": "part-ab",
+            "tick": 8,
+            "source": "community",
+            "category": "partnership",
+            "kind": "partner",
+            "salience": 50,
+            "summary": "Partnership begin between ada and bo.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "ada",
+              "bo"
+            ],
+            "evidenceIds": [],
+            "outcome": "begin"
+          },
+          {
+            "eventId": "build-1",
+            "tick": 9,
+            "source": "community",
+            "category": "building",
+            "kind": "constructionComplete",
+            "salience": 50,
+            "summary": "Granary roof finished.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "bo"
+            ],
+            "evidenceIds": [],
+            "targetId": "granary",
+            "outcome": "completed"
+          },
+          {
+            "eventId": "work-1",
+            "tick": 9,
+            "source": "community",
+            "category": "work",
+            "kind": "workOutcome",
+            "salience": 50,
+            "summary": "Milled winter rye.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "ada"
+            ],
+            "evidenceIds": [],
+            "targetId": "mill",
+            "outcome": "completed"
+          },
+          {
+            "eventId": "hh-1",
+            "tick": 10,
+            "source": "household",
+            "category": "household",
+            "kind": "household.form",
+            "salience": 40,
+            "summary": "Household hearth-north form.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "ada"
+            ],
+            "evidenceIds": [],
+            "targetId": "hearth-north",
+            "outcome": "form"
+          },
+          {
+            "eventId": "hh-2",
+            "tick": 10,
+            "source": "household",
+            "category": "household",
+            "kind": "household.join",
+            "salience": 40,
+            "summary": "Household hearth-north join.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "bo"
+            ],
+            "evidenceIds": [],
+            "targetId": "hearth-north",
+            "outcome": "join"
+          },
+          {
+            "eventId": "occ-bo",
+            "tick": 10,
+            "source": "community",
+            "category": "occupation",
+            "kind": "setOccupation",
+            "salience": 50,
+            "summary": "bo began work as master-mason.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "bo"
+            ],
+            "evidenceIds": []
+          },
+          {
+            "eventId": "def-1",
+            "tick": 11,
+            "source": "community",
+            "category": "defense",
+            "kind": "defenseOutcome",
+            "salience": 50,
+            "summary": "Repelled night wolves.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "carer"
+            ],
+            "evidenceIds": [],
+            "targetId": "palisade",
+            "outcome": "repelled"
+          }
+        ],
+        "nextCursor": "eyJ2IjoxLCJzY29wZSI6InZpc2l0U3VtbWFyeSIsIndvcmxkIjoidmlzaXQtZml4dHVyZSIsImNvbW11bml0eUlkIjoibm9ydGgiLCJhdWRpZW5jZSI6ImF1dGhvcml6ZWQiLCJhbmNob3JUaWNrIjoxMiwiY29tbVRvdGFsRXZlciI6MTcsImNvbW1Gb2xkZWRTZWVuIjowLCJjaHJvbkNvdW50IjowLCJsY0NvdW50IjowLCJoaENvdW50IjoyLCJkaXBUb3RhbEV2ZXIiOjEsImRpcEZvbGRlZFNlZW4iOjAsInByZWZpeEZpbmdlcnByaW50IjoiNGIxMDA2YzAzN2NkMWU3YjUxODgwNzRmZGM2NjhjODhkNGNlYjI3MmFmYTE2NTEyZThhZDc5MGZkYzI2OTk0YSIsImlzUGFnZUN1cnNvciI6ZmFsc2UsInBhZ2VJc0luaXRpYWxWaXNpdCI6ZmFsc2UsInZpZXdlcklkIjoiY2hyb24tMSIsImFuY2hvclRpY2tFdmVudElkcyI6W10sImFuY2hvclJldHJhY3RlZElkcyI6WyJhY2MtMSJdLCJhbmNob3JQZXJtU3RydWN0dXJhbENvdW50IjoxfQ"
+      }
+    },
+    {
+      "label": "revoke-chron",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "acc-r",
+        "tick": 13,
+        "communityId": "north",
+        "kind": "setAccess",
+        "actorId": "chron-1",
+        "authorized": false
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "hidden-window-event",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "win-14",
+        "tick": 14,
+        "communityId": "north",
+        "kind": "event",
+        "actorId": "bo",
+        "targetId": "bell",
+        "outcome": "oiled",
+        "summary": "Maintained while chron-1 revoked."
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "visit-chron1-denied",
+      "op": "communityVisitSummary",
+      "data": {
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "viewerId": "chron-1",
+        "cursor": "eyJ2IjoxLCJzY29wZSI6InZpc2l0U3VtbWFyeSIsIndvcmxkIjoidmlzaXQtZml4dHVyZSIsImNvbW11bml0eUlkIjoibm9ydGgiLCJhdWRpZW5jZSI6ImF1dGhvcml6ZWQiLCJhbmNob3JUaWNrIjoxMiwiY29tbVRvdGFsRXZlciI6MTcsImNvbW1Gb2xkZWRTZWVuIjowLCJjaHJvbkNvdW50IjowLCJsY0NvdW50IjowLCJoaENvdW50IjoyLCJkaXBUb3RhbEV2ZXIiOjEsImRpcEZvbGRlZFNlZW4iOjAsInByZWZpeEZpbmdlcnByaW50IjoiNGIxMDA2YzAzN2NkMWU3YjUxODgwNzRmZGM2NjhjODhkNGNlYjI3MmFmYTE2NTEyZThhZDc5MGZkYzI2OTk0YSIsImlzUGFnZUN1cnNvciI6ZmFsc2UsInBhZ2VJc0luaXRpYWxWaXNpdCI6ZmFsc2UsInZpZXdlcklkIjoiY2hyb24tMSIsImFuY2hvclRpY2tFdmVudElkcyI6W10sImFuY2hvclJldHJhY3RlZElkcyI6WyJhY2MtMSJdLCJhbmNob3JQZXJtU3RydWN0dXJhbENvdW50IjoxfQ"
+      },
+      "ok": true,
+      "response": {
+        "contractVersion": 1,
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "baselineTick": 0,
+        "asOfTick": 14,
+        "authorized": false,
+        "unchanged": false,
+        "historyGap": false,
+        "totalItems": 0,
+        "hasMore": false,
+        "populationNet": {
+          "baselineTick": 0,
+          "asOfTick": 14,
+          "baselinePopulation": 0,
+          "seeds": 0,
+          "births": 0,
+          "arrivals": 0,
+          "deaths": 0,
+          "departures": 0,
+          "closingPopulation": 0,
+          "netDelta": 0,
+          "reconciled": true
+        },
+        "summary": {
+          "significantEventsCount": 0,
+          "movesCount": 0,
+          "birthsCount": 0,
+          "deathsCount": 0,
+          "partnershipChangesCount": 0,
+          "adoptionChangesCount": 0,
+          "guardianChangesCount": 0,
+          "workOutcomesCount": 0,
+          "buildingOutcomesCount": 0,
+          "householdDeltasCount": 0,
+          "occupationDeltasCount": 0,
+          "defenseOutcomesCount": 0,
+          "householdDeltas": [],
+          "occupationDeltas": [],
+          "retractedEventIds": []
+        },
+        "items": [],
+        "deniedReason": "unauthorized_viewer"
+      }
+    },
+    {
+      "label": "regrant-chron",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "acc-rg",
+        "tick": 15,
+        "communityId": "north",
+        "kind": "setAccess",
+        "actorId": "chron-1",
+        "authorized": true
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "after-regrant-event",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "aft-16",
+        "tick": 16,
+        "communityId": "north",
+        "kind": "event",
+        "actorId": "ada",
+        "targetId": "bell",
+        "outcome": "rung",
+        "summary": "After chronicler regrant."
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "visit-chron1-regranted",
+      "op": "communityVisitSummary",
+      "data": {
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "viewerId": "chron-1",
+        "cursor": "eyJ2IjoxLCJzY29wZSI6InZpc2l0U3VtbWFyeSIsIndvcmxkIjoidmlzaXQtZml4dHVyZSIsImNvbW11bml0eUlkIjoibm9ydGgiLCJhdWRpZW5jZSI6ImF1dGhvcml6ZWQiLCJhbmNob3JUaWNrIjoxMiwiY29tbVRvdGFsRXZlciI6MTcsImNvbW1Gb2xkZWRTZWVuIjowLCJjaHJvbkNvdW50IjowLCJsY0NvdW50IjowLCJoaENvdW50IjoyLCJkaXBUb3RhbEV2ZXIiOjEsImRpcEZvbGRlZFNlZW4iOjAsInByZWZpeEZpbmdlcnByaW50IjoiNGIxMDA2YzAzN2NkMWU3YjUxODgwNzRmZGM2NjhjODhkNGNlYjI3MmFmYTE2NTEyZThhZDc5MGZkYzI2OTk0YSIsImlzUGFnZUN1cnNvciI6ZmFsc2UsInBhZ2VJc0luaXRpYWxWaXNpdCI6ZmFsc2UsInZpZXdlcklkIjoiY2hyb24tMSIsImFuY2hvclRpY2tFdmVudElkcyI6W10sImFuY2hvclJldHJhY3RlZElkcyI6WyJhY2MtMSJdLCJhbmNob3JQZXJtU3RydWN0dXJhbENvdW50IjoxfQ"
+      },
+      "ok": true,
+      "response": {
+        "contractVersion": 1,
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "baselineTick": 15,
+        "asOfTick": 16,
+        "authorized": true,
+        "unchanged": false,
+        "historyGap": true,
+        "gapReason": "permission_changed",
+        "totalItems": 1,
+        "hasMore": false,
+        "populationNet": {
+          "baselineTick": 15,
+          "asOfTick": 16,
+          "baselinePopulation": 5,
+          "seeds": 0,
+          "births": 0,
+          "arrivals": 0,
+          "deaths": 0,
+          "departures": 0,
+          "closingPopulation": 5,
+          "netDelta": 0,
+          "reconciled": true
+        },
+        "summary": {
+          "significantEventsCount": 1,
+          "movesCount": 0,
+          "birthsCount": 0,
+          "deathsCount": 0,
+          "partnershipChangesCount": 0,
+          "adoptionChangesCount": 0,
+          "guardianChangesCount": 0,
+          "workOutcomesCount": 0,
+          "buildingOutcomesCount": 0,
+          "householdDeltasCount": 0,
+          "occupationDeltasCount": 0,
+          "defenseOutcomesCount": 0,
+          "householdDeltas": [],
+          "occupationDeltas": [],
+          "retractedEventIds": []
+        },
+        "items": [
+          {
+            "eventId": "aft-16",
+            "tick": 16,
+            "source": "community",
+            "category": "significant",
+            "kind": "event",
+            "salience": 50,
+            "summary": "After chronicler regrant.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "ada"
+            ],
+            "evidenceIds": [],
+            "targetId": "bell",
+            "outcome": "rung"
+          }
+        ],
+        "nextCursor": "eyJ2IjoxLCJzY29wZSI6InZpc2l0U3VtbWFyeSIsIndvcmxkIjoidmlzaXQtZml4dHVyZSIsImNvbW11bml0eUlkIjoibm9ydGgiLCJhdWRpZW5jZSI6ImF1dGhvcml6ZWQiLCJhbmNob3JUaWNrIjoxNiwiY29tbVRvdGFsRXZlciI6MjEsImNvbW1Gb2xkZWRTZWVuIjowLCJjaHJvbkNvdW50IjowLCJsY0NvdW50IjowLCJoaENvdW50IjoyLCJkaXBUb3RhbEV2ZXIiOjEsImRpcEZvbGRlZFNlZW4iOjAsInByZWZpeEZpbmdlcnByaW50IjoiNTg3YzA0NzIyYjZmNjQzOWI5NTkzZTYzMTZiOWVmYjNmYWM2YWUyMmRiZjg3NmY5Nzk3OGI0MWMwMWE4ZTQ0ZCIsImlzUGFnZUN1cnNvciI6ZmFsc2UsInBhZ2VJc0luaXRpYWxWaXNpdCI6ZmFsc2UsInZpZXdlcklkIjoiY2hyb24tMSIsImFuY2hvclRpY2tFdmVudElkcyI6WyJhZnQtMTYiXSwiYW5jaG9yUmV0cmFjdGVkSWRzIjpbImFjYy0xIl0sImFuY2hvclBlcm1TdHJ1Y3R1cmFsQ291bnQiOjN9"
+      }
+    },
+    {
+      "label": "visit3-ada-after-regrant",
+      "op": "communityVisitSummary",
+      "data": {
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "viewerId": "ada",
+        "cursor": "eyJ2IjoxLCJzY29wZSI6InZpc2l0U3VtbWFyeSIsIndvcmxkIjoidmlzaXQtZml4dHVyZSIsImNvbW11bml0eUlkIjoibm9ydGgiLCJhdWRpZW5jZSI6ImF1dGhvcml6ZWQiLCJhbmNob3JUaWNrIjoxMiwiY29tbVRvdGFsRXZlciI6MTYsImNvbW1Gb2xkZWRTZWVuIjowLCJjaHJvbkNvdW50IjowLCJsY0NvdW50IjowLCJoaENvdW50IjoyLCJkaXBUb3RhbEV2ZXIiOjEsImRpcEZvbGRlZFNlZW4iOjAsInByZWZpeEZpbmdlcnByaW50IjoiMmQ2OTg1ODdjMGM3ZWFiMjVmNGRlZjVhYTRhOTYxYWIxZDU0YzdlYTJhZThjYWU1MDQ2YjA3ZmFhYzIwOGU5NyIsImlzUGFnZUN1cnNvciI6ZmFsc2UsInBhZ2VJc0luaXRpYWxWaXNpdCI6ZmFsc2UsInZpZXdlcklkIjoiYWRhIiwiYW5jaG9yV2l0bmVzc2VkSWRzIjpbImVuYy0xIl0sImFuY2hvclRpY2tFdmVudElkcyI6W10sImFuY2hvclJldHJhY3RlZElkcyI6WyJhY2MtMSJdLCJhbmNob3JQZXJtU3RydWN0dXJhbENvdW50IjoxfQ"
+      },
+      "ok": true,
+      "response": {
+        "contractVersion": 1,
+        "world": "visit-fixture",
+        "communityId": "north",
+        "audience": "authorized",
+        "baselineTick": 12,
+        "asOfTick": 16,
+        "authorized": true,
+        "unchanged": false,
+        "historyGap": false,
+        "totalItems": 2,
+        "hasMore": false,
+        "populationNet": {
+          "baselineTick": 12,
+          "asOfTick": 16,
+          "baselinePopulation": 5,
+          "seeds": 0,
+          "births": 0,
+          "arrivals": 0,
+          "deaths": 0,
+          "departures": 0,
+          "closingPopulation": 5,
+          "netDelta": 0,
+          "reconciled": true
+        },
+        "summary": {
+          "significantEventsCount": 2,
+          "movesCount": 0,
+          "birthsCount": 0,
+          "deathsCount": 0,
+          "partnershipChangesCount": 0,
+          "adoptionChangesCount": 0,
+          "guardianChangesCount": 0,
+          "workOutcomesCount": 0,
+          "buildingOutcomesCount": 0,
+          "householdDeltasCount": 0,
+          "occupationDeltasCount": 0,
+          "defenseOutcomesCount": 0,
+          "householdDeltas": [],
+          "occupationDeltas": [],
+          "retractedEventIds": []
+        },
+        "items": [
+          {
+            "eventId": "win-14",
+            "tick": 14,
+            "source": "community",
+            "category": "significant",
+            "kind": "event",
+            "salience": 50,
+            "summary": "Maintained while chron-1 revoked.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "bo"
+            ],
+            "evidenceIds": [],
+            "targetId": "bell",
+            "outcome": "oiled"
+          },
+          {
+            "eventId": "aft-16",
+            "tick": 16,
+            "source": "community",
+            "category": "significant",
+            "kind": "event",
+            "salience": 50,
+            "summary": "After chronicler regrant.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "ada"
+            ],
+            "evidenceIds": [],
+            "targetId": "bell",
+            "outcome": "rung"
+          }
+        ],
+        "nextCursor": "eyJ2IjoxLCJzY29wZSI6InZpc2l0U3VtbWFyeSIsIndvcmxkIjoidmlzaXQtZml4dHVyZSIsImNvbW11bml0eUlkIjoibm9ydGgiLCJhdWRpZW5jZSI6ImF1dGhvcml6ZWQiLCJhbmNob3JUaWNrIjoxNiwiY29tbVRvdGFsRXZlciI6MjEsImNvbW1Gb2xkZWRTZWVuIjowLCJjaHJvbkNvdW50IjowLCJsY0NvdW50IjowLCJoaENvdW50IjoyLCJkaXBUb3RhbEV2ZXIiOjEsImRpcEZvbGRlZFNlZW4iOjAsInByZWZpeEZpbmdlcnByaW50IjoiNTg3YzA0NzIyYjZmNjQzOWI5NTkzZTYzMTZiOWVmYjNmYWM2YWUyMmRiZjg3NmY5Nzk3OGI0MWMwMWE4ZTQ0ZCIsImlzUGFnZUN1cnNvciI6ZmFsc2UsInBhZ2VJc0luaXRpYWxWaXNpdCI6ZmFsc2UsInZpZXdlcklkIjoiYWRhIiwiYW5jaG9yV2l0bmVzc2VkSWRzIjpbImVuYy0xIl0sImFuY2hvclRpY2tFdmVudElkcyI6WyJhZnQtMTYiXSwiYW5jaG9yUmV0cmFjdGVkSWRzIjpbImFjYy0xIl0sImFuY2hvclBlcm1TdHJ1Y3R1cmFsQ291bnQiOjF9"
+      }
+    }
+  ],
+  "finalCursor": "eyJ2IjoxLCJzY29wZSI6InZpc2l0U3VtbWFyeSIsIndvcmxkIjoidmlzaXQtZml4dHVyZSIsImNvbW11bml0eUlkIjoibm9ydGgiLCJhdWRpZW5jZSI6ImF1dGhvcml6ZWQiLCJhbmNob3JUaWNrIjoxNiwiY29tbVRvdGFsRXZlciI6MjEsImNvbW1Gb2xkZWRTZWVuIjowLCJjaHJvbkNvdW50IjowLCJsY0NvdW50IjowLCJoaENvdW50IjoyLCJkaXBUb3RhbEV2ZXIiOjEsImRpcEZvbGRlZFNlZW4iOjAsInByZWZpeEZpbmdlcnByaW50IjoiNTg3YzA0NzIyYjZmNjQzOWI5NTkzZTYzMTZiOWVmYjNmYWM2YWUyMmRiZjg3NmY5Nzk3OGI0MWMwMWE4ZTQ0ZCIsImlzUGFnZUN1cnNvciI6ZmFsc2UsInBhZ2VJc0luaXRpYWxWaXNpdCI6ZmFsc2UsInZpZXdlcklkIjoiYWRhIiwiYW5jaG9yV2l0bmVzc2VkSWRzIjpbImVuYy0xIl0sImFuY2hvclRpY2tFdmVudElkcyI6WyJhZnQtMTYiXSwiYW5jaG9yUmV0cmFjdGVkSWRzIjpbImFjYy0xIl0sImFuY2hvclBlcm1TdHJ1Y3R1cmFsQ291bnQiOjF9"
+}

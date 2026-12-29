@@ -107,6 +107,7 @@ internal static class ModuleCommands
                 "communityFamilies" => session.CommunityFamilies(Data<CommunityFamiliesQuery>(value)),
                 "communityCensus" => session.CommunityCensus(Data<CommunityCensusQuery>(value)),
                 "communityMemorials" => session.CommunityMemorials(Data<CommunityMemorialsQuery>(value)),
+                "communityVisitSummary" => session.CommunityVisitSummary(Data<CommunityVisitSummaryQuery>(value)),
                 "observe" => new { applied = session.Observe(Data<Observation>(value)) },
                 "setMemoryPolicy" => new { applied = session.SetMemoryPolicy(Data<MemoryPolicy>(value)) },
                 "recordSocial" => new { applied = session.RecordSocial(Data<SocialEvent>(value)) },

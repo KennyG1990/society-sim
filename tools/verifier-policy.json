@@ -33,6 +33,7 @@
     "py:check_commerce",
     "py:check_commitments",
     "py:check_community_chronicle",
+    "py:check_community_visit_summary",
     "py:check_compact",
     "py:check_context",
     "py:check_cooperation",

@@ -92,7 +92,17 @@ public sealed partial class EngineSession
              (e.Kind == "withdraw" && e.EventId == id && e.Reference != null &&
               parkedSocial.Any(r => r.FalseClaim == true && r.Reference == e.Reference)))) ||
         (chronicle?.TryGetEntry(id, out var ce) == true && ce.Visibility != "public") ||
-        (chronicle?.Community.TryGetFact(id, out var cf) == true && cf.Visibility != "public");
+        (chronicle?.Community.TryGetFact(id, out var cf) == true && cf.Visibility != "public") ||
+        (diplomacy?.IsWitnessedEncounter(id) == true) ||
+        (diplomacy == null && (image.Diplomacy?.Encounters.Any(e => e.EncounterId == id && e.WitnessActorIds.Length > 0) == true ||
+                               image.Diplomacy?.FoldedWitnessedEncounterIds?.Contains(id, StringComparer.Ordinal) == true)) ||
+        chronicle?.Community.IsFoldedProtected(id) == true;
+
+    private bool CanViewerSeeExtraProtectedEvidence(string id, string viewerId, long asOfTick) =>
+        diplomacy?.CanViewerSeeEncounter(id, viewerId, asOfTick) == true ||
+        (diplomacy == null && image.Diplomacy?.Encounters.Any(e =>
+            e.EncounterId == id && e.Tick <= asOfTick && e.WitnessActorIds.Length > 0 &&
+            e.WitnessActorIds.Contains(viewerId, StringComparer.Ordinal)) == true);
 
     public CommunityHistoryView CommunityHistory(CommunityHistoryQuery query)
     {
@@ -107,7 +117,8 @@ public sealed partial class EngineSession
             effectiveLc,
             households?.Capture()?.Events ?? image.Households?.Events,
             ChronicleEvidence(query?.ViewerId),
-            IsProtectedCommunityEvidence);
+            IsProtectedCommunityEvidence,
+            CanViewerSeeExtraProtectedEvidence);
     }
 
     public CommunityFamiliesView CommunityFamilies(CommunityFamiliesQuery query)
@@ -122,7 +133,8 @@ public sealed partial class EngineSession
             effectiveLc,
             effectiveIds,
             ChronicleEvidence(query?.ViewerId),
-            IsProtectedCommunityEvidence);
+            IsProtectedCommunityEvidence,
+            CanViewerSeeExtraProtectedEvidence);
     }
 
     public CommunityCensusView CommunityCensus(CommunityCensusQuery query)
@@ -146,6 +158,34 @@ public sealed partial class EngineSession
             effectiveLc,
             effectiveIds,
             ChronicleEvidence(query?.ViewerId),
-            IsProtectedCommunityEvidence);
+            IsProtectedCommunityEvidence,
+            CanViewerSeeExtraProtectedEvidence);
+    }
+
+    public CommunityVisitSummaryView CommunityVisitSummary(CommunityVisitSummaryQuery query)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        var book = Enabled(chronicle, "chronicle");
+        var (effectiveIds, effectiveLc) = EffectiveIdentityContext();
+        var (encounters, foldedEncounters, dipFoldedThrough) = diplomacy?.CommunityEncounterSnapshot()
+            ?? (image.Diplomacy != null
+                ? (image.Diplomacy.Encounters.OrderBy(e => e.Tick).ThenBy(e => e.EncounterId, StringComparer.Ordinal).ToArray(),
+                   image.Diplomacy.FoldedEncounters,
+                   image.Diplomacy.FoldedEncountersThroughTick ?? -1L)
+                : ([], 0L, -1L));
+        return book.Community.QueryVisitSummary(
+            query,
+            world,
+            LastEventTick(),
+            book,
+            effectiveLc,
+            effectiveIds,
+            households?.Capture()?.Events ?? image.Households?.Events,
+            encounters,
+            foldedEncounters,
+            dipFoldedThrough,
+            ChronicleEvidence(query?.ViewerId),
+            IsProtectedCommunityEvidence,
+            CanViewerSeeExtraProtectedEvidence);
     }
 }

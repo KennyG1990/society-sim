@@ -100,7 +100,7 @@ def check(dotnet, archive):
         check_limit_page(dotnet, folder, run)
         base = {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday", "behavior"}
         added = {
-            "chronicle": ("chronicleVersion", {"recordChronicle", "explainChronicle", "chronicleStatus", "recordCommunityFact", "communityHistory", "communityFamilies", "communityCensus", "communityMemorials"}, set()),
+            "chronicle": ("chronicleVersion", {"recordChronicle", "explainChronicle", "chronicleStatus", "recordCommunityFact", "communityHistory", "communityFamilies", "communityCensus", "communityMemorials", "communityVisitSummary"}, set()),
             "affect": ("affectVersion", {"recordAffect", "supportAffect", "affectStatus", "setMoodPolicy", "defineMoodCause", "recordMoodCause", "advanceMood"}, {"identity"}),
             "skills": ("skillMasteryVersion", {"recordSkillGain", "skillStatus", "setSkillRustPolicy", "setSkillTalent", "setStartingSkill", "startApprenticeship", "completeApprenticeshipShift", "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember", "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus"}, {"identity"}),
             "network": ("settlementNetworkVersion", {"defineSettlement", "defineRoute", "setSettlementRelation", "dispatchCaravan", "reportCaravanEvent", "arriveCaravan", "sendDelayedMessage", "deliverDelayedMessages", "networkStatus", "settlementSignals"}, {"identity"}),
@@ -126,7 +126,7 @@ def check(dotnet, archive):
                                  ("institutions","successionVersion"),("institutions","multiHeirEstateVersion"),("institutions","fundedDispatchVersion"),("institutions","secretBallotVersion"),
                                  ("institutions","utilityVersion"),("institutions","facilityVersion"),("institutions","marketZoneVersion"),
                                  ("markets","taxationVersion"),("markets","covertMarketVersion"),
-                                 ("affect","dailyMoodVersion"),("chronicle","communityChronicleVersion"),
+                                 ("affect","dailyMoodVersion"),("chronicle","communityChronicleVersion"),("chronicle","communityVisitSummaryVersion"),
                                  ("law","adjudicationVersion"),("identity","lifecycleVersion"),("identity","householdVersion"),("identity","displayNameVersion"),
                                  ("skills","skillProfileVersion"),("skills","apprenticeshipVersion"),("skills","crewProjectVersion"),("network","caravanSponsorshipVersion")]:
             if by_id[name].get(capability)!=1:
@@ -164,7 +164,7 @@ def check(dotnet, archive):
             raise ValueError("Missing runtime longevity contract")
         if not {"turnContextStatus","replaceTurnContext"} <= set(by_id["retrieval"]["operations"]):
             raise ValueError("Missing audience operations")
-        for topic in ("community-chronicle","commitments","progress","habitat","preferences","turn-context","route-learning","procedures",
+        for topic in ("community-chronicle","community-visit-summary","commitments","progress","habitat","preferences","turn-context","route-learning","procedures",
                       "stationary-custody","agreements","help-seeking","procurement","workshops","business","sustained-activities","step-control-and-sponsorship","persistent-world-resilience","runtime-longevity"):
             if not (Path(folder)/(topic+".md")).is_file(): raise ValueError("Missing "+topic+" guide")
         if (behavior.get("behaviorVersion") != 1 or "resolveAction" not in behavior["operations"]

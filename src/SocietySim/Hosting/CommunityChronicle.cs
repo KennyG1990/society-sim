@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -180,9 +181,12 @@ public sealed record CommunityMemorialsView(
     string? NextCursor = null,
     string? DeniedReason = null);
 
-internal sealed record CommunityChronicleImage(CommunityFact[] Facts);
+internal sealed record CommunityChronicleImage(CommunityFact[] Facts)
+{
+    public CommunityChronicleCompaction? Compacted { get; init; }
+}
 
-internal sealed class CommunityChronicleBook
+internal sealed partial class CommunityChronicleBook
 {
     internal const int CurrentContractVersion = 1;
     private const long MaxTick = 1_000_000_000_000;
@@ -204,6 +208,7 @@ internal sealed class CommunityChronicleBook
     internal long LastTick { get; private set; }
     internal bool HasFacts => ordered.Count > 0;
     internal bool IsDeceased(string actorId) => deceasedActors.Contains(actorId);
+    internal bool IsFoldedProtected(string id) => foldedPrivateIds.Contains(id);
 
     private sealed record CursorToken(
         int V,
@@ -237,18 +242,29 @@ internal sealed class CommunityChronicleBook
     }
 
     internal CommunityChronicleImage? Capture() =>
-        ordered.Count == 0 ? null : new(ordered.ToArray());
+        ordered.Count == 0 && foldedCount == 0
+            ? null
+            : new(ordered.ToArray()) { Compacted = BuildCompactionMetadata() };
 
     internal void RestoreFrom(CommunityChronicleImage image)
     {
         ArgumentNullException.ThrowIfNull(image);
+        RestoreCompactedMetadata(image.Compacted);
         if (image.Facts == null || image.Facts.Length == 0)
             throw new InvalidDataException("Invalid saved community chronicle facts.");
         foreach (var raw in image.Facts)
         {
-            if (!Record(raw, null, null, null, restoring: true))
+            if (raw != null && foldedHashes.ContainsKey(raw.EventId))
+                throw new InvalidDataException($"Community fact '{raw.EventId}' duplicates compacted metadata.");
+            if (!Record(raw!, null, null, null, restoring: true))
                 throw new InvalidDataException($"Duplicate community chronicle fact '{raw?.EventId}'.");
         }
+        foreach (var (commId, floor) in foldedByCommunity)
+        {
+            if (floor.FoldedThroughTick > lastTickByCommunity.GetValueOrDefault(commId, -1))
+                lastTickByCommunity[commId] = floor.FoldedThroughTick;
+        }
+        if (foldedThroughTick > LastTick) LastTick = foldedThroughTick;
     }
 
     internal void ValidateIdentities(ActorIdentities ids)
@@ -508,6 +524,30 @@ internal sealed class CommunityChronicleBook
                 NoField(input.RelationKind, "relationKind");
                 break;
 
+            case "workOutcome":
+                RequireField(input.Outcome, "outcome");
+                if (input.Outcome!.Trim().ToLowerInvariant() is "plan" or "intent" or "planned")
+                    throw new ArgumentException("Only host-attested work outcomes are admissible; a plan or intent is not an outcome.", "outcome");
+                if (summary == null && input.TargetId == null && input.ActorId == null)
+                    throw new ArgumentException("Work outcome requires actorId, targetId, or summary.", "summary");
+                NoField(input.RelatedActorId, "relatedActorId");
+                NoField(input.Stage, "stage");
+                NoField(input.RetractsEventId, "retractsEventId");
+                NoField(input.Authorized, "authorized");
+                NoField(input.RelationKind, "relationKind");
+                break;
+
+            case "defenseOutcome":
+                RequireField(input.Outcome, "outcome");
+                if (summary == null && input.TargetId == null && input.ActorId == null)
+                    throw new ArgumentException("Defense outcome requires actorId, targetId, or summary.", "summary");
+                NoField(input.Occupation, "occupation");
+                NoField(input.Stage, "stage");
+                NoField(input.RetractsEventId, "retractsEventId");
+                NoField(input.Authorized, "authorized");
+                NoField(input.RelationKind, "relationKind");
+                break;
+
             case "event":
                 if (summary == null && input.Outcome == null && input.TargetId == null)
                     throw new ArgumentException("Community event requires summary, targetId, or outcome.", "summary");
@@ -647,6 +687,11 @@ internal sealed class CommunityChronicleBook
         if (byId.TryGetValue(fact.EventId, out var prior))
         {
             if (SameNormalized(prior, fact)) return false;
+            throw new InvalidOperationException($"Community fact ID '{fact.EventId}' already identifies a different record.");
+        }
+        if (foldedHashes.TryGetValue(fact.EventId, out string? foldedHash))
+        {
+            if (string.Equals(FactFingerprint(fact), foldedHash, StringComparison.Ordinal)) return false;
             throw new InvalidOperationException($"Community fact ID '{fact.EventId}' already identifies a different record.");
         }
 
@@ -1387,7 +1432,8 @@ internal sealed class CommunityChronicleBook
         string[] evidenceIds,
         long asOfTick,
         KnownThrough? through,
-        Func<string, bool>? isProtectedEvidence)
+        Func<string, bool>? isProtectedEvidence,
+        Func<string, string, long, bool>? canViewerSeeProtectedEvidence = null)
     {
         if (evidenceIds.Length == 0 || audience == "world")
             return [.. evidenceIds];
@@ -1400,7 +1446,8 @@ internal sealed class CommunityChronicleBook
                     (through?.Evidence(viewerId, evId, asOfTick) != null ||
                      (byId.TryGetValue(evId, out var refFact) && refFact.CommunityId == communityId &&
                       refFact.Tick <= asOfTick && !IsRetractedAt(refFact.EventId, asOfTick) &&
-                      Array.BinarySearch(refFact.Witnesses!, viewerId, StringComparer.Ordinal) >= 0));
+                      Array.BinarySearch(refFact.Witnesses!, viewerId, StringComparer.Ordinal) >= 0) ||
+                     canViewerSeeProtectedEvidence?.Invoke(evId, viewerId, asOfTick) == true);
                 if (viewerSaw)
                     visible.Add(evId);
                 continue;
@@ -1422,6 +1469,8 @@ internal sealed class CommunityChronicleBook
         "setOccupation" => $"{f.ActorId} began work as {f.Occupation}.",
         "constructionComplete" => $"Completed structure {f.TargetId}.",
         "accomplishment" => $"{f.ActorId} achieved {f.TargetId ?? "milestone"}.",
+        "workOutcome" => $"{f.ActorId ?? "Worker"} work {f.Outcome}{(f.TargetId != null ? " on " + f.TargetId : "")}.",
+        "defenseOutcome" => $"Defense {f.Outcome}{(f.TargetId != null ? " at " + f.TargetId : "")}.",
         "parent" => $"{f.RelatedActorId} recorded as {f.RelationKind} parent of {f.ActorId}.",
         "partner" => $"Partnership {f.Outcome} between {f.ActorId} and {f.RelatedActorId}.",
         "guardian" => $"Guardian {f.Outcome} for {f.ActorId}: {f.RelatedActorId}.",
@@ -1454,7 +1503,8 @@ internal sealed class CommunityChronicleBook
         LifecycleBook? lifecycle,
         HouseholdEvent[]? householdEvents,
         KnownThrough? through,
-        Func<string, bool>? isProtectedEvidence = null)
+        Func<string, bool>? isProtectedEvidence = null,
+        Func<string, string, long, bool>? canViewerSeeProtectedEvidence = null)
     {
         ArgumentNullException.ThrowIfNull(query);
         long asOf = query.AsOfTick ?? currentTick;
@@ -1498,7 +1548,7 @@ internal sealed class CommunityChronicleBook
             items.Add(new(
                 f.EventId, f.Tick, "community", f.Kind, f.Salience,
                 f.Summary ?? DefaultSummary(f), f.Visibility, basis, actors,
-                VisibleEvidenceIds(query.CommunityId, query.Audience, query.ViewerId, f.EvidenceIds!, asOf, through, isProtectedEvidence),
+                VisibleEvidenceIds(query.CommunityId, query.Audience, query.ViewerId, f.EvidenceIds!, asOf, through, isProtectedEvidence, canViewerSeeProtectedEvidence),
                 f.TargetId, f.Outcome));
         }
 
@@ -1525,7 +1575,7 @@ internal sealed class CommunityChronicleBook
                 items.Add(new(
                     entry.EntryId, entry.Tick, "chronicle", entry.Kind, entry.Salience,
                     entry.Summary, entry.Visibility, basis, [.. entry.Actors!],
-                    VisibleEvidenceIds(query.CommunityId, query.Audience, query.ViewerId, entry.EvidenceIds!, asOf, through, isProtectedEvidence)));
+                    VisibleEvidenceIds(query.CommunityId, query.Audience, query.ViewerId, entry.EvidenceIds!, asOf, through, isProtectedEvidence, canViewerSeeProtectedEvidence)));
             }
         }
 
@@ -1861,7 +1911,8 @@ internal sealed class CommunityChronicleBook
         LifecycleBook? lifecycle,
         ActorIdentities? identities,
         KnownThrough? through,
-        Func<string, bool>? isProtectedEvidence)
+        Func<string, bool>? isProtectedEvidence,
+        Func<string, string, long, bool>? canViewerSeeProtectedEvidence = null)
     {
         var events = CollectCommunityTimeline(
             communityId,
@@ -1937,7 +1988,7 @@ internal sealed class CommunityChronicleBook
                 {
                     string kind = f.RelationKind == "adoptive" ? "adoptiveParent" : "parent";
                     result.Add(new(f.EventId, kind, f.ActorId!, f.RelatedActorId!, f.Tick, null, true,
-                        f.Visibility, basis, VisibleEvidenceIds(communityId, audience, viewerId, f.EvidenceIds!, asOfTick, through, isProtectedEvidence),
+                        f.Visibility, basis, VisibleEvidenceIds(communityId, audience, viewerId, f.EvidenceIds!, asOfTick, through, isProtectedEvidence, canViewerSeeProtectedEvidence),
                         actorName, relName));
                 }
                 else if (f.Kind == "partner")
@@ -1946,7 +1997,7 @@ internal sealed class CommunityChronicleBook
                     if (f.Outcome == "begin")
                     {
                         result.Add(new(f.EventId, "partner", f.ActorId!, f.RelatedActorId!, f.Tick, null, true,
-                            f.Visibility, basis, VisibleEvidenceIds(communityId, audience, viewerId, f.EvidenceIds!, asOfTick, through, isProtectedEvidence),
+                            f.Visibility, basis, VisibleEvidenceIds(communityId, audience, viewerId, f.EvidenceIds!, asOfTick, through, isProtectedEvidence, canViewerSeeProtectedEvidence),
                             actorName, relName));
                         activePartners[pair] = result.Count - 1;
                     }
@@ -1962,7 +2013,7 @@ internal sealed class CommunityChronicleBook
                         if (activeGuardians.Remove(f.ActorId!, out int prevIdx))
                             CloseLink(prevIdx, f.Tick);
                         result.Add(new(f.EventId, "guardian", f.ActorId!, f.RelatedActorId!, f.Tick, null, true,
-                            f.Visibility, basis, VisibleEvidenceIds(communityId, audience, viewerId, f.EvidenceIds!, asOfTick, through, isProtectedEvidence),
+                            f.Visibility, basis, VisibleEvidenceIds(communityId, audience, viewerId, f.EvidenceIds!, asOfTick, through, isProtectedEvidence, canViewerSeeProtectedEvidence),
                             actorName, relName));
                         activeGuardians[f.ActorId!] = result.Count - 1;
                     }
@@ -2044,7 +2095,8 @@ internal sealed class CommunityChronicleBook
         LifecycleBook? lifecycle,
         ActorIdentities? identities,
         KnownThrough? through,
-        Func<string, bool>? isProtectedEvidence = null)
+        Func<string, bool>? isProtectedEvidence = null,
+        Func<string, string, long, bool>? canViewerSeeProtectedEvidence = null)
     {
         ArgumentNullException.ThrowIfNull(query);
         long asOf = query.AsOfTick ?? currentTick;
@@ -2064,7 +2116,7 @@ internal sealed class CommunityChronicleBook
             asOf, null, null, query.ActorId, null);
 
         var statuses = BuildActorStatuses(query.CommunityId, query.Audience, query.ViewerId, asOf, lifecycle, through);
-        var links = BuildFamilyLinks(query.CommunityId, query.Audience, query.ViewerId, asOf, lifecycle, identities, through, isProtectedEvidence);
+        var links = BuildFamilyLinks(query.CommunityId, query.Audience, query.ViewerId, asOf, lifecycle, identities, through, isProtectedEvidence, canViewerSeeProtectedEvidence);
         foreach (var l in links)
         {
             if (!statuses.ContainsKey(l.ActorId)) statuses[l.ActorId] = new();
@@ -2293,7 +2345,8 @@ internal sealed class CommunityChronicleBook
         LifecycleBook? lifecycle,
         ActorIdentities? identities,
         KnownThrough? through,
-        Func<string, bool>? isProtectedEvidence = null)
+        Func<string, bool>? isProtectedEvidence = null,
+        Func<string, string, long, bool>? canViewerSeeProtectedEvidence = null)
     {
         ArgumentNullException.ThrowIfNull(query);
         long asOf = query.AsOfTick ?? currentTick;
@@ -2313,7 +2366,7 @@ internal sealed class CommunityChronicleBook
             asOf, null, null, query.ActorId, null);
 
         var statuses = BuildActorStatuses(query.CommunityId, query.Audience, query.ViewerId, asOf, lifecycle, through);
-        var familyLinks = BuildFamilyLinks(query.CommunityId, query.Audience, query.ViewerId, asOf, lifecycle, identities, through, isProtectedEvidence);
+        var familyLinks = BuildFamilyLinks(query.CommunityId, query.Audience, query.ViewerId, asOf, lifecycle, identities, through, isProtectedEvidence, canViewerSeeProtectedEvidence);
         var deathFacts = ordered.Where(f => f.CommunityId == query.CommunityId && f.Kind == "death" && f.Tick <= asOf)
             .ToDictionary(f => f.ActorId!, StringComparer.Ordinal);
 
@@ -2331,7 +2384,7 @@ internal sealed class CommunityChronicleBook
                 string? visBasis = ResolveVisibilityBasis(query.Audience, query.ViewerId, df.Visibility,
                     df.Witnesses!, df.EvidenceIds!, asOf, through);
                 if (visBasis == null) continue;
-                deathEvidence = VisibleEvidenceIds(query.CommunityId, query.Audience, query.ViewerId, df.EvidenceIds!, asOf, through, isProtectedEvidence);
+                deathEvidence = VisibleEvidenceIds(query.CommunityId, query.Audience, query.ViewerId, df.EvidenceIds!, asOf, through, isProtectedEvidence, canViewerSeeProtectedEvidence);
             }
 
             // Collect strictly PUBLIC accomplishments up to asOf (never private memories or witnessed-only facts).
@@ -2349,7 +2402,7 @@ internal sealed class CommunityChronicleBook
                     continue;
                 seenAccIds.Add(f.EventId);
                 accomplishments.Add(new(f.EventId, f.Tick, f.Kind, f.Summary ?? DefaultSummary(f),
-                    VisibleEvidenceIds(query.CommunityId, query.Audience, query.ViewerId, f.EvidenceIds!, asOf, through, isProtectedEvidence)));
+                    VisibleEvidenceIds(query.CommunityId, query.Audience, query.ViewerId, f.EvidenceIds!, asOf, through, isProtectedEvidence, canViewerSeeProtectedEvidence)));
             }
             if (chronicle != null)
             {
@@ -2362,7 +2415,7 @@ internal sealed class CommunityChronicleBook
                     if (Array.BinarySearch(ce.Actors!, actorId, StringComparer.Ordinal) < 0)
                         continue;
                     accomplishments.Add(new(ce.EntryId, ce.Tick, ce.Kind, ce.Summary,
-                        VisibleEvidenceIds(query.CommunityId, query.Audience, query.ViewerId, ce.EvidenceIds!, asOf, through, isProtectedEvidence)));
+                        VisibleEvidenceIds(query.CommunityId, query.Audience, query.ViewerId, ce.EvidenceIds!, asOf, through, isProtectedEvidence, canViewerSeeProtectedEvidence)));
                 }
             }
             accomplishments.Sort((a, b) =>

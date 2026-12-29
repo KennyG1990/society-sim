@@ -789,7 +789,7 @@ public sealed partial class EngineSession : IDisposable
             Lifecycle = lifecycle?.Capture() ?? image.Lifecycle,
             Contests = contests?.Capture() ?? image.Contests,
             Households = households?.Capture() ?? image.Households,
-            Chronicle = chronicle?.Capture() ?? image.Chronicle,
+            Chronicle = chronicle?.CaptureCompacted(compactionPolicy.RetainCommunityFacts) ?? image.Chronicle,
             Markets = marketImg,
             Coalitions = coalitions?.Capture() ?? image.Coalitions,
             Affect = affect?.Capture() ?? image.Affect,
@@ -970,6 +970,7 @@ public sealed partial class EngineSession : IDisposable
         t = Math.Max(t, MaxTickOrZero(img.Households?.Events, e => e.Tick));
         t = Math.Max(t, MaxTickOrZero(img.Chronicle?.Entries, e => e.Tick));
         t = Math.Max(t, MaxTickOrZero(img.Chronicle?.Community?.Facts, f => f.Tick));
+        t = Math.Max(t, img.Chronicle?.Community?.Compacted?.FoldedThroughTick ?? 0);
         t = Math.Max(t, MaxTickOrZero(img.Contests?.Outcomes, o => o.Tick));
         t = Math.Max(t, CivicImageTick(img.Civic));
         return t;

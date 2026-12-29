@@ -445,6 +445,9 @@ internal sealed class ChronicleBook
 
     public ChronicleImage Capture() => new(ordered.ToArray()) { Community = Community.Capture() };
 
+    public ChronicleImage CaptureCompacted(int? retainCommunityFacts) =>
+        new(ordered.ToArray()) { Community = Community.CaptureCompacted(retainCommunityFacts) };
+
     public static ChronicleBook Restore(ChronicleImage image)
     {
         if (image?.Entries == null)
