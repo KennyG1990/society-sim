@@ -11,6 +11,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | chronicle | [Causal chronicle and epistemic POV explain API](chronicle.md) | recordChronicle, explainChronicle, chronicleStatus |
 | social | [Reports, automatic conversation, rivalry, deception and contests](social.md) | recordSocial, socialStatus, socialVeracity, socialTellable, announceSocial, learnAnnouncements, recordContest, contestStatus |
 | social | [How relations change with time](relations.md) | setRelationRules, recordTogether, recordSocial with bond |
+| social | [Who gives way to whom](standoffs.md) | setStandoffRules, weighStandoff, recordStandoff, standoffStatus |
 | coalitions | [Informal coalitions, boycotts, strikes and social norms](coalitions.md) | formCoalition, pledgeCoalition, declareAction, defineNorm, reportNormBreach, coalitionStatus |
 | affect | [Daily-life mood, grief, warnings and loss spread](affect.md) | recordAffect, supportAffect, affectStatus, setMoodPolicy, defineMoodCause, recordMoodCause, advanceMood |
 | skills | [Skill mastery, apprenticeships and DAG crew projects](skills-crews.md) | recordSkillGain, skillStatus, setSkillRustPolicy, setSkillTalent, setStartingSkill, startApprenticeship, completeApprenticeshipShift, manageApprenticeship, apprenticeshipStatus, createCrewProject, assignCrewMember, commitCrewPool, completeCrewStage, manageCrewProject, crewProjectStatus |
