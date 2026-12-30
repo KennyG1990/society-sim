@@ -8,6 +8,8 @@ public sealed record Commitment(string ActorId, string GoalId, string Authority,
     public string? Family { get; init; }
     public long? Until { get; init; }
     public bool? ReleaseOnFulfillment { get; init; }
+    /// <summary>The project of a group that this is work for (<see cref="GroupPlan"/>). The group gives it to its members and takes it back. Nobody else can set or change it.</summary>
+    public string? ProjectId { get; init; }
 }
 public sealed record GoalState(Commitment Rule,long? Fulfilled=null,long IssuedTurn=0)
 {
@@ -92,6 +94,7 @@ public sealed partial class EngineSession
         CheckForkMutation();
         if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(input.ActorId))
             throw new ArgumentException("The workday already owns this actor's schedule.");
+        if (input.ProjectId != null) throw new ArgumentException("Only a group gives its members work on a project.");
         return RecordApplied(Decisions.SetGoal(input, ids: identities), CurrentMaxTick(), "behavior", "commitment",
             actorId: input.ActorId, subjectId: input.ActionId, referenceId: input.GoalId);
     }
@@ -141,6 +144,7 @@ internal sealed partial class Behavior
         ModuleCatalog.CheckId(c.Authority,"authority");
         if (c.TargetId!=null) ModuleCatalog.CheckId(c.TargetId,"target");
         if (c.Family!=null) ModuleCatalog.CheckId(c.Family,"family");
+        if (c.ProjectId!=null) ModuleCatalog.CheckId(c.ProjectId,"project");
         Require(c.ActorId==actor && c.Revision>0 && actions.ContainsKey(c.ActionId) &&
             actions[c.ActionId].Discretionary != true &&
             c.Start>=0 && c.End>c.Start && c.End<=MaxTick &&
@@ -153,9 +157,9 @@ internal sealed partial class Behavior
     }
 
     // The last tick in which a commitment could still matter. A recurring one goes on until it is revoked.
-    // An older engine didn't save when it was revoked, so that one counts as the oldest.
+    // An older engine didn't save when it was revoked, so that one counts as the oldest. What a group takes back makes room at once, because it may already have something else for them.
     private static long? CommitmentOver(GoalState g) => g.Rule.ProposalId!=null ? null :
-        !g.Rule.Active ? g.RevokedAt??-1 : g.Rule.Period==0 ? g.Rule.End : null;
+        !g.Rule.Active ? (g.RevokedAt??-1)-(g.Rule.ProjectId!=null ? 1 : 0) : g.Rule.Period==0 ? g.Rule.End : null;
 
     // Once its window is over, a commitment can no longer be fulfilled. But if the step that began in it fails,
     // that still counts for its family. Help about a missed duty needs it as well, but can't ask about a revoked one.
@@ -172,7 +176,10 @@ internal sealed partial class Behavior
 
     private bool CommitmentCanGo(Mind m,GoalState g) => CommitmentOver(g)<tick && !CommitmentInUse(m,g);
 
-    private int CommitmentsInUse(Mind m) => m.Goals?.Count(g=>IsGoalLiveForCap(g.Rule,tick) && !CommitmentCanGo(m,g)) ?? 0;
+    // Somebody still finishes a share that was taken back. It doesn't take up a place any more, or the next project couldn't have them.
+    private static bool OnlyFinished(GoalState g) => g.Rule.ProjectId!=null && !g.Rule.Active;
+
+    private int CommitmentsInUse(Mind m) => m.Goals?.Count(g=>IsGoalLiveForCap(g.Rule,tick) && !OnlyFinished(g) && !CommitmentCanGo(m,g)) ?? 0;
 
     // A full agenda gives up the commitments that ended longest ago. Returns null if too few can go.
     private GoalState[]? MakeRoom(Mind m,GoalState[] goals,int needed)
@@ -181,7 +188,7 @@ internal sealed partial class Behavior
         {
             var oldest=goals.Where(g=>CommitmentCanGo(m,g))
                 .OrderBy(CommitmentOver).ThenBy(g=>g.Rule.GoalId,StringComparer.Ordinal).FirstOrDefault();
-            if (oldest==null) return null;
+            if (oldest==null) return goals.Count(g=>!OnlyFinished(g))+needed<=CommitmentLimit.Allowed ? goals : null;
             goals=goals.Where(g=>g!=oldest).ToArray();
         }
         return goals;
@@ -199,9 +206,11 @@ internal sealed partial class Behavior
         else goals=goals.Where(g=>g.FulfilledAt==null).ToArray();
         var old=goals.FirstOrDefault(g=>g.Rule.GoalId==c.GoalId);
         if (old?.Rule==c) return false;
+        Require(old==null || old.Rule.ProjectId==c.ProjectId,"That's work for a group. Report the project or give the group another plan instead.");
         if (!authorized && old==null && goals.Length>=CommitmentLimit.Allowed)
             goals=goals.Where(g=>g.Rule.ProposalId==null || IsGoalLiveForCap(g.Rule,tick)).ToArray();
-        Require(NetworkTransit?.Invoke(c.ActorId) != true, "In-transit participant cannot accept local commitments.");
+        // A group can do without somebody who is on the way. It gives work only to those who are there.
+        Require(c.ProjectId!=null || NetworkTransit?.Invoke(c.ActorId) != true, "In-transit participant cannot accept local commitments.");
         bool ReservedAgreementGoalId(string actorId, string goalId) =>
             agreements.Values.Any(a => a.Terms.ActorId == actorId &&
                 (GoalKey(a.Terms) == goalId ||
@@ -219,8 +228,9 @@ internal sealed partial class Behavior
             c.Family==old.Rule.Family &&
             c.Start==old.Rule.Start && c.Period==old.Rule.Period && c.End==old.Rule.End),
             "Wrong owner, definition or revision.");
-        if (old==null) goals=MakeRoom(m,goals,1) ?? throw new ArgumentException(CommitmentLimit.Reached(c.ActorId));
-        var next=goals.Where(g=>g!=old).Append(new GoalState(c,old?.Fulfilled,m.Turns)
+        // A share that comes back while they're still finishing it takes up a place again, like a new one.
+        if (old==null || OnlyFinished(old)) goals=MakeRoom(m,goals,1) ?? throw new ArgumentException(CommitmentLimit.Reached(c.ActorId));
+        var next=goals.Where(g=>g!=old).Append(new GoalState(c,old?.Fulfilled,c.ProjectId!=null && old!=null ? old.IssuedTurn : m.Turns)
             {
                 FulfilledAt=old?.FulfilledAt,
                 RevokedAt=c.Active ? null : old is { Rule.Active:false } ? old.RevokedAt : tick
@@ -248,7 +258,7 @@ internal sealed partial class Behavior
     {
         Require(m.BusyAt is not <0 && !(m.BusyAt>tick),"Invalid labor tick.");
         if (m.Goals==null) return;
-        Require(m.Goals.Length is >0 and <=32 && m.Goals.Select(g=>g.Rule.GoalId).Distinct().Count()==m.Goals.Length,
+        Require(m.Goals.Length is >0 and <=64 && m.Goals.Count(g=>!OnlyFinished(g))<=32 && m.Goals.Select(g=>g.Rule.GoalId).Distinct().Count()==m.Goals.Length,
             "Invalid saved agenda.");
         foreach (var g in m.Goals)
         {
@@ -286,7 +296,8 @@ internal sealed partial class Behavior
     private bool KeptForPromise(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) =>
         Promised(m,rule,target) && (!HelpsAtZero(actor,rule.Effects) || MeantForSoon(m,actor,rule,target,distance,identity,known,routes) || OthersHelpAsSoon(m,actor,rule,distance,identity,known,routes));
 
-    private bool Promised(Mind m,ActionRule rule,string target) => m.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && StillToCome(g)!=null)==true;
+    // Work for a group isn't kept, because there's always a next share. Otherwise whoever gathers for the others would go hungry.
+    private bool Promised(Mind m,ActionRule rule,string target) => m.Goals?.Any(g=>g.Rule.ProjectId==null && Matches(g.Rule,rule.ActionId,target) && StillToCome(g)!=null)==true;
 
     // With nothing left, they compare when each thing they could do would help (#603). If something that they've promised for soon helps before they'd be done with this one, they wait for it.
     private bool PromiseHelpsSooner(Mind m,Participant actor,ActionRule rule,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) =>
@@ -488,7 +499,9 @@ internal sealed partial class Behavior
     private Mind Credit(Mind m,Intent intent,long started,ActorIdentity? identity=null)
     {
         if (m.Goals==null) return m;
-        return m with { Goals=m.Goals.Select(g=>g.IssuedTurn<m.Turns && Matches(g.Rule,intent.ActionId,intent.TargetId) && Fits(g,started,tick,identity)
+        // A share for a group counts even if the project has to wait right now. It can go on in the next moment.
+        GoalState Meant(GoalState g)=>g.Rule.ProjectId!=null ? g with { Rule=g.Rule with { Active=true } } : g;
+        return m with { Goals=m.Goals.Select(g=>g.IssuedTurn<m.Turns && Matches(Meant(g).Rule,intent.ActionId,intent.TargetId) && Fits(Meant(g),started,tick,identity)
             ? CreditGoal(g, started) : g).ToArray() };
     }
 
@@ -706,12 +719,10 @@ internal sealed partial class Behavior
         foreach (var row in m.Directions??[])
             if (ReadLead(m,row,identity,actor,known,routes,out _,out _,evenHere:true,hazardActive ? a=>HazardAllows(a.Route,a.Value,hereHazardScore) : null) is {} lead &&
                 lead.Start>tick && lead.Value>0) leads.Add(lead);
-        // They won't follow a lead that makes them miss something worth more, so it doesn't keep them from anything either.
+        // They won't follow a lead that makes them miss something worth more, so it doesn't keep them from anything either. For work for a group, see Followed.
         foreach (var lead in leads.OrderByDescending(l=>l.Value))
         {
-            long arrival=Math.Max(lead.Start,tick+lead.Route.Distance);
-            if (all.All(a=>a.Value<=lead.Value || a.Rule.GoalId==lead.Rule.GoalId ||
-                LeavesTimeFor(a,lead.Route.Place,arrival,known,lead.Value,actions[lead.Rule.ActionId].Duration))) all.Add(lead);
+            if (KeepsAll(all.Where(a=>a.Rule.GoalId!=lead.Rule.GoalId && a.Rule.ProjectId==null),lead,null,known)) all.Add(lead);
         }
         return all;
     }
@@ -775,6 +786,129 @@ internal sealed partial class Behavior
         arrival+Math.Min(stay,1)<=later.Start && Between(place,later,known,worth).Any(back=>arrival+stay+back<=later.Latest &&
             arrival+(later.Lead ? back : 0)+Math.Min(stay,1)<=later.Start);
 
+    // Two of their commitments get in each other's way. The one that's worth more comes first. But work for a group can wait: a share that only opens later
+    // never comes before their word, and before anything else only if they'd really begin it then.
+    private bool ComesFirst(Appointment one,Appointment other,Promises? promised,Dictionary<string,Sighting> known) => one.Value>other.Value &&
+        (one.Rule.ProjectId==null || other.Rule.ProposalId==null && MayBegin(one,promised,known));
+
+    // One whose time has come.
+    private Appointment Open(Commitment c,Route route,long value) => new(c,route,tick,Math.Min(Window(c,tick)+(c.End-c.Start),GoalHorizonEnd(c))-actions[c.ActionId].Duration,value,false);
+
+    // Everything somebody has taken on besides work for a group: what they could do now, what they've only been told about or have to look for first, and what comes later.
+    private sealed class Promises(string place,string home,Func<IEnumerable<Appointment>> everything,Func<Commitment,bool> knowsPlace)
+    {
+        internal readonly string Place=place;
+        internal readonly string Home=home;
+        internal bool KnowsPlace(Commitment rule) => knowsPlace(rule);
+        private Appointment[]? all;
+        internal Appointment[] All => all??=[.. everything().Where(a=>a.Rule.ProjectId==null)];
+        // Whether they'd begin a share that opens later: as things are now, and whether they still might once it opens.
+        internal readonly Dictionary<Appointment,(bool Now,bool Then)> Later=new(ReferenceEqualityComparer.Instance);
+    }
+
+    // Only for those who have work for a group. Everybody else decides without it.
+    private Promises? PromisesOf(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,
+        Func<List<Appointment>> later,bool hazardActive,long hereHazardScore,Func<bool>? looks=null)
+    {
+        if (m.Goals?.Any(g=>g.Rule.ProjectId!=null)!=true) return null;
+        IEnumerable<Appointment> Everything()
+        {
+            foreach (var option in Options(m,identity,known,routes,true))
+                foreach (var g in m.Goals.Where(g=>g.Rule.ProjectId==null))
+                    foreach (var now in Chances(m,actor,identity,known,routes,option,g,hazardActive,hereHazardScore).Take(1)) yield return now;
+            foreach (var row in m.Directions??[])
+                if (ReadLead(m,row,identity,actor,known,routes,out _,out _,fits:hazardActive ? a=>HazardAllows(a.Route,a.Value,hereHazardScore) : null) is {} lead &&
+                    lead.Start<=tick && lead.Value>0) yield return lead;
+            // They can't know how long they'll have to look, so they have to start right away. Whether a share keeps them from it is what's being asked here.
+            List<Appointment> Own() => [.. later().Where(a=>a.Rule.ProjectId==null)];
+            foreach (var g in looks?.Invoke()!=false ? m.Goals.Where(g=>g.Rule.ProjectId==null) : [])
+                if (FindPlaceSearch(m,actor,identity,known,routes,0,Own,hazardActive,hereHazardScore,only:g) is {} look)
+                    yield return Open(g.Rule,look.Route,look.Value) with { Latest=tick+look.Route.Distance };
+            foreach (var a in later()) yield return a;
+            // If they don't know the place of a later one, they want to be at home when it opens, so that they have all the time to look for it.
+            // If they've seen every place, there's nothing left to look for.
+            if (routes.FirstOrDefault(r=>r.Place==m.Profile.Home) is {} home && routes.Any(r=>!known.ContainsKey(r.Place)))
+                foreach (var g in m.Goals.Where(g=>g.Rule.ProjectId==null && !KnowsPlaceFor(m,g.Rule,known,routes)))
+                {
+                    long start=Window(g.Rule,tick);
+                    if (start<=tick) start+=g.Rule.Period;
+                    var rule=actions[g.Rule.ActionId];
+                    if (start>tick && Fits(g,start,start+rule.Duration,identity))
+                        yield return new(g.Rule,home,start,start,Score(actor,rule,start,0,g.Rule.Family)+g.Rule.Importance*100L-g.Rule.EstimatedCost,false);
+                }
+        }
+        return new(m.Place,m.Profile.Home,Everything,rule=>KnowsPlaceFor(m,rule,known,routes));
+    }
+
+    // They won't follow a lead either if a share for their group comes first. Then it doesn't keep them from anything.
+    private List<Appointment> Followed(List<Appointment> later,Promises? promised,Dictionary<string,Sighting> known)
+    {
+        if (promised==null) return later;
+        var shares=later.Where(a=>a.Rule.ProjectId!=null).ToArray();
+        return later.All(a=>!a.Lead || KeepsAll(shares,a,promised,known)) ? later : [.. later.Where(a=>!a.Lead || KeepsAll(shares,a,promised,known))];
+    }
+
+    // What they'd get done of it from there and then, and when. As always, what's worth most of what's open comes first if it leaves time for the later ones worth more.
+    // Nobody knows yet which of two that are worth about the same they'll prefer by then, so one of them can count for less.
+    private List<(Appointment What,long Done)> GetsDone(Promises promised,IEnumerable<Appointment> next,string place,long at,Dictionary<string,Sighting> known,string? less=null)
+    {
+        long Worth(Appointment a) => a.Value-(a.Rule.GoalId==less ? 1_000 : 0);
+        var done=new List<(Appointment What,long Done)>();
+        var left=next.ToList();
+        long Begins(Appointment a,string from,long then) => Between(from,a,known,a.Value).Select(way=>Math.Max(a.Start,Math.Max(then,LeaveAt(a,from,way,promised.Home))+way)).FirstOrDefault(MaxTick);
+        while (true)
+        {
+            var can=left.Select(a=>(What:a,Begins:Begins(a,place,at))).Where(a=>a.Begins<=a.What.Latest).ToArray();
+            bool Leaves((Appointment What,long Begins) a) => can.All(b=>b.What.Start<=at || Worth(b.What)<=Worth(a.What) || b.What.Rule.GoalId==a.What.Rule.GoalId ||
+                LeavesTimeFor(b.What,a.What.Route.Place,a.Begins,known,a.What.Value,actions[a.What.Rule.ActionId].Duration));
+            var first=can.Where(Leaves).OrderBy(a=>Math.Max(a.What.Start,at)).ThenByDescending(a=>Worth(a.What)).FirstOrDefault();
+            if (first.What==null) return done;
+            place=first.What.Route.Place;
+            at=first.Begins+actions[first.What.Rule.ActionId].Duration;
+            done.Add((first.What,at));
+            left.RemoveAll(a=>a.Rule.GoalId==first.What.Rule.GoalId);
+        }
+    }
+
+    // A share for their group must not cost them their word. It must not cost them anything else either, unless it's worth more and there'd be no time for it afterwards.
+    // The same goes for one that only opens later.
+    private bool MayBegin(Appointment share,Promises? promised,Dictionary<string,Sighting> known)
+    {
+        if (share.Rule.ProjectId==null || promised==null) return true;
+        return share.Start<=tick ? Begins(share,promised,known).Now : BeginsLater(share,promised,known).Now;
+    }
+
+    // If it would only cost them something that they'd have to look for first, they may still begin it once it opens, because nobody knows how that turns out.
+    private bool MayBeginThen(Appointment share,Promises? promised,Dictionary<string,Sighting> known) =>
+        share.Rule.ProjectId==null || promised==null || (share.Start<=tick ? Begins(share,promised,known) : BeginsLater(share,promised,known)).Then;
+
+    private (bool Now,bool Then) BeginsLater(Appointment share,Promises promised,Dictionary<string,Sighting> known)
+    {
+        if (!promised.Later.TryGetValue(share,out var begins)) promised.Later.Add(share,begins=Begins(share,promised,known));
+        return begins;
+    }
+
+    private (bool Now,bool Then) Begins(Appointment share,Promises promised,Dictionary<string,Sighting> known)
+    {
+        if (promised.All.Length==0) return (true,true);
+        long done=Math.Max(share.Start,Math.Max(tick,LeaveAt(share,promised.Place,share.Route.Distance,promised.Home))+share.Route.Distance)+actions[share.Rule.ActionId].Duration;
+        // Only the next ones matter, and nothing small must hide an agreement. What they could do without the share has to work out after it as well, even if they'd rather do something else by then.
+        var next=promised.All.GroupBy(a=>a.Rule.GoalId,StringComparer.Ordinal).OrderBy(g=>g.Min(a=>a.Latest)).ThenBy(g=>g.Key,StringComparer.Ordinal)
+            .GroupBy(g=>g.First().Rule.ProposalId!=null).SelectMany(kind=>kind.Take(8)).ToArray();
+        var all=next.SelectMany(g=>g).ToArray();
+        var still=next.Select(g=>g.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (string? less in next.Select(g=>(string?)g.Key).Append(null))
+            still.IntersectWith(GetsDone(promised,all,share.Route.Place,done,known,less).Select(a=>a.What.Rule.GoalId));
+        var lost=GetsDone(promised,all,promised.Place,tick,known).Where(a=>!still.Contains(a.What.Rule.GoalId)).ToArray();
+        bool now=lost.Length==0 || lost.All(a=>a.What.Rule.ProposalId==null && a.What.Value<share.Value) &&
+            !Between(lost[^1].What.Route.Place,share,known,share.Value).Any(back=>lost[^1].Done+back<=share.Latest);
+        return (now,now || lost.All(a=>!promised.KnowsPlace(a.What.Rule)));
+    }
+
+    // They won't miss any later one that comes first.
+    private bool KeepsAll(IEnumerable<Appointment>? later,Appointment now,Promises? promised,Dictionary<string,Sighting> known) => later==null || later.All(a=>!ComesFirst(a,now,promised,known) ||
+        LeavesTimeFor(a,now.Route.Place,Math.Max(now.Start,tick+now.Route.Distance),known,now.Value,actions[now.Rule.ActionId].Duration));
+
     // At home they wait until it opens if that's early enough. Everywhere else they leave so that they arrive when it opens.
     private long LeaveAt(Appointment later,string place,int distance,string home) =>
         place==home && !later.Lead && later.Start+distance<=later.Latest ? later.Start : later.Start-distance;
@@ -805,11 +939,11 @@ internal sealed partial class Behavior
     // One search per window, and no longer than they remember a place. After that they would walk in circles.
     // Looking counts as much as the work itself would, so a stronger need still comes first.
     private PlaceSearch? FindPlaceSearch(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,
-        List<Route> routes,long best,Func<List<Appointment>> ahead,bool hazardActive,long hereHazardScore)
+        List<Route> routes,long best,Func<List<Appointment>> ahead,bool hazardActive,long hereHazardScore,Promises? promised=null,GoalState? only=null)
     {
         if (m.Goals==null) return null;
         bool Searched(GoalState g) => g.SearchedAt>=Window(g.Rule,tick);
-        var open=m.Goals.Where(g=>Fits(g,tick,tick+1,identity) && (!Searched(g) || tick-g.SearchedAt<World.Retention) &&
+        var open=m.Goals.Where(g=>(only==null || g==only) && Fits(g,tick,tick+1,identity) && (!Searched(g) || tick-g.SearchedAt<World.Retention) &&
             !KnowsPlaceFor(m,g.Rule,known,routes)).ToArray();
         if (open.Length==0) return null;
         string id=m.Profile.ActorId;
@@ -839,21 +973,21 @@ internal sealed partial class Behavior
                     .OrderByDescending(x=>x.Value).ThenBy(x=>x.Goal.Rule.GoalId,StringComparer.Ordinal).ToArray());
             return all;
         }
-        // They also go no farther than they can come back from in time for something that is worth more. Equally near
+        bool Keeps(Appointment looking) => ahead().All(a=>!ComesFirst(a,looking,promised,known) || LeavesTimeFor(a,looking.Route,known,looking.Value)) && MayBegin(looking,promised,known);
+        // They also go no farther than they can come back from in time for something that comes first. Equally near
         // places can be on the way there or in the other direction, so each one is checked.
-        bool May(Route r) => Worth(r.Distance) is [var (_,value),..] && value>best && (!hazardActive || HazardAllows(r,value,hereHazardScore)) &&
-            ahead().All(a=>a.Value<=value || LeavesTimeFor(a,r,known,value));
+        (GoalState Goal,long Value) For(Route r) => Worth(r.Distance).FirstOrDefault(x=>x.Value>best && (!hazardActive || HazardAllows(r,x.Value,hereHazardScore)) && Keeps(Open(x.Goal.Rule,r,x.Value)));
         // The nearest places come first, and those they avoid come last.
         foreach (var near in routes.Where(r=>!known.ContainsKey(r.Place) && (!hazardActive || !AnyGlobalHazardActive()))
             .GroupBy(r=>(Avoided:society?.Avoid(id,r.Place,tick)==true,r.Distance,r.Preference)).OrderBy(g=>g.Key.Avoided))
         {
             // Several places can be equally near. Each search takes them in another order. Otherwise someone who
             // forgets before the next search sees the same few places every time.
-            var route=near.Select(r=>Ways(r,m.Place,known,id,hazardActive).FirstOrDefault(May)).OfType<Route>()
-                .MinBy(r=>SearchOrder(id,r.Place,Worth(r.Distance)[0].Goal is var g && Searched(g) ? g.SearchedAt!.Value : tick));
+            var route=near.Select(r=>Ways(r,m.Place,known,id,hazardActive).FirstOrDefault(way=>For(way).Goal!=null)).OfType<Route>()
+                .MinBy(r=>SearchOrder(id,r.Place,For(r).Goal is var g && Searched(g) ? g.SearchedAt!.Value : tick));
             if (route==null) continue;
             var worth=Worth(route.Distance);
-            var (first,value)=worth[0];
+            var (first,value)=For(route);
             // One walk looks for all of them.
             return new(route,m.Goals.Select(g=>!Searched(g) && worth.Any(x=>x.Goal==g) ? g with { SearchedAt=tick } : g).ToArray(),
                 new(tick,"search",first.Rule.GoalId,
@@ -862,9 +996,34 @@ internal sealed partial class Behavior
         return null;
     }
 
+    // The ways in which they could keep this commitment now with this option, the one they like best first.
+    private IEnumerable<Appointment> Chances(Mind m,Participant actor,ActorIdentity? identity,Dictionary<string,Sighting> known,List<Route>? routes,Option option,GoalState g,bool hazardActive,long hereHazardScore)
+    {
+        var (c,rule)=(g.Rule,option.Rule);
+        if (!Matches(c,rule.ActionId,option.Target.TargetId)) yield break;
+        if (m.Directions?.Any(d=>d.Report.GoalId==c.GoalId && d.Report.Active &&
+            d.Report.SiteId==option.Route.Place && AccessDenied(d.Report))==true) yield break;
+        bool late=!Fits(g,tick,tick+option.Route.Distance+rule.Duration,identity);
+        foreach (var route in Ways(option.Route,m.Place,known,m.Profile.ActorId,late ? CanHurry(m.Profile.ActorId) : hazardActive))
+        {
+            long finish=tick+route.Distance+rule.Duration;
+            if (finish>MaxTick || !Fits(g,tick,finish,identity) || rule.Effects.Any(e=>e.Delta<0 &&
+                Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
+            long arrival=finish-rule.Duration;
+            long end=Math.Min(Window(c,tick)+(c.End-c.Start),GoalHorizonEnd(c));
+            long bonus=c.Importance*100L+c.Urgency*100L/(1+end-finish);
+            long value=Expected(m,option,Score(actor,rule,arrival,route.Distance,c.Family)+bonus-c.EstimatedCost);
+            if (hazardActive && !HazardAllows(route,value,hereHazardScore)) continue;
+            value=Math.Max(value,WorthTheWait(m,actor,rule,finish,identity,known,routes));
+            // If it's worth nothing by the road they like best, they don't look at the others.
+            if (value<=0) yield break;
+            yield return Open(c,route,value);
+        }
+    }
+
     private Plan? Arbitrate(ref Mind m,Participant actor,IEnumerable<Option> options,Plan? ordinary,
         Dictionary<string,Sighting> known,bool hazardActive=false,long hereHazardScore=0,ActorIdentity? identity=null,
-        Func<List<Appointment>>? later=null,List<Route>? routes=null)
+        Func<List<Appointment>>? later=null,List<Route>? routes=null,Promises? promised=null)
     {
         var goals=m.Goals!;
         string id=m.Profile.ActorId;
@@ -876,26 +1035,14 @@ internal sealed partial class Behavior
             foreach (var g in goals)
             {
                 var c=g.Rule;
-                if (!Matches(c,rule.ActionId,option.Target.TargetId)) continue;
-                if (m.Directions?.Any(d=>d.Report.GoalId==c.GoalId && d.Report.Active &&
-                    d.Report.SiteId==option.Route.Place && AccessDenied(d.Report))==true) continue;
-                bool late=!Fits(g,tick,tick+option.Route.Distance+rule.Duration,identity);
-                foreach (var route in Ways(option.Route,m.Place,known,id,late ? CanHurry(id) : hazardActive))
+                foreach (var now in Chances(m,actor,identity,known,routes,option,g,hazardActive,hereHazardScore))
                 {
-                    long finish=tick+route.Distance+rule.Duration;
-                    if (finish>MaxTick || !Fits(g,tick,finish,identity) || rule.Effects.Any(e=>e.Delta<0 &&
-                        Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
-                    long arrival=finish-rule.Duration;
-                    long end=Math.Min(Window(c,tick)+(c.End-c.Start),GoalHorizonEnd(c));
-                    long bonus=c.Importance*100L+c.Urgency*100L/(1+end-finish);
-                    long value=Expected(m,option,Score(actor,rule,arrival,route.Distance,c.Family)+bonus-c.EstimatedCost);
-                    if (hazardActive && !HazardAllows(route,value,hereHazardScore)) continue;
-                    value=Math.Max(value,WorthTheWait(m,actor,rule,finish,identity,known,routes));
-                    if (value<=(best?.Value??0)) break;
-                    // An open one leaves time for a later one that is worth more, too.
-                    if (!MayStart(later?.Invoke(),value,route.Place,arrival,rule.Duration,rule.Effects,known,actor)) continue;
-                    best=new(option with { Route=route },value);
-                    report=new(tick,"commitment",c.GoalId,end,value);
+                    if (now.Value<=(best?.Value??0)) break;
+                    if (!MayBegin(now,promised,known)) continue;
+                    // An open one leaves time for a later one that comes first, too.
+                    if (!KeepsAll(later?.Invoke(),now,promised,known) && !HelpsAtZero(actor,rule.Effects)) continue;
+                    best=new(option with { Route=now.Route },now.Value);
+                    report=new(tick,"commitment",c.GoalId,now.Latest+rule.Duration,now.Value);
                     break;
                 }
             }

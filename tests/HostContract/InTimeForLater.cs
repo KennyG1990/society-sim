@@ -167,9 +167,32 @@ internal static partial class InTimeForLaterContract
         public void Dispose() => Game.Dispose();
     }
 
+    // They know two roads to the yard and like the one they always take, although it's a tick longer. Whether something far there is worth it doesn't depend on a storm somewhere else.
+    private static void StormFarAway(string directory)
+    {
+        var done = new List<string>();
+        for (int cost = 4_970; cost <= 4_990; cost++)
+        {
+            string[] both = [.. new[] { false, true }.Select(storm =>
+            {
+                using var land = new Land(Path.Combine(directory, $"storm-{cost}-{storm}.sim"), "home-yard:20 home-fork:9 fork-yard:10 home-isle:30", learnsRoutes: true);
+                land.Learn("yard");
+                for (int i = 0; i < 6; i++) { land.Commit($"day{i}", land.Now, land.Now + 30, 100, "yard"); land.To(land.Now + 50); }
+                land.Learn("fork");
+                if (storm) Require(land.Game.ReportHazard(new("storm", "site", 50, "storm", land.Now, 1, "watch", ["isle"])), "Setup: a storm.");
+                long from = land.Now;
+                Require(land.Game.SetCommitment(new(Me, "far", "guild", 1, "work", from, from + 100, 50, "desk-yard", EstimatedCost: cost)), "Setup: something far.");
+                land.To(from + 100);
+                return $"{land.Log.FirstOrDefault(e => e.Kind == "completed")?.Tick - from}";
+            })];
+            Require(both[0] == both[1], $"It costs {cost}: {both[0]} ticks without a storm, {both[1]} with one."); done.Add(both[0]);
+        }
+        Require(done.Distinct().Count() > 1, "Setup: some of them are worth it at once. " + string.Join(" ", done));
+    }
+
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
-        ("way back", WayBack), ("only told", OnlyTold), ("two sides", TwoSides), ("halfway", Halfway), ("farther place", FartherPlace), ("smaller lead", SmallerLead), ("sooner job", SoonerJob),
+        ("way back", WayBack), ("storm far away", StormFarAway), ("only told", OnlyTold), ("two sides", TwoSides), ("halfway", Halfway), ("farther place", FartherPlace), ("smaller lead", SmallerLead), ("sooner job", SoonerJob),
         ("no use", NoUse), ("learned roads", LearnedRoads), ("no strength", NoStrength), ("going home", GoingHome), ("lead they won't follow", LeadTheyWontFollow), ("lead that ends", LeadThatEnds), ("told or remembered", ToldOrRemembered), ("need before a lead", NeedBeforeALead), ("lead to what they need", LeadToWhatTheyNeed), ("need in danger", NeedInDanger), ("something else instead", SomethingElseInstead), ("turning back", TurningBack), ("order in hand", OrderInHand), ("stays with the order", StaysWithTheOrder), ("failed before", FailedBefore), ("tried before", TriedBefore), ("favorite road", FavoriteRoad), ("danger elsewhere", DangerElsewhere), ("danger on the way", DangerOnTheWay),
         ("back and forth", BackAndForth), ("hungry", Hungry), ("starving", Starving), ("worth the same", WorthTheSame), ("home first", HomeFirst), ("random maps", RandomMaps),
         ("blocked order", BlockedOrder), ("order comes first", OrderComesFirst), ("stuck order in danger", StuckOrderInDanger), ("nap with order", NapWithOrder), ("hungry with order", HungryWithOrder), ("small job first", SmallJobFirst), ("small job, then a big one", SmallJobThenBigOne), ("just as much", JustAsMuch), ("home on the way", HomeOnTheWay), ("way gets shorter", WayGetsShorter),
