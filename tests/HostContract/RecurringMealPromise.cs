@@ -20,7 +20,7 @@ internal static class RecurringMealPromiseContract
         UnreachableTargetSpecificWindowNotKept();
         SinglePromiseStillKept();
         AFewNutsNow();
-        TheNearTableInTime(); NothingToWaitFor();
+        TheNearTableInTime(); ASharedTable(); NothingToWaitFor();
         RecurringHelpSeekingSelfRelievesWhenAbundant();
         HostAndReopenParity(directory);
         Console.WriteLine("PASS: #679 recurring meal commitments keep stock and strength without starving abundant worlds");
@@ -53,16 +53,16 @@ internal static class RecurringMealPromiseContract
     private static void TheNearTableInTime()
     {
         foreach (var (period, near, from, to, fire, table, keeps, food) in new[] { (23, 5, 11, 14, false, "near", true, 25), (60, 5, 11, 14, false, "near", true, 25), (23, 12, 11, 14, false, "far", false, 25), (23, 5, 11, 14, true, "far", false, 25),
-            (60, 5, 11, 22, false, "far", true, 25), (60, 12, 20, 45, false, "far", true, 25), (23, 5, 11, 14, false, "near", true, 0), (60, 5, 11, 14, false, "near", true, 0) })
+            (60, 5, 11, 22, false, "far", true, 25), (60, 12, 20, 45, false, "far", true, 25), (23, 5, 11, 14, false, "near", true, 0), (60, 5, 11, 14, false, "near", true, 0) }) foreach (bool share in new[] { false, true })
         {
             using var game = EngineSession.Connect(new(1, "tables", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
             game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("bread", 100_000));
             game.DefineAction(new("eat", 1, "bread", 1, 3, [new("food", 50)], Cost: 10));
             foreach (string at in new[] { "far", "near" }) game.SupplyTarget(new($"{at} table", "bread", 90_000, 1));
             game.DefineNeed(new("calm", 100, 0)); game.DefineResource(new("bench", 100_000)); game.DefineAction(new("sit", 1, "bench", 1, 1, [new("calm", 1)])); game.SupplyTarget(new("near bench", "bench", 90_000, 1));
-            game.SetupAutonomy(new([new("far", ["home"], ["far table"]), new("home", ["far", "near"], []), new("near", ["home"], ["near bench", "near table"])], Retention: 5_000));
+            game.SetupAutonomy(new([new("far", ["home"], ["far table"]), new("home", ["far", "near"], []) { Attributes = new() { ["meals"] = 0 } }, new("near", ["home"], ["near bench", "near table"])], Retention: 5_000));
             int map = 0; foreach (var (at, way) in new[] { ("far", 19), ("near", near) }) { game.ReviseHabitat(new(++map, "connect", "home", at, way)); game.ReviseHabitat(new(++map, "connect", at, "home", way)); }
-            game.BindActor(new("ada", "ada", "person")); game.AddNeed(new("ada", "food", 100)); game.AddNeed(new("ada", "calm", 99)); game.EnrollActor(new("ada", "home"));
+            game.BindActor(new("ada", "ada", "person", Affiliations: ["north"])); game.AddNeed(new("ada", "food", 100)); game.AddNeed(new("ada", "calm", 99)); game.EnrollActor(new("ada", "home"));
             long batch = 0; var acts = new List<string>();
             void To(long tick) { foreach (var e in game.AdvanceAutonomy(new(tick, 512, ++batch)).Events) if (e.Kind is "act" or "completed") acts.Add($"{e.Tick} {e.Kind} {e.Step?.TargetId}"); }
             for (int i = 0; i < 3; i++) game.SetCommitment(new("ada", $"far-{i}", "camp", 1, "eat", 1 + 80 * i, 70 + 80 * i, 90, TargetId: "far table"));
@@ -76,11 +76,42 @@ internal static class RecurringMealPromiseContract
             Require(now < 400, $"Setup: she isn't at home. {Ada()}");
             Feed(food);
             game.SetCommitment(new("ada", "supper", "guild", 1, "eat", now + from, now + to, 20, Period: period));
+            // Her group wants the same done at the far table at some point. That's no promise of hers, so it changes nothing.
+            if (share) Require(game.SetGroupPlan(new("north", 1, "home", [new("meals", "meals", 60) { Enough = 9 }]) { Importance = 1 }) && game.OfferProject(new("north", "cook", 1, ["meals"]) { ActionId = "eat", TargetId = "far table", Within = 200 }), "Setup: a share.");
             if (fire) Require(game.ReportHazard(new("fire", "site", 90, "fire", now, 1, "watch", ["near"])), "Setup: a fire.");
             acts.Clear(); To(now + to + 11);
             var supper = Ada().Goals!.Single(g => g.Rule.GoalId == "supper"); bool first = acts.FirstOrDefault()?.EndsWith($"{table} table", StringComparison.Ordinal) == true;
-            Require(first && supper.Fulfilled == (keeps ? now + from : null), $"Every {period} ticks from {from} to {to}, the near table {near} ticks away, fire {fire}, food {food}: at {now} {string.Join(", ", acts)}, kept {supper.Fulfilled}");
+            Require(first && supper.Fulfilled == (keeps ? now + from : null), $"Every {period} ticks from {from} to {to}, the near table {near} ticks away, fire {fire}, food {food}, share {share}: at {now} {string.Join(", ", acts)}, kept {supper.Fulfilled}");
         }
+    }
+
+    // Ada's group wants the same action done at the same table. A share isn't kept like a promise, and it doesn't make one worth less either.
+    private static void ASharedTable()
+    {
+        foreach (bool share in new[] { false, true })
+        {
+            // She's at the table with nothing left. Supper is soon, and if she ate now, she'd still be busy when it's over.
+            using (var game = Table(5, 50, 0, share))
+            {
+                game.SetCommitment(new("ada", "supper", "guild", 1, "eat", 3, 8, 90, TargetId: "table")); long batch = 0; for (int t = 0; t <= 9; t++) game.AdvanceAutonomy(new(t, 64, ++batch));
+                Require(game.ReadAutonomy(new("ada")).Actor!.Goals!.Single(g => g.Rule.GoalId == "supper").Fulfilled == 3, $"With a share {share}: supper is missed. {string.Join(" ", game.ReadAutonomy(new("ada")).Actor!.Goals!.Select(g => g.ToString()))}");
+            }
+            // Three meals are left, and one of them is promised for later. The two others are free, also if somebody has a share there.
+            using (var game = Table(1, 3, 20, share))
+            {
+                game.SetCommitment(new("ada", "supper", "guild", 1, "eat", 300, 310, 90, TargetId: "table", Period: 1_000)); long batch = 0; int eaten = 0; for (int t = 0; t <= 60; t++) eaten += game.AdvanceAutonomy(new(t, 64, ++batch)).Events.Count(e => e.Kind == "completed" && e.Step?.ActionId == "eat");
+                Require(eaten == 2, $"With a share {share}: {eaten} of the two free meals are eaten.");
+            }
+        }
+    }
+
+    private static EngineSession Table(int takes, int meals, int food, bool share)
+    {
+        var game = EngineSession.Connect(new(1, "table", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("eat", 1, "bread", 1, takes, [new("food", 30)])); game.SupplyTarget(new("table", "bread", meals, 1));
+        game.SetupAutonomy(new([new("home", [], ["table"]) { Attributes = new() { ["meals"] = 0 } }], Retention: 5_000)); game.BindActor(new("ada", "ada", "person", Affiliations: ["north"])); game.AddNeed(new("ada", "food", food)); game.EnrollActor(new("ada", "home", 60));
+        if (share) Require(game.SetGroupPlan(new("north", 1, "home", [new("meals", "meals", 60) { Enough = 9 }]) { Importance = 1 }) && game.OfferProject(new("north", "cook", 1, ["meals"]) { ActionId = "eat", TargetId = "table", Within = 500 }), "Setup: a share.");
+        return game;
     }
 
     // Two cases in which there's no point in waiting for a promise. In the first, Ada wouldn't have the strength for supper any more once it's time, so she eats now. In the second, she can't make it to the first supper anywhere,

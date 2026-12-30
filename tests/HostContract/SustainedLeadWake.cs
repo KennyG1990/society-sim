@@ -787,6 +787,37 @@ internal static class SustainedLeadWakeContract
     }
 
     // They get up for the more important one, but it takes them until that's over. Then they get up for the other one, and nobody has told them about any place.
+    // Somebody has been told about a place and has promised to be there from 30 on. They're asleep, and their next share for the group is due at the same time or a little earlier. It's more important, but it can wait. So they get up in time for the promise,
+    // just as they'd leave for it if they were awake, and do their share afterwards.
+    private static void WorkThatCanWait(string directory)
+    {
+        foreach (int first in new[] { 30, 28 }) foreach (bool works in new[] { false, true })
+        {
+            using var s = EngineSession.Connect(new(1, "slw-share", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"slw-share-{first}-{works}.sim"));
+            s.DefineNeed(new("energy", 100, 0)); s.DefineNeed(new("duty", 100, 0)); s.DefineResource(new("slot", 1_000)); s.DefineAction(new("patrol", 1, "slot", 1, 1, [new("duty", 1)])); s.DefineAction(new("sweep", 1, "slot", 1, 1, [new("duty", 1)]));
+            s.SupplyTarget(new("post", "slot", 900, 1)); s.SupplyTarget(new("yard broom", "slot", 900, 1));
+            s.SetupAutonomy(new([new("home", ["yard"], ["yard broom"]) { Attributes = new() { ["clean"] = 0 } }, new("yard", ["home"], ["post"])], Retention: 500)); s.ReviseHabitat(new(1, "connect", "home", "yard", 5)); s.ReviseHabitat(new(2, "connect", "yard", "home", 5));
+            s.BindActor(new("a", "a", "unit", Affiliations: ["north"])); s.AddNeed(new("a", "energy", 90)); s.AddNeed(new("a", "duty", 90)); s.EnrollActor(new("a", "home", 50));
+            if (works) Require(s.SetGroupPlan(new("north", 1, "home", [new("order", "clean", 60) { Enough = 9 }]) { Importance = 60, Stay = 0 }) && s.OfferProject(new("north", "tidy", 1, ["order"]) { ActionId = "sweep", TargetId = "yard broom", Within = first }), "Setup: work for the group.");
+            long batch = 0; void To(long tick) => s.AdvanceAutonomy(new(tick, 64, ++batch)); To(0); To(2);
+            Require(!works || s.ReadAutonomy(new("a")).Actor!.Goals is [{ Fulfilled: 0 }], $"Setup: the first share isn't done. {System.Text.Json.JsonSerializer.Serialize(works ? s.GroupPlanStatus(new("north")) : null)}");
+            s.DefineSustainedActivity(new("nap", 1, "home", IntervalTicks: 10, MinDuration: 1, MaxDuration: 200, [new("energy", 1)], StopThreshold: 100, CheckInterval: 1, SafeInterruptInterval: 1, Importance: 30, SafeToInterruptBeforeMin: true));
+            s.ReportNeedDelta(new("slw-share", "tired", "a", "energy", -80, 2, "test", "test"));
+            s.SetCommitment(new("a", "guard", "ops", 1, "patrol", 30, 34, Importance: 40, TargetId: "post")); s.ReportDirection(new("a", "guard", 1, 1, 2, 34, "yard", "post", "scout", "reported"));
+            To(3); string nap = s.SustainedActivityStatus(new("a")).Active.Single().OccurrenceId; s.ReportSustainedActivity(new("slw-share", "in", "a", nap, "nap", "entered", 3)); long up = 0;
+            for (int t = 4; t <= 60; t++)
+            {
+                To(t); if (up > 0) continue;
+                var rest = s.ReportSustainedActivity(new("slw-share", $"asleep-{t}", "a", nap, "nap", "occupied", t, Elapsed: t - 3, SafeInterrupt: true));
+                if (rest.Decision == "continue") continue;
+                up = t; Require(rest.Resume.CommitmentGoalId == "guard", $"First share after {first}: they get up at {t} for {rest.Resume}."); s.ReportSustainedActivity(new("slw-share", "out", "a", nap, "nap", "released", t, Elapsed: t - 3)); To(t);
+            }
+            var goals = s.ReadAutonomy(new("a")).Actor!.Goals!; long? kept = goals.Single(g => g.Rule.GoalId == "guard").Fulfilled;
+            Require(up == 25 && kept == 30, $"Share every {first} ticks {works}: up at {up}, kept {kept}.");
+            Require(!works || goals.Single(g => g.Rule.GoalId != "guard").Fulfilled >= first, $"The share comes afterwards. {string.Join(" ", goals.Select(g => g.ToString()))}");
+        }
+    }
+
     private static void TheOtherCommitmentIsNamed(string directory)
     {
         using var s = CreateBaseWorld(Path.Combine(directory, "slw-other.sim"), "slw-other");
@@ -992,6 +1023,7 @@ internal static class SustainedLeadWakeContract
         TestBorrowedAssetDueNotifiedNullCheckpointPurity(directory);
         TestBuildSustainedResumeMinImportanceAndStormReadOnlyPurity(directory);
         TheOtherCommitmentIsNamed(directory);
+        WorkThatCanWait(directory);
         TestUncoveredNeedExplorationSuppressesLeadWake(directory);
         TestCrossActorFledFromAndHereNowIsolationOutsideThink(directory);
         TestEnteringStateAndDepartPastTickEdgeCases(directory);

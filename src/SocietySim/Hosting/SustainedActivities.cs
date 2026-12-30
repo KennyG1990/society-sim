@@ -576,6 +576,7 @@ internal sealed partial class Behavior
         long hereHazardScore,
         long competingValue,
         Func<List<Appointment>> ahead,
+        Promises? promised,
         Plan? before = null,
         Func<ActionRule, long>? unmet = null)
     {
@@ -596,8 +597,8 @@ internal sealed partial class Behavior
             }
             if (goalState == null || goalState.Rule.Importance < ruleImportance) continue;
 
-            bool Keeps(Appointment a) => ahead().All(b =>
-                b.Value <= a.Value || b.Rule.GoalId == d.GoalId ||
+            bool Keeps(Appointment a) => MayBegin(a, promised, known) && ahead().All(b =>
+                b.Rule.GoalId == d.GoalId || !ComesFirst(b, a, promised, known) ||
                 LeavesTimeFor(b, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
 
             if (ReadLead(m, row, identity, actor, known, routes, out _, out _,
@@ -753,7 +754,7 @@ internal sealed partial class Behavior
                      hazardActive, hereHazardScore, hereSeverity, out _, out long lw, out _, out bool nothingLeft) &&
                  nothingLeft && (lw > 0 || LookAnywhere(probe, known, routes, Later, true, hazardActive) != null)));
             return FindReadySustainedLeadGoal(
-                probe, actor, identity, known, routes, ruleImportance, hazardActive, hereHazardScore, leadFloor, Later,
+                probe, actor, identity, known, routes, ruleImportance, hazardActive, hereHazardScore, leadFloor, Later, promised,
                 hazardActive ? plan : null, told => orderWorks || !assignedIdle ? 0 : UnmetForLead(told));
         }
 
@@ -761,12 +762,12 @@ internal sealed partial class Behavior
             return dueGoal;
 
         long rival = Math.Max(plan?.Value ?? 0, assetValue);
-        var search = thinking ? null : FindPlaceSearch(probe, actor, identity, known, routes, rival, Later, hazardActive, hereHazardScore);
+        var search = thinking ? null : FindPlaceSearch(probe, actor, identity, known, routes, rival, Later, hazardActive, hereHazardScore, promised);
         if (search != null && UnmetForLead(null) >= search.Value)
             search = null;
         long unassignedFloor = search?.Value ?? rival;
         return FindReadySustainedLeadGoal(
-            probe, actor, identity, known, routes, ruleImportance, hazardActive, hereHazardScore, unassignedFloor, Later,
+            probe, actor, identity, known, routes, ruleImportance, hazardActive, hereHazardScore, unassignedFloor, Later, promised,
             hazardActive ? plan : null, UnmetForLead);
     }
 
@@ -1398,8 +1399,11 @@ internal sealed partial class Behavior
         if (identity == null || m.Directions is not { Length: > 0 } || m.Goals == null || m.Goals.Length == 0) return MaxTick;
         using var stormProbe = new ReadOnlyStormProbe(this, m);
         long next = MaxTick;
-        List<Appointment>? later = null;
-        List<Appointment> Later() => later ??= Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore);
+        List<Appointment>? later = null, ahead = null;
+        List<Appointment> All() => ahead ??= Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore);
+        // Awake, they'd keep the promise and do their share for the group afterwards, if it can wait. So they get up for it as well.
+        var promised = PromisesOf(m, actor, identity, known, routes, All, hazardActive, hereHazardScore);
+        List<Appointment> Later() => later ??= Followed(All(), promised, known);
         foreach (var row in m.Directions)
         {
             var d = row.Report;
@@ -1414,8 +1418,8 @@ internal sealed partial class Behavior
             }
             if (goalState == null || goalState.Rule.Importance < ruleImportance) continue;
 
-            bool Keeps(Appointment a) => Later().All(b =>
-                b.Value <= a.Value || b.Rule.GoalId == d.GoalId ||
+            bool Keeps(Appointment a) => MayBegin(a, promised, known) && Later().All(b =>
+                b.Rule.GoalId == d.GoalId || !ComesFirst(b, a, promised, known) ||
                 LeavesTimeFor(b, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
 
             if (ReadLead(m, row, identity, actor, known, routes, out _, out _,
