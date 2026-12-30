@@ -295,8 +295,8 @@
   {
    "name": "fear keeps the starving from trying",
    "file": "Hosting/Beliefs.cs",
-   "old": "if (Array.Exists(effects, e => e.Delta < 0) &&",
-   "new": "if (tick < 0 && Array.Exists(effects, e => e.Delta < 0) &&"
+   "old": "if (Array.Exists(effects, CouldHelp) &&",
+   "new": "if (tick < 0 && Array.Exists(effects, CouldHelp) &&"
   },
   {
    "name": "what they couldn't notice is good for nothing",
@@ -331,8 +331,44 @@
   {
    "name": "with nothing left they expect as much of what looks bad",
    "file": "Hosting/Beliefs.cs",
-   "old": "Select(e => e with { Delta = 1 })",
-   "new": "Select(e => e with { Delta = CouldHelp(e) ? 10 : 1 })"
+   "old": "(10L * Hope - bad) / 1000)",
+   "new": "10L * Hope / 1000)"
+  },
+  {
+   "name": "what it takes to eat doesn't bother them",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "        lacks = InTheWay(mind, actor, lacks);\n",
+   "new": ""
+  },
+  {
+   "name": "only what's missing for it bothers them",
+   "file": "Hosting/Beliefs.cs",
+   "old": ".Where(e => e.Delta < 0).Select(e => e.NeedId)];",
+   "new": ".Where(e => Level(actor.Levels.First(l => l.NeedId == e.NeedId), tick) + e.Delta < 0).Select(e => e.NeedId)];"
+  },
+  {
+   "name": "what an order takes is forgotten over it",
+   "file": "Hosting/Beliefs.cs",
+   "old": "[.. lacks ?? [], .. more]",
+   "new": "[.. more]"
+  },
+  {
+   "name": "what they couldn't notice isn't worth it",
+   "file": "Hosting/Beliefs.cs",
+   "old": " || f.AtLeast?.Any(need => Left(need) == 0) == true)",
+   "new": ")"
+  },
+  {
+   "name": "with nothing left they expect next to nothing",
+   "file": "Hosting/Beliefs.cs",
+   "old": "(int)Math.Max(1, needs[e.NeedId].Capacity * (10L * Hope - bad) / 1000)",
+   "new": "1"
+  },
+  {
+   "name": "only what looks bad is tried with new hope",
+   "file": "Hosting/Beliefs.cs",
+   "old": "if (Array.Exists(effects, CouldHelp) &&",
+   "new": "if (Array.Exists(effects, e => e.Delta < 0) && Array.Exists(effects, CouldHelp) &&"
   }
  ]
 }

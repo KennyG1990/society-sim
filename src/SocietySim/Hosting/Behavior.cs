@@ -85,6 +85,8 @@ internal sealed partial class Behavior(string world)
         BeforeNeedMutation?.Invoke(input.ActorId, tick);
         LevelState level = new(input.NeedId, input.Level, input.Level, tick);
         actors[input.ActorId] = actor with { Levels = [.. actor.Levels, level] };
+        // Whoever lives in the world already plans with it from now on.
+        UpdateMindAfterNeedChange(input.ActorId, input.NeedId, rule!, input.Level, dropped: true, wake: true);
         return true;
     }
 
