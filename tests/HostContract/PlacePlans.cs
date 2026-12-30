@@ -10,7 +10,7 @@ internal static class PlacePlansContract
     internal static void Check(string directory)
     {
         if (directory == "show") { Show(); return; }
-        foreach (var scene in new Action[] { TheSameRules, AlmostTheBest, NothingBetterNearby, WorthAnotherLook, WhatTheyAreCalled, BetterTogether, TheHarbor, WhoFoundsIt, WhatStandsStays, RoomForLater, NowBeforeLater, HelpIsNoExcuse, RoomForBoth, WhatBlocksWhat, NoPlaceForIt, Refused, NothingChanges }) scene();
+        foreach (var scene in new Action[] { TheSameRules, AlmostTheBest, NothingBetterNearby, WorthAnotherLook, WhatTheyAreCalled, BetterTogether, TheHarbor, WhoFoundsIt, WhatStandsStays, RoomForLater, NowBeforeLater, HelpIsNoExcuse, RoomForBoth, WhyThere, WhatBlocksWhat, NoPlaceForIt, Refused, NothingChanges }) scene();
         Console.WriteLine("PASS: #742 places planned together");
     }
 
@@ -419,6 +419,16 @@ internal static class PlacePlansContract
         using var game = Street(); game.DefineRubric(new("view", 1) { Weights = [new("view", 10)] });
         PlaceOption[] spots = Street(3, (i, s) => s with { Attributes = new() { ["view"] = i == 1 ? 90 : 0 }, Blocks = i == 1 ? ["s0", "s2"] : null }); PlanThing[] both = [new("Manor") { RubricId = "view" }, new("Shed")];
         Require(Where(game.PlanPlaces(new(["ada"], both[..1], spots))) == "Manor@s1", "Alone it takes the middle."); var plan = game.PlanPlaces(new(["ada"], both, spots)); Require(plan.Things.All(t => t.OptionId is "s0" or "s2"), $"Room for both: {Where(plan)}");
+    }
+
+    // Three lines are about what one sees from there. The river counts most by itself, but all in all it's a bad view. So it's one of the other two that explains it.
+    private static void WhyThere()
+    {
+        using var game = Street(); game.DefineRubric(new("view", 1) { Relations = [new("sees") { Kind = "river", Points = 5 }, new("sees") { Kind = "ruin", Points = -3 }, new("sees") { Kind = "swamp", Points = -4 }] });
+        PlaceOption[] spots = [new("here") { Relations = [new("sees", "a", 100), new("sees", "b", 100), new("sees", "c", 100)] }, new("a") { Kinds = ["river"] }, new("b") { Kinds = ["ruin"] }, new("c") { Kinds = ["swamp"] }];
+        var plan = game.PlanPlaces(new(["ada"], [new("Hut") { RubricId = "view", Count = 0 }, new("Stone") { Count = 3 }], spots) { Stands = [new("Hut", "here")] }); Require(plan.Score == -200, $"Setup: {plan.Score}.");
+        var hut = game.PlanPlaces(new(["ada"], [new("Hut") { RubricId = "view" }, new("Stone") { Count = 0 }], spots) { Stands = [new("Stone", "a"), new("Stone", "b"), new("Stone", "c")], Explain = true }).Things.Single(); var asked = game.ChoosePlace(new("ada", "view") { Options = spots, Explain = true }).Places!.Single(p => p.Id == "here");
+        Require(hut.Parts is [{ Kind: "relationTo", Id: "sees", Points: -200, Other: "c" }] && asked.Parts is [{ Points: -200, Other: "c" }], $"The swamp: {JsonSerializer.Serialize(hut)} {JsonSerializer.Serialize(asked)}");
     }
 
     private static void WhatBlocksWhat()

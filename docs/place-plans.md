@@ -39,7 +39,7 @@ The well goes into the middle and the homes to both sides of it. The forge is at
 - `rubricId`: how its places are compared. Without one, every place will do.
 - `kinds`: what else it is for the others, such as `workshop`.
 - `count`: how many of them, 1 if left out.
-- `later`: how many more there may be one day. They get what's left over, and it's kept free for them.
+- `later`: how many more there may be one day. A place is kept free for them.
 
 **Spots** relate to each other as [sites](place-choices.md) do. With `relations` you say what would be heard, seen or smelled from where if something was there. It only counts once the plan puts something there that a rubric asks about. If the hill sees the road, the road is seen from the hill, so say it once, on either side. With `ways` you say how far it is. They can lead over places where nothing can be built, such as a bridge.
 
@@ -52,10 +52,10 @@ Each thing goes by its own rubric, with everything else where the plan puts it. 
 - **What helps one can harm another.** If the forge has no rule about homes, it still keeps away from them, because the homes would have to suffer for it.
 - **A limit is a limit.** Nothing gets a place where it would break its own limits or those of something else. Only a limit that's broken already by what stands there doesn't keep others from anything.
 - **What comes later counts as much as what comes now,** so the well stands where it will be good for the later homes too. But nothing that's needed now goes without a place because of something for later.
-- **Two in good places are better than one in the best.** If the place in the middle takes the room of both, nobody gets it.
+- **A place for each is better than the best place for one.** If something in the middle would take up the room of two, it goes to the side.
 - **People only plan with what you tell them** about the spots. How far it is from a spot to a site that they know is up to you as well.
 
-The plan is a good one, but not always the best there is. On small pieces of land where every plan could be tried, it found the best one in 94 of 99 cases. Things get their places one after the other. Then they move, swap, and make way for each other as long as the whole gets better. If two places are equally good, the one that comes first in your list wins, never one because of its name.
+The plan is a good one, but not always the best there is. On small pieces of land where every plan could be tried, it found the best one in 94 of 99 cases. Things get their places one after the other. Then they move, swap, and make way for each other as long as the whole gets better. If two places are equally good, the order of your lists decides, never a name.
 
 ## The answer
 
@@ -73,4 +73,4 @@ The plan is a good one, but not always the best there is. On small pieces of lan
 
 - **Build step by step.** Ask again after something has been built, with everything that's there in `stands`. What stands stays, and the rest fits in around it.
 - **Leave room for taste.** The plan says where the homes go. Who moves into which one is a question for [`choosePlace`](place-choices.md), with the planned places as options.
-- **Give each kind of neighbor a rule,** or people won't care about it. A village without a rule about ways is spread all over the land, and one without a rule about noise has its forge in the middle.
+- **Give each kind of neighbor a rule,** or people won't care about it. A village without a rule about ways can end up all over the land, and one without a rule about noise with its forge in the middle.

@@ -10,7 +10,7 @@ public sealed record PlanThing(string ThingId)
     public string[]? Kinds { get; init; }
     /// <summary>How many of them. One if left out.</summary>
     public int? Count { get; init; }
-    /// <summary>How many more there may be one day. They get what's left, and it's kept free for them.</summary>
+    /// <summary>How many more there may be one day. A place is kept free for them.</summary>
     public int? Later { get; init; }
 }
 
