@@ -335,8 +335,13 @@ internal sealed partial class Behavior
     // If hardly any calm is long enough, it can't be worth that much to them. Then many would never go, however hungry they are, so they try it and go by how it went (#661). That costs some of them, who would have waited for the long calm.
     // Whoever flees under a roof judges it the same way from wherever they are. Without a wind to remember they can't tell, and go on to the roof. They only try it for a single way: with several steps they'd
     // do the first one again and again, because the rest alone isn't worth a try any more.
-    private bool StaysCalm(Route way, long value, Route setsOff, bool flees = false)
+    private bool StaysCalm(Route way, long value, Route setsOff, bool flees = false) =>
+        StaysCalm(way, value, setsOff, flees, prefixWaits: false, recordRisky: true, out _, out _);
+
+    private bool StaysCalm(Route way, long value, Route setsOff, bool flees, bool prefixWaits, bool recordRisky, out bool stormWaits, out (int Distance, string Place)? risk)
     {
+        stormWaits = false;
+        risk = null;
         // Whoever is out in it anyway goes on.
         if (outside is not { Storm: { } storm } || !flees && (!way.Open || sites[outside.Place].Sheltered != true)) return !flees;
         long calm = tick - storm.Since, now = HazardScore(storm.Severity);
@@ -352,18 +357,24 @@ internal sealed partial class Behavior
         if (!next.Exists(c => c >= calm)) next = calms;
         int longer = next.Count(c => c >= calm), enough = next.Count(c => c > calm + way.Distance);
         bool just = next.Contains((int)Math.Min(calm + way.Distance, int.MaxValue));
+        bool hasCalm = calms.Exists(c => c >= way.Distance);
         // With more than one place to go to, they'd set off for the first one.
         var first = (setsOff.Place, setsOff.Distance);
         bool likely = longer == 0 ? calm >= way.Distance : (Int128)value * enough > (Int128)now * longer;
-        bool tryIt = !likely && !(flees && first != (way.Place, way.Distance)) && longer > 0 && (enough > 0 || just || !calms.Exists(c => c >= way.Distance));
+        bool tryIt = !likely && !(flees && first != (way.Place, way.Distance)) && longer > 0 && (enough > 0 || just || !prefixWaits && !hasCalm);
         bool goes = likely || tryIt && WouldTry(storm, value, now);
         if (goes)
         {
             // A longer round can come by a place a second time, so it's also about when they'd be there.
             // Whoever turns around has just been caught. So it says something each time how that goes.
-            if (tryIt || flees) (risky.TryGetValue(first, out var goals) ? goals : risky[first] = []).Add((way.Distance, way.Place));
+            if (tryIt || flees)
+            {
+                risk = (way.Distance, way.Place);
+                if (recordRisky) (risky.TryGetValue(first, out var goals) ? goals : risky[first] = []).Add(risk.Value);
+            }
             return true;
         }
+        if (!flees && !likely && longer > 0 && enough == 0 && !just && hasCalm) stormWaits = true;
         // This can only change when this calm gets longer than one of the others, or as long as the way.
         long wait = calms.Select(c => c + 1L).Append(way.Distance).Where(c => c > calm).DefaultIfEmpty(long.MaxValue).Min();
         if (wait < long.MaxValue) lookAgain = Math.Min(lookAgain ?? long.MaxValue, tick + wait - calm);
@@ -393,22 +404,28 @@ internal sealed partial class Behavior
 
     // The way counts like the destination. Otherwise they would set off, find it isn't worth the danger and turn back, again and again (#458).
     // What they do on the spot turns nobody back. So it only has to be worth the danger there is right now, not the one they set off in (DangerScore).
-    private bool HazardAllows(Route route, long candidateValue, long hereHazardScore, Route? setsOff = null)
+    private bool HazardAllows(Route route, long candidateValue, long hereHazardScore, Route? setsOff = null) =>
+        HazardAllows(route, candidateValue, hereHazardScore, setsOff, prefixWaits: false, recordRisky: true, out _, out _);
+
+    private bool HazardAllows(Route route, long candidateValue, long hereHazardScore, Route? setsOff, bool prefixWaits, bool recordRisky, out bool stormWaits, out (int Distance, string Place)? risk)
     {
         long required = Math.Max(route.Distance == 0 ? Math.Min(hereHazardScore, DangerNow(route.Place)) : hereHazardScore, route.Danger);
-        bool allowed = (required <= 0 || candidateValue > required) && StaysCalm(route, candidateValue, setsOff ?? route);
+        stormWaits = false;
+        risk = null;
+        bool allowed = (required <= 0 || candidateValue > required) && StaysCalm(route, candidateValue, setsOff ?? route, false, prefixWaits, recordRisky, out stormWaits, out risk);
         // Whoever flees under a roof goes on when it's weaker for a moment (DangerScore). But if they know this wind, they can tell whether it stays calm for long enough to turn around. They're out in it either way.
-        if (!allowed && fledFrom > 0 && candidateValue > Math.Max(hereNow, route.Danger) && StaysCalm(route, candidateValue, setsOff ?? route, flees: true)) allowed = true;
-        if (!allowed && candidateValue > waitsFor.Worth && OnlyTheStorm(route, candidateValue)) waitsFor = (candidateValue, route.Place);
+        if (!allowed && fledFrom > 0 && candidateValue > Math.Max(hereNow, route.Danger) && StaysCalm(route, candidateValue, setsOff ?? route, true, prefixWaits, recordRisky, out _, out risk)) allowed = true;
+        if (allowed) stormWaits = false;
+        if (!allowed && candidateValue > waitsFor.Worth && OnlyTheStorm(route, candidateValue, !prefixWaits)) waitsFor = (candidateValue, route.Place);
         return allowed;
     }
 
     // They're under a roof, nothing worse than the storm is in the way, and it can work from here: one of the calms before was longer than the way, or they'd still try it. Otherwise they'd wait for good for something they've given up on.
-    private bool OnlyTheStorm(Route route, long value)
+    private bool OnlyTheStorm(Route route, long value, bool allowWithoutCalm = true)
     {
         if (outside is not { Storm: { } storm } || !route.Open || sites[outside.Place].Sheltered != true || route.Danger > HazardScore(storm.Severity)) return false;
         var calms = CalmsBefore(storm, value);
-        return calms.Exists(c => c > route.Distance) || calms.Count > 0 && WouldTry(storm, value, storm.Wind.Min(g => HazardScore(g.Severity)));
+        return calms.Exists(c => c > route.Distance) || (allowWithoutCalm || calms.Exists(c => c >= route.Distance)) && calms.Count > 0 && WouldTry(storm, value, storm.Wind.Min(g => HazardScore(g.Severity)));
     }
 
     // For a place that may not be on any way they know.

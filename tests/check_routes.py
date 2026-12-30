@@ -164,7 +164,7 @@ if __name__=="__main__":
         sys.path.insert(0,temp)
         from client import GameConnection
         cfg=root/"config.json"
-        cfg.write_text(json.dumps(base))
+        cfg.write_text(json.dumps(base | dict(judgment="exact")))
         run(root,"courier","host",True)
         run(root,"insect","mixed",True)
         run(root,"control","host",False)

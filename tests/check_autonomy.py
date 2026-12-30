@@ -522,6 +522,8 @@ if __name__ == "__main__":
         sys.path.insert(0, str(folder))
         from client import GameConnection
         from autonomy import MANIFEST, advance, add_actor, site, run
+        # These scenes count who does what. With an eye of their own, some would take something else that's about as good.
+        MANIFEST["judgment"] = "exact"
         manifest = folder / "world.json"
         manifest.write_text(json.dumps(MANIFEST))
         demo = run(rt)

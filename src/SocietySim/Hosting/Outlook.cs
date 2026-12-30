@@ -9,7 +9,7 @@ internal sealed partial class Behavior
     /// <summary>Whether they have an eye of their own. Worlds from before that go on as they always have.</summary>
     internal bool Judges { get; set; } = true;
 
-    // The same number for the same names, whenever somebody asks.
+    // The same number for the same names, whenever somebody asks. It's fast enough for every decision, other than Luck.
     private int Own(string purpose, string who, string what, int sides)
     {
         ulong h = 14695981039346656037;

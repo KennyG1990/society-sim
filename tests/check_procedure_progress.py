@@ -60,7 +60,7 @@ def verify_lab_disproof(root, client, dotnet="dotnet"):
     for enc in (None, "br2"):
         tag = enc or "plain"
         cfg_path = root / f"pp-lab-{tag}.json"
-        cfg = dict(version=1, world=f"pp-lab-{tag}",
+        cfg = dict(version=1, judgment="exact", world=f"pp-lab-{tag}",
                    provides=["actorIds", "opportunities", "actionOutcomes"],
                    enable=["identity", "behavior"])
         if enc:
@@ -181,7 +181,7 @@ def verify_lab_disproof(root, client, dotnet="dotnet"):
 def verify_bom_mixed_and_abandonment(root, client, dotnet="dotnet"):
     cfg_path = root / "pp-fab.json"
     cfg_path.write_text(json.dumps(dict(
-        version=1, world="pp-fab",
+        version=1, judgment="exact", world="pp-fab",
         provides=["actorIds", "opportunities", "actionOutcomes"],
         enable=["identity", "behavior"]
     )), encoding="utf-8")
