@@ -28,7 +28,7 @@ The well goes into the middle and the homes to both sides of it. The forge is at
 | Field | Meaning |
 | --- | --- |
 | `actorIds` | Who plans it together, up to 16. Everybody counts the same. Their [character](place-choices.md) shapes the plan, so other founders get another village on the same land. |
-| `things` | What needs a place, up to 32 different things and 64 in all. |
+| `things` | What needs a place, up to 32 different things and 64 in all. Their rubrics can ask about up to 64 different relations. |
 | `spots` | Where something can go, up to 512. They look like the options of `choosePlace`, and `blocks` can name others that can't be used at the same time. |
 | `stands` | What stands there already, each with `thingId` and `optionId`. It has to be one of the `things`, with a `count` of 0 if you need no more of it. |
 | `explain` | With `true`, the answer lists everything that counts for each place in `parts`. |
@@ -41,7 +41,7 @@ The well goes into the middle and the homes to both sides of it. The forge is at
 - `count`: how many of them, 1 if left out.
 - `later`: how many more there may be one day. A place is kept free for them.
 
-**Spots** relate to each other as [sites](place-choices.md) do. With `relations` you say what would be heard, seen or smelled from where if something was there. It only counts once the plan puts something there that a rubric asks about. If the hill sees the road, the road is seen from the hill, so say it once, on either side. With `ways` you say how far it is. They can lead over places where nothing can be built, such as a bridge.
+**Spots** relate to each other as [sites](place-choices.md) do. With `relations` you say what would be heard, seen or smelled from where if something was there. It only counts once there's something that a rubric asks about. That can be what the plan puts there, a spot that is of this kind by itself, or one that the rubric names with `siteId`. If the hill sees the road, the road is seen from the hill, so say it once, on either side. With `ways` you say how far it is. They can lead over places where nothing can be built, such as a bridge.
 
 A spot can have `kinds` of its own. A place at the river can count as a well, whatever gets built there.
 
@@ -51,11 +51,14 @@ Each thing goes by its own rubric, with everything else where the plan puts it. 
 
 - **What helps one can harm another.** If the forge has no rule about homes, it still keeps away from them, because the homes would have to suffer for it.
 - **A limit is a limit.** Nothing gets a place where it would break its own limits or those of something else. Only a limit that's broken already by what stands there doesn't keep others from anything.
-- **What comes later counts as much as what comes now,** so the well stands where it will be good for the later homes too. But nothing that's needed now goes without a place because of something for later.
-- **A place for each is better than the best place for one.** If something in the middle would take up the room of two, it goes to the side.
+- **What comes later counts as much as what comes now,** so the well stands where it will be good for the later homes too. But that never leaves more of what's needed now without a place. Which of them gets none can change.
+- **A place for each is better than the best place for one.** If something in the middle would take up the room of two, it goes to the side. When there's hardly any room left, they can still miss a way to fit everything in.
+- **Keep the points small.** Beyond a quadrillion (10^15) for one spot, the plan sees no difference any more.
 - **People only plan with what you tell them** about the spots. How far it is from a spot to a site that they know is up to you as well.
 
-The plan is a good one, but not always the best there is. On small pieces of land where every plan could be tried, it found the best one in 94 of 99 cases. Things get their places one after the other. Then they move, swap, and make way for each other as long as the whole gets better. If two places are equally good, the order of your lists decides, never a name.
+The plan is a good one, but not always the best there is. On small pieces of land where every plan could be tried, it found the best one in 95 of 99 cases. Things get their places one after the other. Then they move, swap, and make way for each other as long as the whole gets better. If two places are equally good, the order of your lists decides, never a name.
+
+They don't go on forever. A village with 60 buildings on 480 spots takes about half a second. With as many spots, things and rules as a question can have, they stop looking for something better at some point, and it takes a few seconds.
 
 ## The answer
 
@@ -66,7 +69,7 @@ The plan is a good one, but not always the best there is. On small pieces of lan
 | `optionId` | Where it goes. Left out if there's no place for it. |
 | `blocker` | Why there's none: `room` if everything that would do is taken, or else `limits`. |
 | `score` of a thing | What this place counts for it, for the average of those who plan. |
-| `reasons` | Up to three things that speak most for this place, compared with the average of it and the places that are still free. |
+| `reasons` | Up to three things that speak most for this place, compared with the average of it and the places that are still free and would do. Limits about other things in the plan don't matter for that. |
 | `later` | `true` for what may come one day. |
 
 ## What to do with it

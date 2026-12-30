@@ -393,6 +393,13 @@ internal sealed partial class Behavior
     private long Percent(string who, Dictionary<string, int>? effects) => 100_00 + (effects is not { Count: > 0 } || characters.GetValueOrDefault(who)?.Given.Leanings is not { } leanings ? 0
         : effects.Sum(e => (long)e.Value * leanings.GetValueOrDefault(e.Key)));
 
+    // What one line about a relation comes to, and the place it comes from.
+    private (string? Other, Int128 Points) Line(RubricRelation asked, Candidate c, string who, Surroundings around)
+    {
+        var (value, other) = Highest(asked, c, around);
+        return (other, (Int128)(asked.Points ?? 0) * value * Percent(who, asked.Leanings) / 100_00);
+    }
+
     private List<PlaceReason> Parts(Rubric r, Candidate c, string who, Dictionary<string, int> likings, Surroundings around, Social? society)
     {
         var parts = new List<PlaceReason>();
@@ -406,7 +413,7 @@ internal sealed partial class Behavior
         // A rubric can ask about the same relation more than once. It's one reason, and the place that adds most to it stands for it.
         foreach (var same in (r.Relations ?? []).Where(a => a.Points != null).GroupBy(a => (a.Relation, a.Incoming)))
         {
-            var each = same.OrderBy(a => a.SiteId == null && a.Peers != true).Select(a => (Most: Highest(a, c, around), a)).Select(m => (m.Most.Other, Points: (Int128)m.a.Points!.Value * m.Most.Value * Percent(who, m.a.Leanings) / 100_00)).Where(m => m.Points != 0).ToArray();
+            var each = same.Select(a => Line(a, c, who, around)).Where(m => m.Points != 0).ToArray();
             Int128 sum = 0;
             foreach (var m in each) sum += m.Points;
             if (sum != 0) parts.Add(new(same.Key.Incoming == true ? "relationFrom" : "relationTo", same.Key.Relation, (long)sum) { Other = each.Where(m => m.Points > 0 == sum > 0).MaxBy(m => Int128.Abs(m.Points)).Other });
@@ -469,8 +476,9 @@ internal sealed partial class Behavior
             known = query.SiteIds is { Length: 0 } ? [] : [.. KnownPlaces(mind, visits, seen, Names(query.SiteIds, MaxSites, "sites"), rubric.Relations != null, society)];
         }
         var kinds = query.Options == null ? null : known.ToDictionary(k => k.Id, k => k.Kinds, StringComparer.Ordinal);
+        var gone = visits.SelectMany(s => s.Removed ?? []).ToHashSet(StringComparer.Ordinal);
         var around = new Surroundings(id => seen.TryGetValue(id, out var there) ? there.Tags : kinds?.GetValueOrDefault(id), LikedHomes(rubric, who, society),
-            query.Options == null ? seen.Keys : seen.Keys.Union(known.Select(k => k.Id), StringComparer.Ordinal), () => WaysInto(who, seen, query.Options == null ? [] : known));
+            seen.Keys.Except(gone, StringComparer.Ordinal).Union(query.Options == null ? [] : known.Select(k => k.Id), StringComparer.Ordinal), () => WaysInto(who, seen, gone, query.Options == null ? [] : known));
 
         var allowed = known.Where(k => Within(rubric, k, around)).ToArray();
         var state = characters.GetValueOrDefault(who);

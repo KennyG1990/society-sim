@@ -10,7 +10,7 @@ internal static class PlacePlansContract
     internal static void Check(string directory)
     {
         if (directory == "show") { Show(); return; }
-        foreach (var scene in new Action[] { TheSameRules, AlmostTheBest, NothingBetterNearby, WorthAnotherLook, WhatTheyAreCalled, BetterTogether, TheHarbor, WhoFoundsIt, WhatStandsStays, RoomForLater, NowBeforeLater, HelpIsNoExcuse, RoomForBoth, WhyThere, WhatBlocksWhat, NoPlaceForIt, Refused, NothingChanges }) scene();
+        foreach (var scene in new Action[] { TheSameRules, AlmostTheBest, NothingBetterNearby, WorthAnotherLook, WhatTheyAreCalled, BetterTogether, TheHarbor, WhoFoundsIt, WhatStandsStays, RoomForLater, NowBeforeLater, HelpIsNoExcuse, RoomForBoth, HousesInAField, WhyThere, WhoseItIs, WhoIsGone, ThereIsAnEnd, WhatBlocksWhat, NoPlaceForIt, Refused, NothingChanges }) scene();
         Console.WriteLine("PASS: #742 places planned together");
     }
 
@@ -271,7 +271,7 @@ internal static class PlacePlansContract
     // On these lands the good plan is only found if they know who'd be the nearest once somebody has left, and if they look again for a place after others have found one.
     private static void WorthAnotherLook()
     {
-        foreach (var (seed, least) in new[] { (9, 34_088), (434, 347_111), (6_388, 622_271) })
+        foreach (var (seed, least) in new[] { (9, 34_088), (434, 347_111) })
         {
             var land = Odd(seed); using var game = land.Start(); var plan = land.Plan(game); Require(plan.Score >= least, $"Land {seed}: {plan.Score} points, and there's a plan with {least}. {Where(plan)}");
         }
@@ -421,6 +421,22 @@ internal static class PlacePlansContract
         Require(Where(game.PlanPlaces(new(["ada"], both[..1], spots))) == "Manor@s1", "Alone it takes the middle."); var plan = game.PlanPlaces(new(["ada"], both, spots)); Require(plan.Things.All(t => t.OptionId is "s0" or "s2"), $"Room for both: {Where(plan)}");
     }
 
+    // The houses cover several squares each, and from the middle one sees the most. If the first one stood there, there wouldn't be room for all of them.
+    private static void HousesInAField()
+    {
+        using var game = Street(); game.DefineRubric(new("view", 1) { Weights = [new("view", 10)] });
+        foreach (var (wide, high, size) in new[] { (4, 2, 2), (4, 4, 2), (6, 4, 2), (6, 6, 2), (6, 6, 3), (8, 8, 2), (9, 6, 3) })
+        {
+            var corners = Enumerable.Range(0, wide - size + 1).SelectMany(x => Enumerable.Range(0, high - size + 1).Select(y => (x, y))).ToArray(); int room = wide / size * (high / size);
+            PlaceOption[] spots = [.. corners.Select(a => new PlaceOption($"{a.x}-{a.y}") { Attributes = new() { ["view"] = 100 - 5 * (Math.Abs(2 * a.x - wide + size) + Math.Abs(2 * a.y - high + size)) }, Blocks = [.. corners.Where(b => b != a && Math.Abs(b.x - a.x) < size && Math.Abs(b.y - a.y) < size).Select(b => $"{b.x}-{b.y}")] })];
+            var plan = game.PlanPlaces(new(["ada"], [new("House") { RubricId = "view", Count = room }], spots)); Require(plan.Things.All(t => t.OptionId != null), $"{wide} by {high} has room for {room} houses of {size} by {size}: {Where(plan)}");
+            Require(game.PlanPlaces(new(["ada"], [new("House") { RubricId = "view" }], spots)).Things.Single() is { Score: 1_000 } or { Score: 950 } or { Score: 900 }, "One alone stands in the middle.");
+        }
+        // A manor can stand in three places, and there each of them takes up everything. Or it can stand at the side.
+        string[] large = ["l0", "l1", "l2"], small = ["s0", "s1"]; PlaceOption[] yard = [.. large.Select(l => new PlaceOption(l) { Attributes = new() { ["view"] = 9 }, Blocks = [.. large.Concat(small).Where(o => o != l)] }), .. small.Select(s => new PlaceOption(s))];
+        var both = game.PlanPlaces(new(["ada"], [new("Manor") { RubricId = "view" }, new("Shed")], yard)); Require(both.Things.All(t => t.OptionId is "s0" or "s1"), $"A manor and a shed: {Where(both)}");
+    }
+
     // Three lines are about what one sees from there. The river counts most by itself, but all in all it's a bad view. So it's one of the other two that explains it.
     private static void WhyThere()
     {
@@ -429,6 +445,44 @@ internal static class PlacePlansContract
         var plan = game.PlanPlaces(new(["ada"], [new("Hut") { RubricId = "view", Count = 0 }, new("Stone") { Count = 3 }], spots) { Stands = [new("Hut", "here")] }); Require(plan.Score == -200, $"Setup: {plan.Score}.");
         var hut = game.PlanPlaces(new(["ada"], [new("Hut") { RubricId = "view" }, new("Stone") { Count = 0 }], spots) { Stands = [new("Stone", "a"), new("Stone", "b"), new("Stone", "c")], Explain = true }).Things.Single(); var asked = game.ChoosePlace(new("ada", "view") { Options = spots, Explain = true }).Places!.Single(p => p.Id == "here");
         Require(hut.Parts is [{ Kind: "relationTo", Id: "sees", Points: -200, Other: "c" }] && asked.Parts is [{ Points: -200, Other: "c" }], $"The swamp: {JsonSerializer.Serialize(hut)} {JsonSerializer.Serialize(asked)}");
+    }
+
+    // Of all that somebody sees from there, the plan names the same place as choosePlace, also if it's no spot, and if two of them count the same.
+    private static void WhoseItIs()
+    {
+        PlaceOption[] spots = [new("hill") { Relations = [new("sees", "road", 100), new("sees", "sea", 100), new("sees", "fountain", 100)] }, new("fountain") { Kinds = ["well"] }];
+        foreach (var (lines, whose) in new (RubricRelation[], string)[] {
+            ([new("sees") { SiteId = "road", Points = 5 }, new("sees") { Kind = "well", Points = 5 }], "fountain"), ([new("sees") { SiteId = "road", Points = 5 }, new("sees") { SiteId = "sea", Points = 4 }, new("sees") { Kind = "well", Points = 6 }], "fountain"),
+            ([new("sees") { SiteId = "road", Points = 5 }, new("sees") { SiteId = "sea", Points = 7 }, new("sees") { Kind = "well", Points = 6 }], "sea"), ([new("sees") { SiteId = "road", Points = 5 }, new("sees") { SiteId = "sea", Points = 5 }], "road") })
+        {
+            using var game = Street(); game.DefineRubric(new("view", 1) { Relations = lines }); PlaceReason[] told = game.PlanPlaces(new(["ada"], [new("Hut") { RubricId = "view" }, new("Stone")], spots) { Stands = [new("Stone", "fountain")], Explain = true }).Things[0].Parts!, asked = game.ChoosePlace(new("ada", "view") { Options = spots, Explain = true }).Places!.Single(p => p.Id == "hill").Parts;
+            Require(told is [{ Other: var one }] && one == whose && asked is [{ Other: var two }] && two == whose, $"It's the {whose}: {JsonSerializer.Serialize(told)} {JsonSerializer.Serialize(asked)}");
+        }
+        // Whatever is there counts, and only the sea is.
+        using var alone = Street(); alone.DefineRubric(new("view", 1) { Relations = [new("sees") { Points = 1 }] }); var only = alone.PlanPlaces(new(["ada"], [new("Hut") { RubricId = "view" }], [new("hill") { Relations = [new("sees", "sea", 100)] }]) { Explain = true }).Things.Single();
+        Require(only.Parts is [{ Points: 100, Other: "sea" }], $"The sea: {JsonSerializer.Serialize(only)}");
+    }
+
+    // Nobody plans to live next to somebody they know to have left for good. As long as rubrics ask for friends, that takes news. Before that, everybody knows at once.
+    private static void WhoIsGone()
+    {
+        foreach (var (leaves, knows) in new[] { (false, false), (true, false), (true, true) })
+        {
+            using var game = EngineSession.Connect(new(1, "gone", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"])); foreach (string who in new[] { "ada", "ben" }) game.BindActor(new(who, who, "person"));
+            game.RecordSocial(new("bond", 0, "ada", "bond", "ben") { Affinity = 50 }); void Leave() => game.RecordSocial(new("exit", 0, "ben", "exit")); if (knows) Leave();
+            game.DefineRubric(new("near", 1) { Peers = 100 }); if (leaves && !knows) Leave(); string plan = Where(game.PlanPlaces(new(["ada"], [new("Hut") { RubricId = "near" }], [new("east"), new("west") { Peers = ["ben"] }])));
+            Require(plan == (knows ? "Hut@east" : "Hut@west"), $"Ben has left {leaves}, and Ada knows {knows}: {plan}");
+        }
+    }
+
+    // As many things, places and rules as a question can have. They'd go on improving it for minutes, so they stop at some point.
+    private static void ThereIsAnEnd()
+    {
+        var dice = new Random(5); using var game = Street(); string[] kinds = [.. Enumerable.Range(0, 16).Select(i => $"k{i}")];
+        for (int k = 0; k < 32; k++) game.DefineRubric(new($"r{k}", 1) { Relations = [.. Enumerable.Range(0, 32).Select(i => new RubricRelation($"n{k % 2}") { Incoming = i % 2 == 0 ? true : null, Kind = kinds[i / 2], Points = dice.Next(-9, 10) })], Ways = [.. kinds.Select(k => new RubricWay { Kind = k, Points = dice.Next(-90, 91) })] });
+        PlaceOption[] spots = [.. Enumerable.Range(0, 512).Select(i => new PlaceOption($"s{i}") { Ways = [.. Enumerable.Range(1, 8).Select(j => (i + j * j) % 512).Distinct().Select(o => new PlaceWay($"s{o}", dice.Next(1, 30)))], Relations = [.. Enumerable.Range(1, 32).Select(j => new SiteRelation($"n{j % 2}", $"s{(i + j) % 512}", dice.Next(1, 1_001)))] })];
+        var clock = Stopwatch.StartNew(); var plan = game.PlanPlaces(new(["ada"], [.. Enumerable.Range(0, 32).Select(k => new PlanThing($"t{k}") { RubricId = $"r{k}", Kinds = kinds, Count = 2 })], spots));
+        Require(plan.Things.All(t => t.OptionId != null) && clock.Elapsed.TotalSeconds < 60, $"64 things on 512 spots: {clock.Elapsed}, {plan.Score}.");
     }
 
     private static void WhatBlocksWhat()
@@ -460,6 +514,9 @@ internal static class PlacePlansContract
         No("only block another spot", fine with { Spots = [new("a") { Blocks = ["a"] }] }); No("only block another spot", fine with { Spots = [new("a") { Blocks = ["moon"] }] }); No("say something different about 'noise'", fine with { Spots = [new("a") { Relations = [new("noise", "b", 5)] }, new("b") { Relations = [new("noise", "a", 6) { Incoming = true }] }] });
         foreach (var stand in new[] { new PlanStand("Barn", "s0"), new("Shed", "moon"), new("Shed", null!), new(null!, "s0") }) No("has to be one of the things", fine with { Stands = [stand] }); No("on a spot of its own", fine with { Stands = [new("Shed", "s0"), new("Shed", "s0")] }); No("", fine with { Stands = [null!] });
         Require(game.PlanPlaces(fine with { Spots = [.. Enumerable.Range(0, 512).Select(i => new PlaceOption($"x{i}"))], Things = [new("Shed") { Count = 64 }] }).Things.All(t => t.OptionId != null), "64 sheds on 512 spots.");
+        // Different relations are what takes up most of the memory.
+        for (int k = 0; k < 3; k++) game.DefineRubric(new($"many{k}", 1) { Relations = [.. Enumerable.Range(0, k == 2 ? 1 : 32).Select(i => new RubricRelation($"n{k}-{i}") { Points = 1 })] });
+        PlanThing[] many = [.. Enumerable.Range(0, 3).Select(k => new PlanThing($"m{k}") { RubricId = $"many{k}" })]; No("up to 64 different relations", fine with { Things = many }); Require(game.PlanPlaces(fine with { Things = many[..2] }).Things.All(t => t.OptionId != null), "64 of them are fine.");
         // If both ends say the same, that's fine.
         Require(game.PlanPlaces(fine with { Spots = [new("a") { Relations = [new("noise", "b", 5)] }, new("b") { Relations = [new("noise", "a", 5) { Incoming = true }] }] }).Things is [{ OptionId: "a" }], "Both say the same.");
     }

@@ -10,7 +10,7 @@ internal static class PlaceWaysContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { AnyMap, ToTheWell, NearestOfAKind, WhereFriendsLive, ThroughABorder, Lots, OnlyWithinLimits, WhoMindsTheWay, Refused, Saves }) scene(directory);
+        foreach (var scene in new[] { AnyMap, ToTheWell, NearestOfAKind, OverWhatIsGone, WhereFriendsLive, ThroughABorder, Lots, OnlyWithinLimits, WhoMindsTheWay, Refused, Saves }) scene(directory);
         Console.WriteLine("PASS: #742 the way counts when somebody chooses a place");
     }
 
@@ -110,6 +110,16 @@ internal static class PlaceWaysContract
         land.Person(Ada, "camp"); land.To(1); RubricWay[] ways = [new() { Kind = "well", Points = -1 }]; string Ways() => string.Join(" ", land.Ask(Ada, ways).Places!.OrderBy(p => p.Id, StringComparer.Ordinal).Select(p => $"{p.Id} {p.Score} {p.Parts[0].Other}"));
         Require(Ways() == "camp -1000 ", $"She hasn't seen a well yet: {Ways()}"); land.Visit(Ada, "east"); Require(Ways() == "camp -3 east east -1000 ", $"One well: {Ways()}");
         land.Visit(Ada, "west"); Require(Ways() == "camp -3 east east -8 west west -5 east", $"Both: {Ways()}"); land.Change("untag", "east", "well"); land.Visit(Ada, "east"); Require(Ways() == "camp -3 west east -8 west west -1000 ", $"One is gone: {Ways()}");
+    }
+
+    // The short way to the well goes over a bridge. Once it's gone and she has seen that, only the long way is left. It isn't the nearest bridge any more either, but as long as she doesn't know, it is.
+    private static void OverWhatIsGone(string directory)
+    {
+        using var land = new Land(Path.Combine(directory, "gone.sim"), ["camp", "hut", "bridge", "well"], [("camp", "hut", 1), ("hut", "camp", 1), ("hut", "bridge", 1), ("bridge", "hut", 1), ("bridge", "well", 1), ("well", "bridge", 1), ("camp", "well", 9), ("well", "camp", 9)], new() { ["bridge"] = ["crossing"], ["well"] = ["well"] });
+        land.Person(Ada, "camp"); land.Visit(Ada, "hut", "bridge", "well"); RubricWay[] ways = [new() { Kind = "well", Points = -1 }, new() { Kind = "crossing", Points = -10 }];
+        string Ways() => string.Join(" ", land.Ask(Ada, ways, "camp", "hut").Places!.OrderBy(p => p.Id, StringComparer.Ordinal).Select(p => $"{p.Id} {p.Score} {string.Join(",", p.Parts.Select(x => x.Other))}"));
+        string before = Ways(); Require(before == "camp -23 bridge,well hut -12 bridge,well", $"Over the bridge: {before}"); land.Change("retire", "bridge"); Require(Ways() == before, $"She doesn't know yet: {Ways()}");
+        land.Visit(Ada, "hut"); Require(Ways() == "camp -10009 ,well hut -10010 ,well", $"The bridge is gone: {Ways()}");
     }
 
     // Ada wants to live near Ben. He moves while she's away.

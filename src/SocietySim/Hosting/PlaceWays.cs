@@ -57,8 +57,8 @@ internal sealed partial class Behavior
         return [.. ways.OrderBy(w => w.Other, StringComparer.Ordinal)];
     }
 
-    // Every way that leads into a place, and where it comes from. People only know the ways that they remember.
-    private Dictionary<string, List<(string From, int Ticks)>> WaysInto(string who, IReadOnlyDictionary<string, Sighting> known, IEnumerable<Candidate> options)
+    // Every way that leads into a place, and where it comes from. People only know the ways that they remember, and take none over a place that they know is gone.
+    private Dictionary<string, List<(string From, int Ticks)>> WaysInto(string who, IReadOnlyDictionary<string, Sighting> known, HashSet<string> gone, IEnumerable<Candidate> options)
     {
         var into = new Dictionary<string, List<(string, int)>>(StringComparer.Ordinal);
         void Add(string from, string to, int ticks)
@@ -66,9 +66,9 @@ internal sealed partial class Behavior
             if (!into.TryGetValue(to, out var all)) into.Add(to, all = []);
             all.Add((from, ticks));
         }
-        foreach (var here in known.Values)
+        foreach (var here in known.Values.Where(s => !gone.Contains(s.SiteId)))
             foreach (string next in here.Exits)
-                if (RegionTransitBlocked?.Invoke(who, here.SiteId, next) != true) Add(here.SiteId, next, Travel(here, next));
+                if (!gone.Contains(next) && RegionTransitBlocked?.Invoke(who, here.SiteId, next) != true) Add(here.SiteId, next, Travel(here, next));
         foreach (var option in options)
             foreach (var way in option.Ways ?? [])
             {

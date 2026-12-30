@@ -100,7 +100,7 @@ Of all those places, the one with the highest value counts. So somebody who want
 
 **Ways** say how far it may be from the place to others, and what each tick is worth. Each needs one of `siteId`, `kind` or `peers`, which mean the same as above, and `points` for one tick, or a `min` or `max` from 0 to 1,000 ticks. `leanings` work here too. The nearest place counts, and a place is never its own neighbour: somebody who wants a well nearby looks for another one, even if the place is a well itself.
 
-People go by the roads that they remember, in the direction away from the place, and never over a border that's closed to them. If they don't know a way, or don't know any such place, it counts as 1,000 ticks. This one wants to live close to a well and to friends, and not right at a smelly pit:
+People go by the roads that they remember, in the direction away from the place. They never go over a border that's closed to them, or over a place that they know is gone. The ways that you give with an option always count. If they don't know a way, or don't know any such place, it counts as 1,000 ticks. This one wants to live close to a well and to friends, and not right at a smelly pit:
 
 ```jsonl
 {"id":6,"op":"defineRubric","data":{"rubricId":"near","version":1,"ways":[{"kind":"well","points":-10,"max":20},{"peers":true,"points":-2},{"kind":"smelly","min":5}]}}
@@ -120,7 +120,7 @@ Apart from that, whoever is asleep or on the way hears nothing until they wake u
 
 Everybody knows where people were enrolled. Somebody who gets to know a person only from afar, for example because they expose a lie of theirs, knows no more than that. If that person wasn't on the map yet, they know of no home.
 
-All this goes on as long as `social` and `behavior` are on and a rubric has `peers`, also in one of its relations. What happens at other times, everybody knows at once, except for those who hadn't heard of something earlier. A save has one entry for each pair of a person and somebody they know but haven't heard the latest about.
+All this goes on as long as `social` and `behavior` are on and a rubric has `peers`, also in one of its relations or ways. What happens at other times, everybody knows at once, except for those who hadn't heard of something earlier. A save has one entry for each pair of a person and somebody they know but haven't heard the latest about.
 
 **Chance** depends on the world, the person, the rubric and the place. It stays the same however often somebody asks.
 
