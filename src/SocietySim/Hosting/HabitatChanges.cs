@@ -2,8 +2,10 @@ namespace SocietySim.Hosting;
 
 public sealed record HabitatChange(int Revision,string Kind,string SiteId,string? Other=null,int Cost=1)
 {
-    /// <summary>The number that measure sets.</summary>
+    /// <summary>The number that measure or relate sets.</summary>
     public int? Value { get; init; }
+    /// <summary>For relate: what this site is to the other one.</summary>
+    public string? Relation { get; init; }
 }
 public sealed record RouteCost(string To,int Ticks);
 public sealed record SiteQuery(string ActorId,string SiteId);
@@ -74,13 +76,13 @@ internal sealed partial class Behavior
         }
         string id=c.SiteId;
         ModuleCatalog.CheckId(id,"site");
-        bool needsOther=c.Kind is "connect" or "disconnect" or "attach" or "detach" or "tag" or "untag" or "measure" or "unmeasure";
+        bool needsOther=c.Kind is "connect" or "disconnect" or "attach" or "detach" or "tag" or "untag" or "measure" or "unmeasure" or "relate";
         if (needsOther) ModuleCatalog.CheckId(c.Other,"other");
         string b=c.Other??"";
         Require(!retiredSites.Contains(id), "This site is retired. A retired site ID can't be used again.");
         Require(CurrentMapRevision < int.MaxValue && c.Revision == CurrentMapRevision + 1 && needsOther == (c.Other != null) &&
             c.Cost is >=1 and <=10000 && (c.Kind=="connect" || c.Cost==1) &&
-            (c.Kind=="measure")==(c.Value!=null) &&
+            (c.Kind is "measure" or "relate")==(c.Value!=null) && (c.Kind=="relate")==(c.Relation!=null) &&
             (sites.ContainsKey(id) || c.Kind=="add"),"Invalid habitat revision.");
         if (retain == null) HabitatChangeLimit.Require(changes.Count);
         if (!restoring)
@@ -147,6 +149,7 @@ internal sealed partial class Behavior
                     if (activeOccupantAt != null) Require(!activeOccupantAt(id), "Move occupants before retirement.");
                 }
                 retiredMap.Add(id);
+                ForgetRelations(sitesMap, id);
                 break;
             case "connect":
             case "disconnect":
@@ -224,6 +227,12 @@ internal sealed partial class Behavior
                 sitesMap[id] = sitesMap[id] with { Attributes = Levels(cur!.Where(a => a.Key != b).ToDictionary(), MaxSiteAttributes, MaxPoints, "attributes") };
                 break;
             }
+            case "relate":
+                ModuleCatalog.CheckId(c.Relation, "relation");
+                Require(id != b && sitesMap.ContainsKey(b) && !retiredMap.Contains(b), "Missing endpoint.");
+                Require(c.Value is >= 0 and <= MaxRelation, $"A relation goes from 0 to {MaxRelation}.");
+                Relate(sitesMap, id, b, c.Relation!, c.Value!.Value);
+                break;
             default:
                 throw new ArgumentException("Unknown habitat change.");
         }

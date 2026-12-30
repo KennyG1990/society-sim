@@ -132,7 +132,8 @@ internal sealed partial class Behavior
             {
                 Sheltered = raw.Sheltered == true ? true : null,
                 Tags = foldedTags,
-                Attributes = raw.Attributes
+                Attributes = raw.Attributes,
+                Relations = raw.Relations
             });
             foldedSets.Add(raw.SiteId, (nSet, tSet));
         }
@@ -149,6 +150,7 @@ internal sealed partial class Behavior
         {
             Require(sites.ContainsKey(r) && retiredSites.Add(r), "Invalid folded retired site.");
         }
+        AddRelations(sites, saved: true, retiredSites);
         foreach (var d in fm.Disconnected ?? throw new InvalidDataException("Missing folded disconnected edges."))
         {
             ArgumentNullException.ThrowIfNull(d);
@@ -386,6 +388,7 @@ internal sealed partial class Behavior
             Require(sight.Sheltered != false, "Invalid saved sighting shelter flag.");
             NormalizeSiteTags(sight.Tags, restoring: true);
             Require(Same(Levels(sight.Attributes, MaxSiteAttributes, MaxPoints, "attributes"), sight.Attributes), "Invalid saved sighting attributes.");
+            CheckSeenRelations(sight);
             var site = sites[sight.SiteId];
             Require(sight.Exits.Length <= MaxNeighborsPerSite && sight.Targets.Length <= MaxTargetsPerSite,
                 "A saved sighting holds more than a site can have in use.");
