@@ -27,7 +27,7 @@ Nell said a crate arrived by bicycle. Otis said it arrived by cart. Both account
 | [Ribeiro and colleagues, *CheckList*](https://aclanthology.org/2020.acl-main.442/) | Use controlled variations such as changing the day, object or delivery leg to see when the expected result changes. |
 | [Kamoi and colleagues, *WiCE*](https://aclanthology.org/2023.emnlp-main.470/) | Background reading on checking each part of a claim against its supporting evidence. The released engine makes no claim to implement WiCE’s evaluation method. |
 
-The experimental reviewer identified **5/6** expected conflicts and **6/6** compatible pairs. The packaged reviewer scored **2/6** and **6/6** on the same comparisons. Both missed the courier, so the experimental wording failed the condition for adoption. [Paired responses](../evidence/sourced-dialogue-v1/alignment-paired.jsonl) · [Frozen cases](../../tests/fixtures/conflict-alignment.json) · [Predeclared decision](https://github.com/KennyG1990/society-sim/issues/3#issuecomment-7309932021)
+The experimental reviewer identified **5/6** expected conflicts and **6/6** compatible pairs. The packaged reviewer scored **2/6** and **6/6** on the same comparisons. Both missed the courier, so the experimental wording failed the condition for adoption. [Paired responses](../evidence/sourced-dialogue-v1/alignment-paired.jsonl) · [Frozen cases](../../tests/fixtures/conflict-alignment.json) · [Predeclared decision](https://github.com/KennyG1990/society-sim/issues/3#issuecomment-8214080313)
 
 ## Studies run on Society Sim
 

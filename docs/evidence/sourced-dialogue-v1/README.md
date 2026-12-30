@@ -1,6 +1,6 @@
 # Sourced dialogue v1 acceptance
 
-On 1 December 2026 the engine exercised actor-scoped retrieval, separate source citations, disagreement, confirmation and multi-turn follow-ups against the signed-in Player2 gateway. The adapter used automatic intent throughout. The hosted responses identified `text-embedding-3-small` for retrieval and `gpt-oss-120b` for chat. Every scene includes an unrelated visible account and a restricted card. Gold labels are used only after the game receives the final line. [Developer and agent contract](../../sourced-dialogue.md) · [Original packaged failure](https://github.com/KennyG1990/society-sim/issues/3#issuecomment-7308797910)
+On 1 December 2026 the engine exercised actor-scoped retrieval, separate source citations, disagreement, confirmation and multi-turn follow-ups against the signed-in Player2 gateway. The adapter used automatic intent throughout. The hosted responses identified `text-embedding-3-small` for retrieval and `gpt-oss-120b` for chat. Every scene includes an unrelated visible account and a restricted card. Gold labels are used only after the game receives the final line. [Developer and agent contract](../../sourced-dialogue.md) · [Original packaged failure](https://github.com/KennyG1990/society-sim/issues/3#issuecomment-8214073254)
 
 | Test | Supported answers | Correct abstentions | Wrong confirmations / private disclosures |
 | --- | ---: | ---: | ---: |
@@ -20,7 +20,7 @@ The shipped single-source protocol could relate only one story even when it had 
 
 ## Research on the remaining disagreement miss
 
-The published research distinguishes two people reporting different things from their claims being mutually exclusive. We tested whether asking the reviewer to compare the event, time, stage and property would help. Both arms received the same hosted selection through separate turns of the packaged engine. Six pairs were labelled conflicts and six were compatible. The experiment required a fix for the courier and preservation of previously correct controls before adopting the change. [Research and primary sources](../../dialogue-conflict-research.md) · [Predeclared decision](https://github.com/KennyG1990/society-sim/issues/3#issuecomment-7309932021)
+The published research distinguishes two people reporting different things from their claims being mutually exclusive. We tested whether asking the reviewer to compare the event, time, stage and property would help. Both arms received the same hosted selection through separate turns of the packaged engine. Six pairs were labelled conflicts and six were compatible. The experiment required a fix for the courier and preservation of previously correct controls before adopting the change. [Research and primary sources](../../dialogue-conflict-research.md) · [Predeclared decision](https://github.com/KennyG1990/society-sim/issues/3#issuecomment-8214080313)
 
 | Review instruction | Correct on six expected conflicts | Correct on six compatible pairs |
 | --- | ---: | ---: |

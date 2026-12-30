@@ -1,6 +1,6 @@
 # RAG domain contract v1 verification
 
-The acceptance criteria were recorded before implementation. This run used synthetic game events, isolated checkpoints, one below-normal-priority worker and the public C# and JSON-lines APIs. [Original gates on issue #3](https://github.com/KennyG1990/society-sim/issues/3#issuecomment-7338313532) · [Domain spec](../rag-domains.md)
+The acceptance criteria were recorded before implementation. This run used synthetic game events, isolated checkpoints, one below-normal-priority worker and the public C# and JSON-lines APIs. [Original gates on issue #3](https://github.com/KennyG1990/society-sim/issues/3#issuecomment-8214087496) · [Domain spec](../rag-domains.md)
 
 | Gate | Observation |
 | --- | --- |

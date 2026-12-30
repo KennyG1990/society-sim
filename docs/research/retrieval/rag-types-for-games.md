@@ -423,4 +423,4 @@ A mature RP system can therefore combine RoleRAG + FactionRAG + MemoryRAG + Lore
 
 ---
 
-<b>Provenance:</b> Adapted into Notion from the completed ChatGPT Deep Research report <i>Retrieval-Augmented Generation (RAG) for Role-Playing Games: Architecture, Variants, and Implementation</i>, with the domain-vs-algorithm distinction made explicit and unstable performance claims qualified. The report is research material, not a tested implementation or an authorized build order.
+<b>Provenance:</b> Adapted into Notion from the completed Deep Research report <i>Retrieval-Augmented Generation (RAG) for Role-Playing Games: Architecture, Variants, and Implementation</i>, with the domain-vs-algorithm distinction made explicit and unstable performance claims qualified. The report is research material, not a tested implementation or an authorized build order.

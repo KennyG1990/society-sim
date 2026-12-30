@@ -13,14 +13,14 @@
   {
    "name": "a bite where it burns",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": "knows != null && hereHazardScore == 0 && !OnATrip(mind)",
-   "new": "knows != null && !OnATrip(mind)"
+   "old": "knows != null && hereHazardScore == 0)",
+   "new": "knows != null)"
   },
   {
    "name": "forgets over a bite where they were going",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": " && hereHazardScore == 0 && !OnATrip(mind))",
-   "new": " && hereHazardScore == 0)"
+   "old": "CameFor(mind) is { } aim ? o.Rule.ActionId == aim : o.Rule.Duration <= most",
+   "new": "o.Rule.Duration <= most"
   },
   {
    "name": "walks past a bite on the way to bed",
@@ -49,8 +49,8 @@
   {
    "name": "a slow meal in passing",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": ".Where(o => o.Rule.Duration <= most && IsBite(",
-   "new": ".Where(o => IsBite("
+   "old": "o.Rule.ActionId == aim : o.Rule.Duration <= most)",
+   "new": "o.Rule.ActionId == aim : tick >= 0)"
   },
   {
    "name": "late for work because of a bite",
@@ -135,6 +135,18 @@
    "file": "Hosting/AutonomyPlanning.cs",
    "old": "bestSus == null || tick + bite.First.Rule.Duration + way.Distance + stay <= bestSus.WindowEnd",
    "new": "true || bestSus == null"
+  },
+  {
+   "name": "they leave again without what they've come for",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "CameFor(mind) is { } aim ? o.Rule.ActionId == aim :",
+   "new": "CameFor(mind) != null ? tick < 0 :"
+  },
+  {
+   "name": "what they've come for has to be quick",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "? o.Rule.ActionId == aim :",
+   "new": "? o.Rule.ActionId == aim && o.Rule.Duration <= most :"
   }
  ]
 }

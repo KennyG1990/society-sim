@@ -7,9 +7,9 @@ Historical research, edited for host-independent terminology. [Research guide](.
 > 1. [RAG & RoleRAG for RP Games — Deep Research and Engineering Reference (2026-10-26)](rag-and-rolerag.md). Use for algorithms, ranking, embeddings, memory lifecycles, provenance, security, mathematical models, limitations, evaluation and architectural tradeoffs.
 > 2. [RAG Types for RP Games — Role, Faction, Memory, Lore and Retrieval Logic (2026-10-26)](rag-types-for-games.md). Use for the domain taxonomy, role/faction/memory/lore/justice/relationship/time/knowledge examples and the distinction between knowledge domains and retrieval algorithms.
 >
-> Read the canonical SPEC-416 v2 as the binding architectural authority, and [RAG domains for the reference system: what each kind of retrieval holds, who may know it, how it is found](https://app.notion.com/p/4074618ed15b8142aff4ec86c321b4c5) for current P0 taxonomy and user direction. This document turns the two RAG research references into an executable integration contract; it does not replace their explanations. If implementation ambiguity remains, consult the two original research documents before designing a new mechanism. Where sources conflict, canonical SPEC-416 v2 and verified current code/runtime win.
+> Read the canonical SPEC-416 v2 as the binding architectural authority, and [RAG domains for the reference system: what each kind of retrieval holds, who may know it, how it is found](https://app.notion.com/p/4074618ed15b8142aff4ec86c321b4c5) for current P0 taxonomy and direction. This document turns the two RAG research references into an executable integration contract; it does not replace their explanations. If implementation ambiguity remains, consult the two original research documents before designing a new mechanism. Where sources conflict, canonical SPEC-416 v2 and verified current code/runtime win.
 
-> IMPLEMENTATION CONTRACT / CLAUDE OPUS HANDOFF — 2026-10-27. User-requested target state: (1) unified decision-context retrieval and prompt compiler, (2) dedicated semantic host lore retrieval, and (3) consistent faction, person, and knowledge scoping across the mod. This is an implementation-grade companion to SPEC-416 v2 and existing #912; it does NOT supersede the canonical decision-authority model. No code or runtime has been changed by creating this specification.
+> IMPLEMENTATION CONTRACT / CLAUDE OPUS HANDOFF — 2026-10-27. Target state: (1) unified decision-context retrieval and prompt compiler, (2) dedicated semantic host lore retrieval, and (3) consistent faction, person, and knowledge scoping across the mod. This is an implementation-grade companion to SPEC-416 v2 and existing #912; it does NOT supersede the canonical decision-authority model. No code or runtime has been changed by creating this specification.
 
 <b>Audience:</b> Claude Opus 5.5 or equivalent AI coding agent; the reference system development. <b>Priority:</b> P0 architecture direction (per #912). <b>Execution policy:</b> Do not interrupt ongoing concurrent work; reconcile at the live checkout and produce a non-destructive baseline before implementing. Work in incremental accepted slices with observable in-game proof.
 
@@ -339,11 +339,11 @@ A retrieval cache key includes at minimum campaign/branch, viewer ID, permission
 
 ## 6. THE CODE IS A FIRST-CLASS RETRIEVAL DOMAIN — LAW/RULESRAG + JUSTICE EVIDENCE
 
-> MANDATORY SCOPE UPDATE FROM THE USER: the reference system has an extensive in-game Code of Service Discipline derived from Canadian Armed Forces disciplinary law. Its provisions are already used for officer accountability and must be integrated into the unified retrieval compiler. DO NOT implement a new generic justice system, replace the existing Code with short invented summaries, or assume that an officer knows or cites every article by default.
+> MANDATORY SCOPE: the reference system has an extensive in-game Code of Service Discipline derived from Canadian Armed Forces disciplinary law. Its provisions are already used for officer accountability and must be integrated into the unified retrieval compiler. DO NOT implement a new generic justice system, replace the existing Code with short invented summaries, or assume that an officer knows or cites every article by default.
 
 ### 6.1 Actual current source and status
 
-The user's current [Code of Service Discipline - the Fleet Defence Act Part III, FRO Vol II, FSO, and the faction codes](https://app.notion.com/p/4064618ed15b817cb637e7ec3cfdc827) describes the canonical <i>in-game adapted Code</i>: Part III of the Fleet Defence Act, Fleet Regulations and Orders Volume II, Fleet Security Orders, 88 sections and 23 faction-code variants. It draws its structure and numbering from Canada's National Defence Act and QR&O Volume II, with game-specific adaptations and faction overlays. <b>Do not confuse the adapted in-game Code with the complete real-world CAF legislation verbatim.</b> Preserve the actual installed canonical corpus, not a rewritten or generated approximation.
+The current [Code of Service Discipline - the Fleet Defence Act Part III, FRO Vol II, FSO, and the faction codes](https://app.notion.com/p/4064618ed15b817cb637e7ec3cfdc827) describes the canonical <i>in-game adapted Code</i>: Part III of the Fleet Defence Act, Fleet Regulations and Orders Volume II, Fleet Security Orders, 88 sections and 23 faction-code variants. It draws its structure and numbering from Canada's National Defence Act and QR&O Volume II, with game-specific adaptations and faction overlays. <b>Do not confuse the adapted in-game Code with the complete real-world CAF legislation verbatim.</b> Preserve the actual installed canonical corpus, not a rewritten or generated approximation.
 
 The #888 research/evidence page reports the following more recent than the inspected public GitHub master snapshot: canonical source path tools/law/csd.json, generator tools/lawgen.py (with check mode), generated aic\_law\_data.lua, reader/search/citation module aic\_law.lua (LawSection, LawSearch, LawCite, LawRecall, LawFaction), and aic\_law\_ui.lua UI reader. In-game proof recorded on 2026-10-27 includes the law UI opening, 88 sections/23 faction variants loading, searching an offence, and an officer citing CSD s.83 in conversation. Council legal citations and some persistence checks were still unproven in that report. Inspect Claude's current checkout for exact file paths, commits and newer proofs before editing.
 
@@ -433,7 +433,7 @@ The law module is complete only when Claude can trace:
 
 Provide a test matrix covering exact-section citation, variant faction code, ambiguous offence wording, missing article, procedural vs substantive law, admission/exclusion of evidence, old versus revised Code, jurisdiction, severity/maximum punishment, hearing versus court authority, and a verified in-game case flow.
 
-The law/code corpus must remain canonical. Extraction/indexing is <i>not permission to rewrite the user-provided Code</i>.
+The law/code corpus must remain canonical. Extraction/indexing is <i>not permission to rewrite the existing Code</i>.
 
 ## 7. Dedicated semantic LoreRAG — the cultural memory of the host universe
 
@@ -895,12 +895,12 @@ Before marking any phase done, publish to the established the reference system h
 6. <b>Runtime evidence:</b> in-game debuglog excerpt or screenshot for each relevant behavior; order/court/faction state before and after; no unverified "works" claims.
 7. <b>Quantitative report:</b> token/embedding/J cost and latency, retrieval quality and regressions by mode.
 8. <b>Rollback plan:</b> how to revert compiler routing and derived index while preserving canonical events, conversations, law, justice and game save.
-9. <b>Outstanding gaps:</b> what is not built, what cannot be done with host/Player2 APIs, and what awaits the user's approval.
+9. <b>Outstanding gaps:</b> what is not built, what cannot be done with host/Player2 APIs, and what is still undecided.
 10. <b>One-page player-visible changelog:</b> describe what changed in plain language with a demonstrated example.
 
-### Ready-to-use handoff instruction for Claude Opus
+### Implementation summary
 
-> <b>Implement the user's the reference system unified retrieval end state using this SPEC-912 implementation contract as the engineering work order, but keep canonical SPEC-416 v2 as the governing authority.</b> First read BOTH earlier RAG research documents linked at the top of this page, then #912 domain research, SPEC-416 v2, the current canonical Code of Service Discipline (#888), justice #887 and relevant espionage specifications. Inspect the actual active repository/worktree; its code may be newer than the GitHub master snapshot cited here. Do not overwrite concurrent work or reintroduce the retired Neural Link/Python bridge.
+> <b>Implement the reference system's unified retrieval end state using this SPEC-912 implementation contract as the engineering work order, but keep canonical SPEC-416 v2 as the governing authority.</b> First read BOTH earlier RAG research documents linked at the top of this page, then #912 domain research, SPEC-416 v2, the current canonical Code of Service Discipline (#888), justice #887 and relevant espionage specifications. Inspect the actual active repository/worktree; its code may be newer than the GitHub master snapshot cited here. Do not overwrite concurrent work or reintroduce the retired Neural Link/Python bridge.
 >
 > Start with <b>read-only Phase 0 reconciliation and gap mapping</b>, including every LLM call site, current evidence stores, audience/knowledge boundaries, exact law lookup, lore source availability and available execution handlers. Then implement independently testable slices within the existing SPEC-416 phase framework. Preserve Player2 as the autonomous decision maker; preserve deterministic host world truth and transition safety. Implement an auditable shared retrieval fabric, precise per-character/faction knowledge scoping, actual Code/justice retrieval with faithful citations, and versioned semantic host lore search with lexical fallback. Route conversations, reports, councils, diplomacy and autonomous actions through common evidence contracts without erasing their behavior. Verify with fixed adversarial fixtures and <b>real in-game effects</b>; a green static gate is not the final acceptance condition.
 >
@@ -943,7 +943,7 @@ Before marking any phase done, publish to the established the reference system h
 7. SPEC-418 — three-sided espionage and knowledge distribution.
 8. Live repository (master alias; working tree may be newer).
 
-<b>Scope statement:</b> This document is an accepted user-requested implementation target, but it does not rewrite canonical architecture and does not prove that work has been performed. Existing law and justice functions must be reused and respected; Claude must reconcile before editing.
+<b>Scope statement:</b> This document is an accepted implementation target, but it does not rewrite canonical architecture and does not prove that work has been performed. Existing law and justice functions must be reused and respected; Claude must reconcile before editing.
 
 [SPEC-912 Phase 0 - reconcile and baseline (IN PROGRESS, read-only)](semantic-retrieval-phase-0.md)
 
@@ -953,7 +953,7 @@ Before marking any phase done, publish to the established the reference system h
 
 ## Related research added 2026-10-28 — Player2 prompt quality measurements
 
-> <b>Read-only, optional research companion (does not supersede or accelerate any milestone):</b> [the reference system Player2 Prompt Quality — Code Audit, Reasoning-Transfer Research & Controlled Implementation Plan (2026-10-28)](https://app.notion.com/p/4074618ed15b812bae3fe892ef7cc343) compares current private GitHub Lua source to SPEC-416 v2 and this SPEC-912 contract, defines measurable retrieval/context/dialogue/receipt-quality tests, and offers phased, reversible quality experiments. <b>Implementation still requires completion of Phase-0 reconciliation and the existing user approval gates.</b> Do not create a duplicate compiler, change Player2's decision authority, or treat the companion's proposed metrics as proven results.
+> <b>Read-only, optional research companion (does not supersede or accelerate any milestone):</b> [the reference system Player2 Prompt Quality — Code Audit, Reasoning-Transfer Research & Controlled Implementation Plan (2026-10-28)](https://app.notion.com/p/4074618ed15b812bae3fe892ef7cc343) compares current private GitHub Lua source to SPEC-416 v2 and this SPEC-912 contract, defines measurable retrieval/context/dialogue/receipt-quality tests, and offers phased, reversible quality experiments. <b>Implementation still requires completion of Phase-0 reconciliation and the existing confirmation gates.</b> Do not create a duplicate compiler, change Player2's decision authority, or treat the companion's proposed metrics as proven results.
 
 [SPEC-912 Phase 2 - RECONCILE: the compiler and the unified decision context (read-only, 2026-10-28)](https://app.notion.com/p/4074618ed15b814b8847f50c4f97d0d2)
 
