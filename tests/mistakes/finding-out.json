@@ -7,7 +7,7 @@
   {
    "name": "the planner sees what things really do",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": "                    rule = AsTheySeeIt(mind, actor, rule);",
+   "old": "                    rule = AsTheySeeIt(mind, actor, rule, lacks);",
    "new": ""
   },
   {
@@ -43,8 +43,8 @@
   {
    "name": "they hope without being bothered",
    "file": "Hosting/Beliefs.cs",
-   "old": "            if (Level(level, tick) * 100L >= capacity * (long)Bothers(mind.Profile, level.NeedId)) continue;\n",
-   "new": ""
+   "old": "Bothers(mind.Profile, level.NeedId) && lacks?.Contains(level.NeedId) != true) continue;",
+   "new": "Bothers(mind.Profile, level.NeedId) && lacks?.Contains(level.NeedId) != true && tick < 0) continue;"
   },
   {
    "name": "no hope for what's new",
@@ -85,8 +85,8 @@
   {
    "name": "what they've tried doesn't change what they hope for",
    "file": "Hosting/Beliefs.cs",
-   "old": "if (like == null || Like(",
-   "new": "if (like != null && like.Length == 0 || false && Like("
+   "old": "if (like != null && f.Like?.Contains(like, StringComparer.Ordinal) != true) continue;",
+   "new": "if (tick >= 0 || like != null && f.Like?.Contains(like, StringComparer.Ordinal) != true) continue;"
   },
   {
    "name": "they give up after bad luck",
@@ -201,6 +201,126 @@
    "file": "Hosting/AutonomyPlanning.cs",
    "old": "Concat(AsTheySeeIt(mind, actor, actions[next]).Effects)",
    "new": "Concat(actions[next].Effects)"
+  },
+  {
+   "name": "fear keeps the starving from trying",
+   "file": "Hosting/Beliefs.cs",
+   "old": "if (hopes.Exists(h => h.Delta < 0) &&",
+   "new": "if (tick < 0 && hopes.Exists(h => h.Delta < 0) &&"
+  },
+  {
+   "name": "what they couldn't notice is good for nothing",
+   "file": "Hosting/Beliefs.cs",
+   "old": "if (found.AtLeast is { } more)",
+   "new": "if (tick < 0 && found.AtLeast is { } more)"
+  },
+  {
+   "name": "full after the last meal counts as full now",
+   "file": "Hosting/Beliefs.cs",
+   "old": "after.Where(l => Level(l, tick) ==",
+   "new": "after.Where(l => l.Level =="
+  },
+  {
+   "name": "they never know for sure",
+   "file": "Hosting/Beliefs.cs",
+   "old": "(old == null || old.AtLeast?.Contains(l.NeedId) == true)",
+   "new": "tick >= 0"
+  },
+  {
+   "name": "they fear what they'd have noticed",
+   "file": "Hosting/Beliefs.cs",
+   "old": "Math.Max(1, hope.Delta) is var good",
+   "new": "hope.Delta is var good"
+  },
+  {
+   "name": "what they couldn't notice speaks against it",
+   "file": "Hosting/Beliefs.cs",
+   "old": "if (did > 0 || f.AtLeast?.Contains(level.NeedId) != true)",
+   "new": "if (tick >= 0)"
+  },
+  {
+   "name": "fear counts for a promise",
+   "file": "Hosting/Beliefs.cs",
+   "old": "? rule with { Effects = [] } : AsTheySeeIt(mind, actor, rule);",
+   "new": "? AsTheySeeIt(mind, actor, rule) : AsTheySeeIt(mind, actor, rule);"
+  },
+  {
+   "name": "a tip tells them what it's good for",
+   "file": "Hosting/Directions.cs",
+   "old": "var rule=AsPromised(m,actor,actions[c.ActionId]);",
+   "new": "var rule=actions[c.ActionId];"
+  },
+  {
+   "name": "right there, fear counts again",
+   "file": "Hosting/Commitments.cs",
+   "old": "var (c,rule)=(g.Rule,AsPromised(m,actor,option.Rule));",
+   "new": "var (c,rule)=(g.Rule,option.Rule);"
+  },
+  {
+   "name": "an offer tells them what it does",
+   "file": "Hosting/Agreements.cs",
+   "old": "var rule=AsTheySeeIt(m,actor,actions[term.ActionId]);",
+   "new": "var rule=actions[term.ActionId];"
+  },
+  {
+   "name": "an offered right tells them what it does",
+   "file": "Hosting/LinkedAgreements.cs",
+   "old": "var rule = AsTheySeeIt(m, actor, actions[r.ActionId]);",
+   "new": "var rule = actions[r.ActionId];"
+  },
+  {
+   "name": "an offered duty tells them what it does",
+   "file": "Hosting/LinkedAgreements.cs",
+   "old": "var rule = AsTheySeeIt(m, actor, actions[d.ActionId]);",
+   "new": "var rule = actions[d.ActionId];"
+  },
+  {
+   "name": "they don't try the bed for an order",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "includeRights:agreements.Count>0,lacks:required)",
+   "new": "includeRights:agreements.Count>0)"
+  },
+  {
+   "name": "they'd sleep through what the bed could do for an order",
+   "file": "Hosting/SustainedActivities.cs",
+   "old": "includeRights: agreements.Count > 0, lacks: required)",
+   "new": "includeRights: agreements.Count > 0)"
+  },
+  {
+   "name": "a game can change what things look like",
+   "file": "Hosting/BehaviorDefinitions.cs",
+   "old": ".Select(r => r with { Looks = r.Looks?.ToArray() })",
+   "new": ""
+  },
+  {
+   "name": "a game can change what somebody knows",
+   "file": "Hosting/Autonomy.cs",
+   "old": "AtLeast=f.AtLeast?.ToArray(), Like=f.Like?.ToArray()",
+   "new": "AtLeast=f.AtLeast, Like=f.Like"
+  },
+  {
+   "name": "too weak, an interruption fails",
+   "file": "Hosting/ActivityProgress.cs",
+   "old": "if (level<0 && !Learns(actor.ActorId)) return null;",
+   "new": "if (level<0) return null;"
+  },
+  {
+   "name": "a goal doesn't care for looks",
+   "file": "Hosting/Deliberation.cs",
+   "old": "int stepBps = FondnessBps(identity.ActorId, o.Rule, null, tick);",
+   "new": "int stepBps = FamilyPreferenceBps(identity.ActorId, o.Rule.Family, tick);"
+  },
+  {
+   "name": "free time doesn't care for looks",
+   "file": "Hosting/Discretionary.cs",
+   "old": "if (FondnessBps(id, option.Rule, null, tick) is var fondness and not 10_000)",
+   "new": "if (FamilyPreferenceBps(id, option.Rule.Family, tick) is var fondness and not 10_000)"
+  },
+  {
+   "name": "two steps don't care for looks",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "if (FondnessBps(mind.Profile.ActorId, step.Rule, step.FamilyOverride, tick) is var fondness and not 10_000)",
+   "new": "if (FamilyPreferenceBps(mind.Profile.ActorId, step.FamilyOverride ?? step.Rule.Family, tick) is var fondness and not 10_000)"
   }
  ]
 }

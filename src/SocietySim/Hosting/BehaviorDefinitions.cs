@@ -168,6 +168,6 @@ internal sealed partial class Behavior
     }
 
     public BehaviorDefinitions Describe() => new(needs.Values.OrderBy(n => n.NeedId, StringComparer.Ordinal).ToArray(),
-        resources.Values.OrderBy(r => r.ResourceId, StringComparer.Ordinal).ToArray(),
+        resources.Values.OrderBy(r => r.ResourceId, StringComparer.Ordinal).Select(r => r with { Looks = r.Looks?.ToArray() }).ToArray(),
         actions.Values.OrderBy(a => a.ActionId, StringComparer.Ordinal).Select(a => a with { Effects = [.. a.Effects] }).ToArray());
 }

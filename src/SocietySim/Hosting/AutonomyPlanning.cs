@@ -74,7 +74,7 @@ internal sealed partial class Behavior
         return paths;
     }
 
-    private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, bool includeGoals=false, bool includeRights=false)
+    private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, bool includeGoals=false, bool includeRights=false, HashSet<string>? lacks=null)
     {
         var actor = actors[identity.ActorId];
         bool danger = hazards.Count > 0 && AnyActiveHazards();
@@ -114,7 +114,7 @@ internal sealed partial class Behavior
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
                     if (IsSuppressed(mind, rule.ActionId, rule.Version, target.TargetId)) continue;
                     if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
-                    rule = AsTheySeeIt(mind, actor, rule);
+                    rule = AsTheySeeIt(mind, actor, rule, lacks);
                     if (!includeGoals && liveRight==null && mind.Goals != null)
                     {
                         int effDist = danger && HelpsAtZero(actor, rule.Effects)
@@ -869,7 +869,7 @@ internal sealed partial class Behavior
             if (choice==null && plan==null && waiting==0 && required.Count>0)
             {
                 blockedOrderNeeds = required;
-                plan=Search(mind,actor,Options(mind,identity,known,routes,includeRights:agreements.Count>0).Where(o=>
+                plan=Search(mind,actor,Options(mind,identity,known,routes,includeRights:agreements.Count>0,lacks:required).Where(o=>
                     o.Rule.Effects.Any(e=>e.Delta>0 && required.Contains(e.NeedId))),known,hazardActive,hereHazardScore);
             }
             if (assetOffer != null && (plan != null || HoldsBack(assetOffer) > 0) && assetOffer.Score <= Math.Max(plan?.Value ?? 0, HoldsBack(assetOffer)))
@@ -1166,7 +1166,7 @@ internal sealed partial class Behavior
                     if (With(there, start, actor.Levels, [], false, follow: false) > 0) return false;
                 }
                 // Afterwards they take the first work they can get to, or wait. What the commitment uses up is gone by then.
-                var rule = actions[a.Rule.ActionId];
+                var rule = AsPromised(mind, actor, actions[a.Rule.ActionId]);
                 long done = start + rule.Duration;
                 var used = new Dictionary<string, int>();
                 if (Serving(mind, a.Rule, known[there], rule.Units, start).MaxBy(t => Expected(mind, new Option(a.Route, t, rule), a.Value)) is { } target) used.Add(target.TargetId, rule.Units);

@@ -1048,7 +1048,7 @@ internal sealed partial class Behavior
 
         foreach (var d in duties)
         {
-            var rule = actions[d.ActionId];
+            var rule = AsTheySeeIt(m, actor, actions[d.ActionId]);
             if (rule.Version != d.Version || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag)))
                 return (false, false, 0);
 
@@ -1102,7 +1102,7 @@ internal sealed partial class Behavior
 
         foreach (var r in rights)
         {
-            var rule = actions[r.ActionId];
+            var rule = AsTheySeeIt(m, actor, actions[r.ActionId]);
             if (rule.Version != r.Version || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag)))
                 return (false, false, 0);
 
