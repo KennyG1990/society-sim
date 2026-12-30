@@ -668,6 +668,11 @@ internal sealed partial class Behavior
         return false;
     }
 
+    // Whether they've been given a right to it that hasn't ended yet and isn't used up. What others have agreed on is of no use to them.
+    private bool HasRightTo(string actorId, ActionRule rule) =>
+        agreements.Values.Any(a => a.Terms.ActorId == actorId && a.Receipt is { Approved: true } && !IsAgreementTerminatedAt(a, tick) && SelectedTerm(a) is { Rights: { } rights } &&
+            rights.Any(r => r.ActionId == rule.ActionId && r.Version == rule.Version && Math.Min(r.End, AgreementEffectiveEnd(a)) > tick && !(RightUseCount(a, r.RightId) >= r.MaxUses)));
+
     private bool HasLiveLinkedRight(string actorId, string actionId, int version, string targetId, long start, long finish,
         string siteId, ActorIdentity? identity = null) =>
         FindLiveLinkedRight(actorId, actionId, version, targetId, start, finish, siteId, out _, out _, identity);
