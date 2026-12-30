@@ -8,7 +8,7 @@ internal static class FindingOutContract
 {
     internal static void Check(string directory)
     {
-        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, TiredAndHungry, NothingToNotice, FullOfItDoesntCount, OnlyForWhatBothers, FireWhileTheyreWeak, AShareBeforeAPromise, WhatTheyPromise, WhatTheyreOffered, WhatAnOrderTakes, RedWasGood, OnlyACopy, TooWeakAndInterrupted, LikingWhatALookPromises, DoesNothing, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, TiredAndHungry, NothingToNotice, FullOfItDoesntCount, ABrownBedAndABrownThorn, TheLesserEvil, WhatTheyKnowItCosts, AnyMeadow, OnlyForWhatBothers, FireWhileTheyreWeak, AShareBeforeAPromise, WhatTheyPromise, WhatTheyreOffered, WhatAnOrderTakes, RedWasGood, OnlyACopy, TooWeakAndInterrupted, LikingWhatALookPromises, DoesNothing, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
             () => SameLife(directory), () => WithoutIt(directory), () => BrokenSaves(directory));
         Console.WriteLine("PASS: #770 whoever learns finds out what things do for them");
     }
@@ -290,7 +290,6 @@ internal static class FindingOutContract
         }
     }
 
-    // An offer doesn't tell them what it's good for.
     // They're too weak for what they've begun, and don't know that. When a fire breaks out they stop at the next tick, however big the game's steps are.
     private static void FireWhileTheyreWeak()
     {
@@ -323,6 +322,7 @@ internal static class FindingOutContract
         Require(begins.Count > 1, "Setup: importance matters. " + string.Join(", ", begins));
     }
 
+    // An offer doesn't tell them what it's good for.
     private static void WhatTheyreOffered()
     {
         foreach (string how in new[] { "right", "duty", "work" })
@@ -339,7 +339,6 @@ internal static class FindingOutContract
         }
     }
 
-    // The order takes more strength than they have, although they aren't tired enough to rest for their own sake. They try whether the bed helps.
     // They've eaten yellow things while they were rested, so they couldn't notice whether yellow is good against being tired. When they are, they'd as soon try another yellow thing as a blue one.
     private static void FullOfItDoesntCount()
     {
@@ -362,6 +361,63 @@ internal static class FindingOutContract
         }
     }
 
+    // They've been on the bed when they weren't tired, and they've been hurt by a thorn that's as brown. Now they've nothing to eat, and they're too weak to dig for something. The bed looks bad for food, but they still hope that it's good for their strength.
+    private static void ABrownBedAndABrownThorn()
+    {
+        for (int i = 0; i < 20; i++)
+        {
+            string me = "wing" + i; using var game = Meadow([new("bed", ["brown"], new NeedEffect("strength", 40)), new("thorn", ["brown"], Food(-25)), new("dig", ["green"], Food(60), new("strength", -30))], who: me, food: 100, threshold: 60); int at = 0;
+            foreach (string id in new[] { "bed", "thorn", "dig" }) { game.SetCommitment(new(me, "try-" + id, "guild", 1, id, at, at + 3, 90)); Play(game, at += 4); } Require(Knows(game, "bed", me) is { Effects: [], AtLeast: [.., "strength"] } && Knows(game, "thorn", me) != null && Knows(game, "dig", me) != null, "Setup: " + Text(Knows(game, "bed", me)));
+            foreach (var (need, left) in new[] { ("food", 0), ("strength", 20) }) game.ReportNeedDelta(new("meadow", "bad-" + need, me, need, left - Level(game, need, me), at, "game", "a bad day")); var log = Play(game, 600); Require(log.Any(e => e.Kind == "completed" && e.Step!.ActionId == "dig" && e.Tick > 500), $"Creature {i}: {string.Join(" ", Did(log, me))}");
+        }
+    }
+
+    // They've dug while they were full, so they know that it takes 30 strength, but not how filling it is. With nothing left to eat they dig if they have that much. With less they can't, just like somebody who knows it all.
+    private static void WhatTheyKnowItCosts()
+    {
+        foreach (bool learns in new[] { true, false }) foreach (int left in new[] { 29, 30 })
+        {
+            using var game = Meadow([new("dig", null, Food(60), new("strength", -30))], food: 100, learns: learns); game.SetCommitment(new("wing", "try", "guild", 1, "dig", 0, 3, 90)); Play(game, 4);
+            foreach (var (need, level) in new[] { ("food", 0), ("strength", left) }) game.ReportNeedDelta(new("meadow", "bad-" + need, "wing", need, level - Level(game, need), 4, "game", "a bad day"));
+            string did = string.Join(" ", Did(Play(game, 60))); Require(did == (left < 30 ? "" : "dig"), $"{left} strength, learns {learns}: {did}");
+        }
+    }
+
+    // Red things have cost them a lot of strength, blue ones less. With nothing left to eat they try a flower of one of these colors, and rather the blue one.
+    private static void TheLesserEvil()
+    {
+        for (int i = 0; i < 20; i++)
+        {
+            string me = "wing" + i; using var game = Meadow([new("ember", ["red"], new NeedEffect("strength", -40)), new("sting", ["blue"], new NeedEffect("strength", -15)), new("poppy", ["red"], Food(50)), new("bell", ["blue"], Food(50))], who: me, food: 100); int at = 0;
+            foreach (string id in new[] { "ember", "sting" }) { game.SetCommitment(new(me, "try-" + id, "guild", 1, id, at, at + 3, 90)); Play(game, at += 4); } game.ReportNeedDelta(new("meadow", "bad", me, "food", -Level(game, "food", me), at, "game", "a bad day")); game.ReportNeedDelta(new("meadow", "rest", me, "strength", 60 - Level(game, "strength", me), at, "game", "a nap"));
+            string[] did = Did(Play(game, at + 40), me); Require(did.FirstOrDefault() == "bell", $"Creature {i}: {string.Join(" ", did)}");
+        }
+    }
+
+    // Random meadows: a few things, some of which they've done while they were full, and then a bad day. Wherever somebody who knows everything gets by, whoever has to find out gets by as well, unless they've got into something that nobody gets out of. MEADOWS=0-3000 tells about each one in which they don't.
+    private static void AnyMeadow()
+    {
+        var range = Environment.GetEnvironmentVariable("MEADOWS")?.Split('-').Select(int.Parse).ToArray() ?? [0, 150]; int fine = 0; var bad = new List<string>();
+        for (int seed = range[0]; seed < range[1]; seed++)
+        {
+            var d = new Random(seed); string[] colors = ["red", "blue", "brown"]; int kinds = d.Next(1, 4);
+            Thing[] things = [.. Enumerable.Range(0, d.Next(2, 7)).Select(i => new Thing("t" + i, d.Next(4) == 0 ? null : [colors[d.Next(kinds)]], [.. new[] { "food", "strength" }.Where(_ => d.Next(3) > 0).Select(n => new NeedEffect(n, (d.Next(2) == 0 ? 1 : -1) * d.Next(1, 9) * 10))]))];
+            var tried = things.Where(_ => d.Next(2) == 0).Select(t => t.Id).ToArray(); int before = d.Next(70, 101), food = d.Next(3) * 10, strength = d.Next(5) * 10; string me = "wing" + seed; var starved = new int[2]; int left = 0;
+            string did = ""; foreach (bool learns in new[] { false, true })
+            {
+                using var game = Meadow(things, who: me, food: 100, learns: learns); int at = 0; void Set(string need, int level) { if (level != Level(game, need, me)) game.ReportNeedDelta(new("meadow", $"set-{need}-{at}", me, need, level - Level(game, need, me), at, "game", "a day")); }
+                foreach (string id in tried) { Set("food", before); Set("strength", 100); game.SetCommitment(new(me, "try-" + id, "guild", 1, id, at, at + 2, 100)); Play(game, at += 3); }
+                Set("food", food); Set("strength", strength); var log = Play(game, at + 600); for (int i = 0; i < 100; i++) { Play(game, at + 601 + i); if (Level(game, "food", me) == 0) starved[learns ? 1 : 0]++; } did = string.Join(" ", Did(log, me).TakeLast(12)); left = Level(game, "strength", me);
+            }
+            // Bad luck can leave them where nobody could do anything any more.
+            bool Lost() { using var game = Meadow(things, who: me, food: 0, learns: false); if (left < 100) game.ReportNeedDelta(new("meadow", "same", me, "strength", left - 100, 0, "game", "a day")); Play(game, 100); return Level(game, "food", me) == 0; }
+            if (starved[0] < 20) { fine++; if (starved[1] > 60 && !Lost()) bad.Add($"{seed}: {string.Join(", ", things.Select(t => $"{t.Id} {string.Join("", t.Looks ?? ["plain"])}{string.Concat(t.Does.Select(e => $" {e.NeedId}{e.Delta:+0;-0}"))}"))}; did {string.Join(" ", tried)} at food {before}; then food {food} strength {strength}. Without knowing they're starving {starved[1]} of 100, with it {starved[0]}. {did}"); }
+        }
+        if (Environment.GetEnvironmentVariable("MEADOWS") != null) { Console.WriteLine($"{range[1] - range[0]} meadows, {fine} to live in, starved in {bad.Count}"); foreach (string b in bad) Console.WriteLine(b); return; }
+        Require(fine > 40 && bad.Count == 0, $"{bad.Count} of {fine}: {string.Join(" / ", bad)}");
+    }
+
+    // The order takes more strength than they have, although they aren't tired enough to rest for their own sake. They try whether the bed helps.
     private static void WhatAnOrderTakes()
     {
         foreach (bool learns in new[] { false, true })

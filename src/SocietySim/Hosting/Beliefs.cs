@@ -27,13 +27,25 @@ internal sealed partial class Behavior
     private ActionRule AsTheySeeIt(Mind mind, Participant actor, ActionRule rule, HashSet<string>? lacks = null)
     {
         if (mind.Profile.Learns != true) return rule;
-        if (Found(mind, rule.ActionId, rule.Version) is not { } found) return rule with { Effects = Hopes(mind, actor, rule, lacks) };
-        int whole = actions[rule.ActionId].Duration;
-        var effects = rule.Duration == whole ? found.Effects : [.. found.Effects.Select(e => e with { Delta = (int)((long)e.Delta * rule.Duration / whole) }).Where(e => e.Delta != 0)];
-        // They'd have noticed if it had been bad for what was full. So there's nothing to fear, only something to hope for.
-        if (found.AtLeast is { } more)
-            foreach (var hope in Hopes(mind, actor, rule, lacks))
-                if (more.Contains(hope.NeedId) && Math.Max(1, hope.Delta) is var good && good > (effects.FirstOrDefault(e => e.NeedId == hope.NeedId)?.Delta ?? 0)) effects = [.. effects.Where(e => e.NeedId != hope.NeedId), hope with { Delta = good }];
+        var found = Found(mind, rule.ActionId, rule.Version);
+        NeedEffect[] effects = found is { AtLeast: null } ? [] : Hopes(mind, actor, rule, lacks);
+        if (found != null)
+        {
+            int whole = actions[rule.ActionId].Duration;
+            // They'd have noticed if it had been bad for what was full. So there's nothing to fear, only something to hope for.
+            NeedEffect[] more = [.. effects.Where(e => found.AtLeast!.Contains(e.NeedId)).Select(e => e with { Delta = Math.Max(1, e.Delta) })];
+            effects = rule.Duration == whole ? found.Effects : [.. found.Effects.Select(e => e with { Delta = (int)((long)e.Delta * rule.Duration / whole) }).Where(e => e.Delta != 0)];
+            foreach (var hope in more)
+                if (hope.Delta > (effects.FirstOrDefault(e => e.NeedId == hope.NeedId)?.Delta ?? 0)) effects = [.. effects.Where(e => e.NeedId != hope.NeedId), hope];
+        }
+        // With something at 0, they try whatever could still help, even if it looks bad, and no longer care what else it does. But what they know it costs they must have. Whatever looks better comes first.
+        int Left(NeedEffect e) => Level(actor.Levels.First(l => l.NeedId == e.NeedId), tick);
+        bool CouldHelp(NeedEffect e) => Left(e) == 0 && (found == null || found.AtLeast?.Contains(e.NeedId) == true);
+        if (Array.Exists(effects, e => e.Delta < 0) && Array.Exists(effects, CouldHelp) && (found == null || Array.TrueForAll(effects, e => Left(e) + e.Delta >= 0)))
+        {
+            NeedEffect[] little = [.. effects.Where(CouldHelp).Select(e => e with { Delta = 1 })];
+            if (Score(actor, rule with { Effects = little }, tick, 0) > Score(actor, rule with { Effects = effects }, tick, 0)) effects = little;
+        }
         return rule with { Effects = effects };
     }
 
@@ -75,9 +87,6 @@ internal sealed partial class Behavior
             int hope = (int)Math.Clamp(sum / likes.Length / 100, -capacity, capacity);
             hopes.Add(new(level.NeedId, hope > 0 ? hope : sum >= 0 ? 1 : Math.Min(hope, -1)));
         }
-        // With something at 0, they try even what looks bad, and no longer care what else it could cost them. Whatever looks better comes first.
-        if (hopes.Exists(h => h.Delta < 0) && Score(actor, rule with { Effects = [.. hopes] }, tick, 0) <= 0 && hopes.Where(h => Level(actor.Levels.First(l => l.NeedId == h.NeedId), tick) == 0).ToArray() is { Length: > 0 } urgent)
-            return [.. urgent.Select(h => h with { Delta = 1 })];
         return [.. hopes];
     }
 
