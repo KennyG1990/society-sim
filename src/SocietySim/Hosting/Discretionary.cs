@@ -552,7 +552,7 @@ internal sealed partial class Behavior
     }
 
     private bool HasUrgentNeedOrWatch(Mind m, Participant actor, long atTick) =>
-        actor.Levels.Any(l => Level(l, atTick) * 100 < needs[l.NeedId].Capacity * m.Profile.Threshold) ||
+        actor.Levels.Any(l => Level(l, atTick) * 100 < needs[l.NeedId].Capacity * Bothers(m.Profile, l.NeedId)) ||
         HasActiveNeedWatchBelow(m, actor, atTick);
 
     private bool HasClaimableOpenShortage(Mind mind, ActorIdentities directory, Dictionary<string, Sighting>? known = null)
@@ -727,7 +727,7 @@ internal sealed partial class Behavior
         foreach (var l in actor.Levels)
         {
             var nr = needs[l.NeedId];
-            int baseCutoff = (nr.Capacity * m.Profile.Threshold + 99) / 100;
+            int baseCutoff = (nr.Capacity * Bothers(m.Profile, l.NeedId) + 99) / 100;
             long bounded = WatchCrossingTick(m, l, baseCutoff, minTick, maxTick, nr.Decay);
             if (bounded <= maxTick) cand = Math.Min(cand, bounded);
         }
@@ -754,7 +754,7 @@ internal sealed partial class Behavior
             {
                 var rule = needs[l.NeedId];
                 if (rule.Decay == 0) continue;
-                int threshold = (rule.Capacity * mind.Profile.Threshold + 99) / 100;
+                int threshold = (rule.Capacity * Bothers(mind.Profile, l.NeedId) + 99) / 100;
                 long cross = WatchCrossingTick(mind, l, threshold, tick, tick + delay, rule.Decay);
                 if (cross < long.MaxValue) delay = Math.Min(delay, cross - tick);
             }
@@ -1184,9 +1184,11 @@ internal sealed partial class Behavior
         Route? bestRoute = null;
         Plan? bestPlan = null;
 
+        var ideas = new List<Idea<(DiscretionaryIntent What, Route? Way, Plan? There)>>();
         void Consider(long raw, int dist, int kindRank, string candKey, DiscretionaryIntent intent, Route? route, Plan? plan)
         {
             if (raw <= 0) return;
+            if (Judges) ideas.Add(new((intent, route, plan), raw, dist, intent.ActionId == null ? policy.DwellTicks : actions[intent.ActionId].Duration, intent.ActionId ?? intent.PeerActorId ?? intent.Kind, intent.TargetId ?? intent.TargetSiteId));
             bool better = raw > bestRaw ||
                 (raw == bestRaw && (dist < bestDist ||
                     (dist == bestDist && (kindRank < bestKindRank ||
@@ -1265,7 +1267,7 @@ internal sealed partial class Behavior
                 int minNeedFinish = loc.SiteId == mind.Place ? 1 : Travel(known[mind.Place], route.First);
                 if (tick + minNeedFinish > departCap || !inTime(route, 1)) continue;
                 if (actor.Levels.Any(l => needs[l.NeedId].Decay > 0 &&
-                    Level(l, tick + route.Distance + policy.DwellTicks) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
+                    Level(l, tick + route.Distance + policy.DwellTicks) * 100 < needs[l.NeedId].Capacity * Bothers(mind.Profile, l.NeedId)))
                     continue;
 
                 long raw = Drawn(peerId, policy.SocialWeight);
@@ -1293,7 +1295,7 @@ internal sealed partial class Behavior
                 int minStep = siteId == mind.Place ? 1 : Travel(known[mind.Place], route.First);
                 if (tick + minStep > departCap || !inTime(route, 1)) continue;
                 if (actor.Levels.Any(l => needs[l.NeedId].Decay > 0 &&
-                    Level(l, tick + route.Distance + policy.DwellTicks) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
+                    Level(l, tick + route.Distance + policy.DwellTicks) * 100 < needs[l.NeedId].Capacity * Bothers(mind.Profile, l.NeedId)))
                     continue;
 
                 int friendlyCount = 0;
@@ -1383,6 +1385,9 @@ internal sealed partial class Behavior
             }
         }
 
+        // Free time is when they do what they like.
+        if (bestIntent != null && Judges)
+            (bestIntent, bestRoute, bestPlan) = Favourite(id, ideas.OrderByDescending(i => ReferenceEquals(i.What.What, bestIntent)).ToArray(), Taste * 100);
         if (bestIntent != null)
         {
             updatedMind = mind with
@@ -1488,7 +1493,7 @@ internal sealed partial class Behavior
                         continue;
                     long needHorizon = tick + route.Distance + (rule.Divisible == true ? 1 : rule.Duration);
                     if (actor.Levels.Any(l => needs[l.NeedId].Decay > 0 &&
-                        Level(l, needHorizon) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
+                        Level(l, needHorizon) * 100 < needs[l.NeedId].Capacity * Bothers(mind.Profile, l.NeedId)))
                         continue;
                     int floor = Math.Max(rule.ReserveFloor ?? 0, policy.MinStockReserve);
                     if (IsTargetProtectedForDiscretionary(target.TargetId, rule.Units, floor,
@@ -1544,7 +1549,7 @@ internal sealed partial class Behavior
             return null;
         long needHorizon = tick + route.Distance + (rule.Divisible == true ? 1 : rule.Duration);
         if (actor.Levels.Any(l => needs[l.NeedId].Decay > 0 &&
-            Level(l, needHorizon) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
+            Level(l, needHorizon) * 100 < needs[l.NeedId].Capacity * Bothers(mind.Profile, l.NeedId)))
             return null;
         int floor = Math.Max(rule.ReserveFloor ?? 0, policy.MinStockReserve);
         if (IsTargetProtectedForDiscretionary(target.TargetId, rule.Units, floor, route.Distance == 0, target.Available))

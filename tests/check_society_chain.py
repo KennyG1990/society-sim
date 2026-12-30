@@ -49,7 +49,7 @@ def prepare(g, kind, good, need):
 
 def run_pair(root, kind, good, need):
     path = root / (kind+".json")
-    path.write_text(json.dumps(dict(version=1, world=kind,
+    path.write_text(json.dumps(dict(version=1, judgment="exact", world=kind,
         enable=["identity", "behavior", "social", "commerce", "economy", "deliberation", "institutions"],
         provides=["actorIds", "opportunities", "actionOutcomes", "accountIds", "openingBalances"])))
     base = path.with_suffix(".sim")

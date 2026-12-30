@@ -27,6 +27,8 @@ internal sealed record BehaviorImage(int Version, long Tick, BehaviorDefinitions
     public PlaceChoiceImage? PlaceChoice { get; init; }
     public Ladder[]? Ladders { get; init; }
     public GroupImage[]? Groups { get; init; }
+    /// <summary>1 if people have an eye of their own. Left out in worlds from before that.</summary>
+    public int? Judgment { get; init; }
 }
 
 /// <summary>Single session owner. Replace immutable rows on mutation so background saves retain their generation.</summary>
@@ -352,7 +354,7 @@ internal sealed partial class Behavior(string world)
     private void UpdateMindAfterNeedChange(string actorId, string needId, NeedRule rule, int nextLevel, bool dropped, bool wake)
     {
         if (!minds.TryGetValue(actorId, out var m) || m.RetiredAt != null) return;
-        int threshold = (rule.Capacity * m.Profile.Threshold + 99) / 100;
+        int threshold = (rule.Capacity * Bothers(m.Profile, needId) + 99) / 100;
         int watchFloor = WatchBelow(m, needId, tick);
         int wakeFloor = Math.Max(threshold, watchFloor);
         bool shouldWake = wake && nextLevel < wakeFloor;
@@ -488,6 +490,7 @@ internal sealed partial class Behavior(string world)
         Require(request.Tick >= tick && request.Tick <= MaxTick, "Stale or out-of-range tick.");
         var identity = directory.Resolve(new(ActorId: request.ActorId)) ?? throw new ArgumentException("Unknown actor.");
         Intent? best = null;
+        var ideas = new List<(Idea<Intent> Idea, ActionRule Rule)>();
         foreach (var offer in offered)
         {
             var target = targets[offer.TargetId];
@@ -505,8 +508,14 @@ internal sealed partial class Behavior(string world)
                 if (score <= 0) continue;
                 var candidate = new Intent("", rule.ActionId, rule.Version, offer.TargetId, rule.Units,
                     request.Tick + rule.Duration, score);
+                ideas.Add((new(candidate, candidate.Score, offer.Cost, rule.Duration, rule.ActionId, offer.TargetId), rule));
                 if (Better(candidate, best)) best = candidate;
             }
+        }
+        if (Judges && best != null)
+        {
+            var order = ideas.OrderByDescending(i => ReferenceEquals(i.Idea.What, best)).ToArray();
+            best = Favourite(actor.ActorId, order.Select(i => i.Idea).ToArray(), Leeway(actor, order[0].Rule.Effects, request.Tick));
         }
         return CommitChoice(actor, request.Turn, request.Tick, input, best);
     }

@@ -32,7 +32,7 @@ internal static class RecurringMealPromiseContract
     {
         foreach (var (nuts, eats) in new[] { ("free", "nuts"), ("again and again", "nuts"), ("once", "stew") })
         {
-            using var game = EngineSession.Connect(new(1, "nuts", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+            using var game = EngineSession.Connect(new(1, "nuts", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" });
             game.DefineNeed(new("food", 100, 0));
             foreach (string what in new[] { "stew", "nuts" })
             {
@@ -55,7 +55,7 @@ internal static class RecurringMealPromiseContract
         foreach (var (period, near, from, to, fire, table, keeps, food) in new[] { (23, 5, 11, 14, false, "near", true, 25), (60, 5, 11, 14, false, "near", true, 25), (23, 12, 11, 14, false, "far", false, 25), (23, 5, 11, 14, true, "far", false, 25),
             (60, 5, 11, 22, false, "far", true, 25), (60, 12, 20, 45, false, "far", true, 25), (23, 5, 11, 14, false, "near", true, 0), (60, 5, 11, 14, false, "near", true, 0) }) foreach (bool share in new[] { false, true })
         {
-            using var game = EngineSession.Connect(new(1, "tables", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+            using var game = EngineSession.Connect(new(1, "tables", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" });
             game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("bread", 100_000));
             game.DefineAction(new("eat", 1, "bread", 1, 3, [new("food", 50)], Cost: 10));
             foreach (string at in new[] { "far", "near" }) game.SupplyTarget(new($"{at} table", "bread", 90_000, 1));
@@ -107,7 +107,7 @@ internal static class RecurringMealPromiseContract
 
     private static EngineSession Table(int takes, int meals, int food, bool share)
     {
-        var game = EngineSession.Connect(new(1, "table", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        var game = EngineSession.Connect(new(1, "table", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" });
         game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("eat", 1, "bread", 1, takes, [new("food", 30)])); game.SupplyTarget(new("table", "bread", meals, 1));
         game.SetupAutonomy(new([new("home", [], ["table"]) { Attributes = new() { ["meals"] = 0 } }], Retention: 5_000)); game.BindActor(new("ada", "ada", "person", Affiliations: ["north"])); game.AddNeed(new("ada", "food", food)); game.EnrollActor(new("ada", "home", 60));
         if (share) Require(game.SetGroupPlan(new("north", 1, "home", [new("meals", "meals", 60) { Enough = 9 }]) { Importance = 1 }) && game.OfferProject(new("north", "cook", 1, ["meals"]) { ActionId = "eat", TargetId = "table", Within = 500 }), "Setup: a share.");
@@ -122,7 +122,7 @@ internal static class RecurringMealPromiseContract
             ("not enough strength by then", new[] { ("near", 2) }, 5, 6, 14, 20, 4, 9, 40, 60), ("just not enough", [("near", 2)], 5, 6, 13, 20, 4, 9, 40, 60),
             ("only a later supper", [("near", 20), ("far", 45)], 3, 0, 100, 40, 3, 20, 40, 60), ("too late at both", [("near", 19), ("far", 34)], 3, 0, 100, 30, 11, 14, 23, 60), ("a short one", [("near", 12), ("far", 24)], 3, 0, 100, 25, 2, 12, 20, 60) })
         {
-            using var game = EngineSession.Connect(new(1, "supper", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+            using var game = EngineSession.Connect(new(1, "supper", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" });
             game.DefineNeed(new("food", 100, 1)); game.DefineNeed(new("strength", 100, 1)); game.DefineNeed(new("calm", 1_000, 0)); game.DefineResource(new("bread", 100_000)); game.DefineResource(new("bench", 100_000));
             game.DefineAction(new("eat", 1, "bread", 1, takes, costs == 0 ? [new("food", 60)] : [new("food", 60), new("strength", -costs)])); game.DefineAction(new("sit", 1, "bench", 1, 1, [new("calm", 1)]));
             foreach (var (at, _) in tables) { game.SupplyTarget(new(at + " table", "bread", 90_000, 1)); game.SupplyTarget(new(at + " bench", "bench", 90_000, 1)); }
@@ -159,7 +159,7 @@ internal static class RecurringMealPromiseContract
         int ticks = 900)
     {
         var manifest = new HostManifest(1, "berries679", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             CheckpointEncoding = encoding
         };
         EngineSession? game = EngineSession.Connect(manifest, slot);
@@ -264,7 +264,7 @@ internal static class RecurringMealPromiseContract
     {
         static string Decide(int stockUnits, int recurringCount)
         {
-            var mf = new HostManifest(1, $"scarce-{stockUnits}-{recurringCount}", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+            var mf = new HostManifest(1, $"scarce-{stockUnits}-{recurringCount}", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" };
             using var game = EngineSession.Connect(mf, null);
             game.DefineNeed(new("food", 100, 0));
             game.DefineResource(new("berry", 10));
@@ -292,7 +292,7 @@ internal static class RecurringMealPromiseContract
     {
         static string Decide(int energyLevel, int energyDecay = 0, int energyDelta = -25, int recurringCount = 1)
         {
-            var mf = new HostManifest(1, $"strength-{energyLevel}-{energyDecay}-{recurringCount}", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+            var mf = new HostManifest(1, $"strength-{energyLevel}-{energyDecay}-{recurringCount}", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" };
             using var game = EngineSession.Connect(mf, null);
             game.DefineNeed(new("food", 100, 0, Weight: 10));
             game.DefineNeed(new("energy", 100, energyDecay, Weight: 1));
@@ -330,7 +330,7 @@ internal static class RecurringMealPromiseContract
         // starting at t=19 (duration=2 -> done=21 > opens=20) would miss [20, 22), so MeantForSoon waits 1 tick.
         static (long FirstEatTick, long SecondEatTick) RunWithInitialFood(int initialFood)
         {
-            var mf = new HostManifest(1, $"tight-{initialFood}", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+            var mf = new HostManifest(1, $"tight-{initialFood}", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" };
             using var game = EngineSession.Connect(mf, null);
             game.DefineNeed(new("food", 100, 1));
             game.DefineResource(new("berry", 1000));
@@ -365,7 +365,7 @@ internal static class RecurringMealPromiseContract
     {
         static string Decide(string? commitTarget, string[] homeTargets)
         {
-            var mf = new HostManifest(1, $"unreach-{commitTarget ?? "null"}-{homeTargets.Length}", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+            var mf = new HostManifest(1, $"unreach-{commitTarget ?? "null"}-{homeTargets.Length}", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" };
             using var game = EngineSession.Connect(mf, null);
             game.DefineNeed(new("food", 100, 0, Weight: 10));
             game.DefineNeed(new("energy", 100, 1, Weight: 1));
@@ -410,7 +410,7 @@ internal static class RecurringMealPromiseContract
 
     private static void SinglePromiseStillKept()
     {
-        var mf = new HostManifest(1, "single-kept", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+        var mf = new HostManifest(1, "single-kept", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" };
         using var game = EngineSession.Connect(mf, null);
         game.DefineNeed(new("food", 100, 0));
         game.DefineResource(new("berry", 1000));
@@ -430,7 +430,7 @@ internal static class RecurringMealPromiseContract
     {
         static string? HelpRecipientAfterRestock(int stockUnits)
         {
-            var mf = new HostManifest(1, $"help-{stockUnits}", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+            var mf = new HostManifest(1, $"help-{stockUnits}", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" };
             using var game = EngineSession.Connect(mf, null);
             game.DefineNeed(new("food", 100, 0));
             game.DefineResource(new("berry", 1000));

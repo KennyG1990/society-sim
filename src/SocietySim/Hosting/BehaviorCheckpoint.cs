@@ -15,7 +15,8 @@ internal sealed partial class Behavior
             ActionMemory = actionMemory,
             PlaceChoice = CapturePlaceChoice(),
             Ladders = CaptureLadders(),
-            Groups = CaptureGroups()
+            Groups = CaptureGroups(),
+            Judgment = Judges ? 1 : null
         };
     }
 
@@ -33,7 +34,8 @@ internal sealed partial class Behavior
             ActionMemory = actionMemory,
             PlaceChoice = CapturePlaceChoice(),
             Ladders = CaptureLadders(),
-            Groups = CaptureGroups()
+            Groups = CaptureGroups(),
+            Judgment = Judges ? 1 : null
         };
     }
 
@@ -51,7 +53,8 @@ internal sealed partial class Behavior
     private void Load(BehaviorImage image, ActorIdentities directory)
     {
         Require(image.Version == 1 && image.Tick is >= 0 and <= MaxTick, "Invalid behavior format or tick.");
-        tick = image.Tick;
+        Require(image.Judgment is null or 1, "Invalid saved judgment.");
+        (tick, Judges) = (image.Tick, image.Judgment != null);
         foreach (var n in image.Definitions.Needs) Require(Define(n), "Duplicate need.");
         foreach (var r in image.Definitions.Resources) Require(Define(r), "Duplicate resource.");
         foreach (var a in image.Definitions.Actions)

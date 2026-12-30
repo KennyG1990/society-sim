@@ -18,7 +18,7 @@ PROFILES=[
 
 def config(name,modules,provides):
     path=root/(name+".json")
-    path.write_text(json.dumps(dict(version=1,world=name,enable=modules,provides=provides)))
+    path.write_text(json.dumps(dict(version=1,judgment="exact",world=name,enable=modules,provides=provides)))
     return path,path.with_suffix(".sim")
 
 

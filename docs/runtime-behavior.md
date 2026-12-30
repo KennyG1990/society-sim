@@ -62,7 +62,7 @@ Energy is now 52. The actor started at 25, spent three ticks losing one per tick
 
 ## How the engine decides
 
-For each affected need, compute missing capacity now and after the proposed change, clamping gains at capacity. Add `weight × (missing² − projectedMissing²)` across the effects. Subtract action and access costs. A positive score wins over waiting. Equal scores prefer shorter duration, then ordinal action ID and target ID. This is a one-step decision. Travel, discovery, physical reachability and future multi-step plans remain host concerns.
+For each affected need, compute missing capacity now and after the proposed change, clamping gains at capacity. Add `weight × (missing² − projectedMissing²)` across the effects. Subtract action and access costs. A positive score wins over waiting. Of the options that are [about as good and take about as long](judgment.md), the actor takes the one that they like. With `"judgment": "exact"` the highest score wins, and equal scores prefer shorter duration, then ordinal action ID and target ID. This is a one-step decision. Travel, discovery, physical reachability and future multi-step plans remain host concerns.
 
 **Give all needs the same capacity, or make up for it with `weight`.** The score counts missing units, not the missing share. A need with capacity 100 can never count for more than 100² × `weight`. One with capacity 1,000 already counts that much when it's at 90%. So people look after the large need and can leave the small one at 0 for good, even next to something that would help.
 

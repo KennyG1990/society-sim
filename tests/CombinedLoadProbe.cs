@@ -37,6 +37,7 @@ static HostManifest AllModulesManifest(string world) => new(
         "law", "police", "fire", "social", "commerce", "deliberation", "institutions", "cooperation"
     ])
 {
+    Judgment = "exact",
     CheckpointEncoding = "br2",
     Compaction = new CompactionPolicy(32, 64, 64)
 };
