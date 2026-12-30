@@ -842,7 +842,7 @@ internal sealed partial class Behavior
                 continue;
             if (custodySite != null && m.Place != custodySite) continue;
             if (m.Step != null) continue;
-            if (m.Due <= tick || !queue.Contains(Key(m))) continue;
+            if (DecidesAt(m) <= tick || !queue.Contains(Key(m))) continue;
             queue.Remove(Key(m));
             var updated = m with { Due = tick, Priority = Urgency(m.Profile, tick) };
             minds[actorId] = updated;

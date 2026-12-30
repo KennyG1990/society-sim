@@ -11,6 +11,11 @@ internal sealed partial class StoryWriter
         if (Has("identity") && Often(50))
             foreach (string who in people)
                 yield return At("recordLifecycle", new LifecycleEvent(Name("event"), 0, who, "seed", Stage: Often(80) ? "adult" : "elder", HomeSite: Often(50) ? One(places) : null));
+        // Some like each other from the start, otherwise hardly anybody ever goes along with anybody.
+        if (Has("social") && Often(60))
+            foreach (string who in people)
+                foreach (string other in people.Where(p => p != who && Often(40)))
+                    yield return At("recordSocial", new SocialEvent(Name("event"), 0, who, "bond", other) { Affinity = dice.Next(-20, 101) });
         if (Has("memory")) yield return Sees();
         if (Ops.Contains("setCharacter")) foreach (string who in people.Where(_ => Often(70))) yield return Step.Of("setCharacter", new Character(who, 1) { Leanings = Often(50) ? new() { ["lively"] = dice.Next(-100, 101) } : null });
         if (Ops.Contains("setRelationRules") && Often(50)) yield return Step.Of("setRelationRules", Fading(++relationRules));

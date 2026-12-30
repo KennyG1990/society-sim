@@ -391,7 +391,7 @@ internal sealed partial class Behavior
     {
         if (!carrying.ContainsKey(actor)) return;
         var m=minds[actor];
-        if (m.Step!=null || m.Due<=tick) return;
+        if (m.Step!=null || DecidesAt(m)<=tick) return;
         Require(queue.Remove(Key(m)),"Missing scheduler entry.");
         minds[actor]=m with { Due=tick,Priority=Urgency(m.Profile,tick) };
         queue.Add(Key(minds[actor]));

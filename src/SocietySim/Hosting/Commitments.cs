@@ -240,7 +240,7 @@ internal sealed partial class Behavior
             g.Rule.Revision==d.Report.GoalRevision)).ToArray();
         var updated=m with { Goals=next, Choice=m.Step==null ? null : m.Choice,
             Directions=kept is { Length:>0 } ? kept : null };
-        if (m.Step==null && m.Due>tick)
+        if (m.Step==null && DecidesAt(m)>tick)
         {
             queue.Remove(Key(m));
             updated=updated with { Due=tick,Priority=Urgency(m.Profile,tick) };

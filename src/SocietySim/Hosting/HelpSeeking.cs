@@ -735,7 +735,7 @@ internal sealed partial class Behavior
 
     private void RescheduleEarlierWake(Mind old,Mind next,long minWakeTick)
     {
-        if (old.Step==null && !old.Waiting && !HasSustainedOccupancy(old.Profile.ActorId) && old.Due>minWakeTick)
+        if (old.Step==null && !old.Waiting && !HasSustainedOccupancy(old.Profile.ActorId) && DecidesAt(old)>minWakeTick)
         {
             Require(queue.Remove(Key(old)),"Missing decision.");
             next=next with { Due=minWakeTick,Priority=Urgency(old.Profile,minWakeTick) };
