@@ -30,6 +30,22 @@ internal static class ContractRunner
                           string.Join(", ", took.OrderByDescending(t => t.Seconds).Take(3).Select(t => $"{t.Name} {t.Seconds:F0} s")) + ".");
     }
 
+    /// <summary>Runs some of them by name, such as while working on one part. Fails if there's no test with that name.</summary>
+    internal static void Only(string[] names)
+    {
+        var tests = Find(typeof(ContractRunner).Assembly.GetTypes().Where(t => t.DeclaringType != typeof(ContractRunnerContract))).Tests;
+        if (names.Except(tests.Select(t => t.Name)).ToArray() is { Length: > 0 } unknown) throw new Exception($"There's no contract test called {string.Join(", ", unknown)}.");
+        var directory = Directory.CreateTempSubdirectory("only");
+        try
+        {
+            foreach (var (name, seconds) in Run([.. tests.Where(t => names.Contains(t.Name))], directory.FullName)) Console.WriteLine($"PASS: {name} in {seconds:F1} s");
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
     /// <summary>The tests among these types in order of name, and what is wrong with classes that look like a test but would never run.</summary>
     internal static (Test[] Tests, string[] Problems) Find(IEnumerable<Type> types)
     {
@@ -63,8 +79,9 @@ internal static class ContractRunner
             try { test.Check(Directory.CreateDirectory(Path.Combine(directory, test.Name)).FullName); }
             catch (Exception wrong)
             {
-                failed.Add((test.Name, Why(wrong)));
+                // This line comes first, so it's there even if asking for the reason goes wrong.
                 Console.Error.WriteLine($"FAIL {test.Name}: {wrong}");
+                failed.Add((test.Name, Why(wrong)));
             }
             took.Add((test.Name, watch.Elapsed.TotalSeconds));
         }
@@ -85,6 +102,7 @@ internal static class ContractRunner
     private static string Why(Exception wrong)
     {
         if (wrong is AggregateException several) wrong = several.Flatten().InnerExceptions[0];
+        while (wrong is TargetInvocationException { InnerException: { } inner }) wrong = inner;
         string said = $"{wrong.GetType().Name}: {wrong.Message.ReplaceLineEndings(" ")}";
         return said.Length <= 400 ? said : said[..400] + "…";
     }
