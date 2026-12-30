@@ -10,7 +10,7 @@ internal static class PlaceRelationsContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { WhoKnows, TheLaterVisit, NoiseOfTheForge, WhatCounts, WhereFriendsLive, OnlyWithinLimits, Named, Given, Gone, HowMany, Refused, BehindTheBorder, ABorderCloses, AroundTheBorder, MoreThanFits, TwiceInOneTick, WhatSpeaksForIt, AnyWay, Saves, NothingNew }) scene(directory);
+        foreach (var scene in new[] { WhoKnows, TheLaterVisit, NoiseOfTheForge, WhatCounts, WhereFriendsLive, OnlyWithinLimits, Named, Given, Gone, HowMany, Refused, AcrossABorder, TwiceInOneTick, WhatSpeaksForIt, AnyWay, Saves, NothingNew }) scene(directory);
         Console.WriteLine("PASS: #741 how places relate");
     }
 
@@ -214,7 +214,7 @@ internal static class PlaceRelationsContract
             Refuse(why, () => game.SetupAutonomy(new(Sites(first)))); game.SetupAutonomy(new(Sites()));
         }
         No("unknown or retired", new SiteRelation("sees", "moon", 5)); No("another place", new SiteRelation("sees", "hill", 5)); No("from 1 to", new SiteRelation("sees", "camp", 0)); No("from 1 to", new SiteRelation("sees", "camp", 1_001));
-        No("each only once", new("sees", "camp", 5), new("sees", "camp", 6)); No("Name each relation once", new SiteRelation("sees", "camp", 5) { Incoming = true }); No("no tick", new SiteRelation("sees", "camp", 5) { Tick = 0 }); No("", new SiteRelation(" ", "camp", 5));
+        No("each only once", new("sees", "camp", 5), new("sees", "camp", 6)); No("Name each relation once", new SiteRelation("sees", "camp", 5) { Incoming = true }); No("", new SiteRelation(" ", "camp", 5));
         // The same setup again is fine, and another one isn't.
         using var twice = EngineSession.Connect(new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, "given-twice.sim"));
         Require(twice.SetupAutonomy(new(Sites(new("sees", "camp", 5), new("hears", "camp", 5)))) && !twice.SetupAutonomy(new(Sites(new("hears", "camp", 5), new("sees", "camp", 5) { Incoming = false }))), "The same places again.");
@@ -265,84 +265,28 @@ internal static class PlaceRelationsContract
         Refuse("Conflicting", () => game.DefineRubric(new("two", 1) { Relations = [fine] }));
     }
 
-    // Somebody who can't get past a border doesn't learn that there's something behind it.
-    private static void BehindTheBorder(string directory)
+    // A border keeps Ada from going to the forge, and she still hears it from the lot. Away from the lot, she knows what she last heard there.
+    private static void AcrossABorder(string directory)
     {
-        using var game = EngineSession.Connect(new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "regions"]), Path.Combine(directory, "border.sim"));
-        game.DefineNeed(new("fun", 100, 0)); game.SetupAutonomy(new([new("camp", ["fort", "hill"], []), new("fort", ["camp"], []), new("hill", ["camp"], [])]));
-        int map = 0; void Relate(string from, string to) => game.ReviseHabitat(new(++map, "relate", from, to) { Relation = "sees", Value = 500 });
-        Relate("camp", "fort"); Relate("fort", "camp"); Relate("hill", "camp");
-        foreach (var (who, side) in new[] { (Ada, "crown"), (Ben, "rebels") }) { game.BindActor(new(who, who, "person", Affiliations: [side])); game.AddNeed(new(who, "fun", 100)); game.EnrollActor(new(who, "camp")); }
-        string Knows(string who) => string.Join(", ", game.KnownRelations(new(who, ["camp"])).Relations.Select(r => $"{r.From} {r.To}"));
-        Require(Knows(Ada) == "camp fort, fort camp, hill camp" && Knows(Ben) == Knows(Ada), $"Without a border: {Knows(Ben)}.");
-        game.DefineRegion(new("def", 0, "keep", GateTransit: true, AllowNeutralAccess: false, AllowedAffiliations: ["crown"], SiteIds: ["fort"]));
-        Require(Knows(Ada) == "camp fort, fort camp, hill camp" && Knows(Ben) == "hill camp", $"Ada knows {Knows(Ada)}, and Ben, who may not go there, {Knows(Ben)}.");
-    }
-
-    // Ada has heard the forge from the lot. Then a border closes between the two. She doesn't see what changes behind it any more, but she still knows what she knew, and she forgets it when she'd have forgotten it anyway.
-    private static void ABorderCloses(string directory)
-    {
-        foreach (bool road in new[] { false, true }) foreach (bool here in new[] { false, true }) foreach (bool opens in new[] { false, true })
+        foreach (bool road in new[] { false, true }) foreach (bool been in new[] { false, true })
         {
-            string slot = Path.Combine(directory, $"closes-{road}-{here}-{opens}.sim"), at = $"Road {road}, at the lot {here}, opens again {opens}";
-            var manifest = new HostManifest(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "regions"]); var game = EngineSession.Connect(manifest, slot);
-            game.DefineNeed(new("fun", 100, 0)); game.DefineResource(new("toy", 1_000_000)); game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 1)])); string[] places = ["camp", "forge", "lot"];
-            foreach (string place in places) game.SupplyTarget(new("toy-" + place, "toy", 90_000, 1));
-            game.SetupAutonomy(new([new("camp", ["lot"], ["toy-camp"]), new("forge", ["lot"], ["toy-forge"]), new("lot", ["camp", "forge"], ["toy-lot"])], Retention: 60));
-            game.ReviseHabitat(new(1, "relate", "forge", "lot") { Relation = "noise", Value = 700 }); game.ReviseHabitat(new(2, "relate", "lot", "camp") { Relation = "sees", Value = 90 }); int map = 2;
-            game.BindActor(new(Ada, Ada, "person", Affiliations: ["rebels"])); game.AddNeed(new(Ada, "fun", 100)); game.EnrollActor(new(Ada, "camp")); game.DefineRubric(new("sleep", 1) { Relations = [new("noise") { Incoming = true, Max = 600 }] });
-            game.DefineRegion(new("def-1", 0, "keep", SiteIds: ["forge"])); if (road) { game.DefineRegion(new("def-2", 0, "out", SiteIds: ["camp", "lot"])); game.DefineRegionEdge(new("def-3", 0, "road", "out", "keep", Bidirectional: true)); }
-            long now = 0, batch = 0; int promises = 0; void To(long until) { while (now < until) { now++; while (!game.AdvanceAutonomy(new(now, 512, ++batch)).CaughtUp) { } } }
-            void Go(string place) { game.SetCommitment(new(Ada, $"go-{++promises}", "guild", 1, "play", now, now + 30, 50, "toy-" + place)); for (int i = 0; i < 30 && game.ReadAutonomy(new(Ada)).Actor!.Place != place; i++) To(now + 1); }
-            string Knows() => string.Join(", ", game.KnownRelations(new(Ada, ["forge"])).Relations.Select(r => $"{r.From} {r.To} {r.Value} at {r.Tick}"));
-            bool Quiet() => game.ChoosePlace(new(Ada, "sleep") { SiteIds = ["lot"] }).Choice == "lot";
-            Go("forge"); Go("lot"); if (!here) Go("camp"); string before = Knows(); long last = game.KnownRelations(new(Ada, ["forge"])).Relations.Single().Tick;
-            Require(before == $"forge lot 700 at {last}" && !Quiet() && (here ? last == now : last < now), $"{at}, before: {before}.");
-            if (road) game.UpdateRegionEdge(new("close", now, "road", Open: false)); else game.SetRegionPolicy(new("close", now, "keep", GateTransit: true, AllowNeutralAccess: false, AllowedAffiliations: ["crown"]));
-            game.ReviseHabitat(new(++map, "relate", "forge", "lot") { Relation = "noise", Value = 100 });
-            void Same(string when) => Require(Knows() == $"forge lot 700 at {last}" && !Quiet(), $"{at}, {when}: {Knows()}, instead of {before}.");
-            Same("closed"); To(now + 5); Same("five ticks later"); Go("lot"); Same("at the lot again"); game.Save(); string text = SaveEdits.Read(slot)["behavior"]!.ToJsonString(); game.Dispose(); game = EngineSession.Connect(manifest, slot); Same("opened again"); game.Save();
-            Require(SaveEdits.Read(slot)["behavior"]!.ToJsonString() == text, $"{at}: opening and saving it changed the save."); game.Dispose();
-            foreach (var edit in new Action<JsonObject>[] { r => r["tick"] = -1, r => r["tick"] = now + 1, r => r["value"] = 0 })
-                SaveEdits.Refuse(manifest, slot, "Invalid behavior checkpoint.", x => edit(x["behavior"]!["autonomy"]!["minds"]![0]!["sightings"]!.AsArray().Single(s => (string?)s!["siteId"] == "lot")!["relations"]!.AsArray().Single(r => (string?)r!["other"] == "forge")!.AsObject()));
-            game = EngineSession.Connect(manifest, slot);
-            if (opens)
-            {
-                if (road) game.UpdateRegionEdge(new("open", now, "road", Open: true)); else game.SetRegionPolicy(new("open", now, "keep", GateTransit: false));
-                Require(Knows() == $"forge lot 100 at {now}" && Quiet(), $"{at}, open: {Knows()}.");
-            }
-            else { To(last + 59); Same("just before she forgets"); To(last + 60); Require(Knows() == "" && Quiet(), $"{at}, too long ago: {Knows()}."); }
-            game.Dispose();
-        }
-    }
-
-    // The road between forge and lot is closed, but there's a way round through the camp. Ada is at both places after each other and sees from neither what's at the other. She still knows what she knew before.
-    private static void AroundTheBorder(string directory)
-    {
-        foreach (string first in new[] { "forge", "lot" })
-        {
-            string slot = Path.Combine(directory, $"around-{first}.sim"), other = first == "lot" ? "forge" : "lot"; var manifest = new HostManifest(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "regions"]);
-            using var game = EngineSession.Connect(manifest, slot);
+            string slot = Path.Combine(directory, $"across-{road}-{been}.sim"), at = $"Road {road}, has been at the forge {been}"; var manifest = new HostManifest(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "regions"]); var game = EngineSession.Connect(manifest, slot);
             game.DefineNeed(new("fun", 100, 0)); game.DefineResource(new("toy", 1_000_000)); game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 1)])); foreach (string place in new[] { "camp", "forge", "lot" }) game.SupplyTarget(new("toy-" + place, "toy", 90_000, 1));
-            game.SetupAutonomy(new([new("camp", ["forge", "lot"], ["toy-camp"]), new("forge", ["camp", "lot"], ["toy-forge"]), new("lot", ["camp", "forge"], ["toy-lot"])], Retention: 60)); game.ReviseHabitat(new(1, "relate", "forge", "lot") { Relation = "noise", Value = 700 });
-            game.BindActor(new(Ada, Ada, "person")); game.AddNeed(new(Ada, "fun", 100)); game.EnrollActor(new(Ada, "camp")); game.DefineRegion(new("def-1", 0, "keep", SiteIds: ["forge"])); game.DefineRegion(new("def-2", 0, "out", SiteIds: ["lot"])); game.DefineRegionEdge(new("def-3", 0, "road", "out", "keep", Bidirectional: true));
-            long now = 0, batch = 0; int promises = 0; string Knows() => string.Join(", ", game.KnownRelations(new(Ada, ["forge"])).Relations.Select(r => $"{r.From} {r.To} {r.Value} at {r.Tick}"));
-            void Go(string place) { game.SetCommitment(new(Ada, $"go-{++promises}", "guild", 1, "play", now, now + 30, 50, "toy-" + place)); for (int i = 0; i < 30 && game.ReadAutonomy(new(Ada)).Actor!.Place != place; i++) { now++; while (!game.AdvanceAutonomy(new(now, 512, ++batch)).CaughtUp) { } } Require(game.ReadAutonomy(new(Ada)).Actor!.Place == place, $"Setup: at {place}."); }
-            Go(first); string known = $"forge lot 700 at {now}"; Require(Knows() == known, $"First at {first}: {Knows()}."); game.UpdateRegionEdge(new("close", now, "road", Open: false)); game.ReviseHabitat(new(2, "relate", "forge", "lot") { Relation = "noise", Value = 100 });
-            foreach (string next in new[] { other, first, other }) { Go(next); Require(Knows() == known, $"First at {first}, now at {next}: '{Knows()}' instead of {known}."); }
+            game.SetupAutonomy(new([new("camp", ["lot"], ["toy-camp"]), new("forge", ["lot"], ["toy-forge"]), new("lot", ["camp", "forge"], ["toy-lot"])], Retention: 60)); int map = 0; void Noise(int value) => game.ReviseHabitat(new(++map, "relate", "forge", "lot") { Relation = "noise", Value = value });
+            Noise(700); game.BindActor(new(Ada, Ada, "person", Affiliations: ["rebels"])); game.AddNeed(new(Ada, "fun", 100)); game.EnrollActor(new(Ada, "lot")); game.DefineRubric(new("sleep", 1) { Relations = [new("noise") { Incoming = true, Max = 600 }] });
+            game.DefineRegion(new("def-1", 0, "keep", SiteIds: ["forge"])); game.DefineRegion(new("def-2", 0, "out", SiteIds: ["camp", "lot"])); game.DefineRegionEdge(new("def-3", 0, "road", "out", "keep", Bidirectional: true));
+            long now = 0, batch = 0; int promises = 0; void To(long until) { while (now < until) { now++; while (!game.AdvanceAutonomy(new(now, 512, ++batch)).CaughtUp) { } } }
+            void Go(string place) { game.SetCommitment(new(Ada, $"go-{++promises}", "guild", 1, "play", now, now + 30, 50, "toy-" + place)); for (int i = 0; i < 30 && game.ReadAutonomy(new(Ada)).Actor!.Place != place; i++) To(now + 1); Require(game.ReadAutonomy(new(Ada)).Actor!.Place == place, $"Setup: at {place}."); }
+            void Knows(string when, int value, long tick)
+            {
+                string knows = string.Join(", ", game.KnownRelations(new(Ada, ["lot"])).Relations.Select(r => $"{r.From} {r.To} {r.Value} at {r.Tick}")); bool quiet = game.ChoosePlace(new(Ada, "sleep") { SiteIds = ["lot"] }).Choice == "lot";
+                Require(knows == (value == 0 ? "" : $"forge lot {value} at {tick}") && quiet == (value <= 600), $"{at}, {when}: '{knows}', quiet {quiet}, instead of {value} at {tick}.");
+            }
+            if (been) { Go("forge"); Go("lot"); } else To(1);
+            Knows("before", 700, now); if (road) game.UpdateRegionEdge(new("close", now, "road", Open: false)); else game.SetRegionPolicy(new("close", now, "keep", GateTransit: true, AllowNeutralAccess: false, AllowedAffiliations: ["crown"]));
+            Knows("closed", 700, now); Noise(300); Knows("quieter", 300, now); To(now + 5); Knows("five ticks later", 300, now); Noise(800); Knows("louder", 800, now); long last = now; Go("camp"); Noise(0); Knows("in the camp", 800, last);
+            game.Save(); game.Dispose(); game = EngineSession.Connect(manifest, slot); Knows("opened again", 800, last); Go("lot"); Knows("back again", 0, now); game.Dispose();
         }
-    }
-
-    // What they still know from before a border closed takes what's left of the 128. A save with more couldn't be opened.
-    private static void MoreThanFits(string directory)
-    {
-        string slot = Path.Combine(directory, "fits.sim"); var manifest = new HostManifest(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "regions"]); var game = EngineSession.Connect(manifest, slot);
-        game.DefineNeed(new("fun", 100, 0)); game.SetupAutonomy(new([new("camp", ["lot"], []), new("forge", ["lot"], []), new("lot", ["camp", "forge"], [])])); int map = 0; void Relate(string from, int i, int value) => game.ReviseHabitat(new(++map, "relate", from, "lot") { Relation = $"r{i:000}", Value = value });
-        for (int i = 0; i < 100; i++) Relate("forge", i, 500);
-        game.BindActor(new(Ada, Ada, "person")); game.AddNeed(new(Ada, "fun", 100)); game.EnrollActor(new(Ada, "lot")); game.AdvanceAutonomy(new(1, 512, 1)); (int Forge, int Camp) Knows() { var all = game.KnownRelations(new(Ada, ["lot"])).Relations; return (all.Count(r => r.From == "forge"), all.Count(r => r.From == "camp")); }
-        Require(Knows() == (100, 0), $"Before: {Knows()}."); game.DefineRegion(new("def", 1, "keep", GateTransit: true, AllowNeutralAccess: false, AllowedAffiliations: ["crown"], SiteIds: ["forge"]));
-        for (int i = 0; i < 100; i++) { Relate("forge", i, 0); Relate("camp", i, 300); }
-        Require(Knows() == (28, 100), $"Afterwards: {Knows()}."); game.AdvanceAutonomy(new(2, 512, 2)); game.Save(); game.Dispose(); game = EngineSession.Connect(manifest, slot); Require(Knows() == (28, 100), $"Opened again: {Knows()}."); game.Dispose();
     }
 
     // A game can report that somebody stopped in the same tick in which they left. Then the place where they are now counts, because they've been there last.

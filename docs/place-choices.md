@@ -52,7 +52,7 @@ One can see the road from the hill. The forge keeps the house next door awake. S
 
 Check `placeRelationVersion: 1` on `behavior`. The name is yours, and the engine doesn't know what it means. The value goes from 1 to 1,000, and 0 takes the relation away. It goes from `siteId` to `other`, and the other way round is another one. Your game works out what can be seen or heard from where, and reports what changes, for example when somebody builds a wall. In `setupAutonomy`, a site can have `relations`, each with `relation`, `other` and `value`. Name each of them once, at the site it goes out from. A site can have 128, and both ends count.
 
-**Who knows it:** whoever has been at one of the two places, as it was then. If somebody has been at both, the later visit counts. Where they are, they see changes at once. If a border keeps them from going from here to there, they don't learn that anything is there. What they already knew, they still know, as they last saw it. `knownRelations` says what somebody knows about up to 64 sites, and from which tick that is.
+**Who knows it:** whoever has been at one of the two places, as it was then. If somebody has been at both, the later visit counts. Where they are, they see changes at once. A border that keeps people from going there doesn't keep them from seeing or hearing something. If nothing can be seen or heard any more, report 0. `knownRelations` says what somebody knows about up to 64 sites, and from which tick that is.
 
 Two places without a relation count as 0 for whoever has been at one of them. So report only what matters. People remember the relations of each place they've been to, so that also keeps the save small. When a site is retired, everything that relates to it goes as well. Whoever hasn't been back still remembers it.
 
@@ -142,7 +142,7 @@ People think of near places first. With `chance`, everybody gets a slightly diff
 | `choice`, `score` | Left out if there's no place. Then `blocker` says why: `unknown` (they know none) or `limits` (none fits). |
 | `known`, `allowed`, `looked` | How many places the person knows and can reach, how many are within the limits, and how many they compared. |
 | `mark` | What this person asked of a place. Only with `enough`. |
-| `reasons` | Up to three things that speak most for the choice, compared with the average of the places they looked at. If they looked at only one, it's what speaks most for that place itself. That somebody they don't like lives elsewhere can be one. Chance is never one. A relation is `relationTo` or `relationFrom`. `other` says with which place, unless what speaks for the choice is that it has no such relation. If several places count, it's the one that adds most. |
+| `reasons` | Up to three things that speak most for the choice, compared with the average of the places they looked at. If they looked at only one, it's what speaks most for that place itself. That somebody they don't like lives elsewhere can be one. Chance is never one. A relation is `relationTo` or `relationFrom`. `other` says with which place, unless what speaks for the choice is that it has no such relation. If several places count, it's the one that counts most in the same direction as all of them together. |
 | `places` | With `"explain":true`, every place that they looked at with all its parts. |
 
 If two places score the same, the lower ID wins.
