@@ -26,7 +26,7 @@ internal static partial class SocialSiteAnnouncementsContract
     {
         string slot = Path.Combine(root, "inst-prune-col.sim");
         var mf = new HostManifest(1, "w-inst-pc", ["actorIds", "witnesses", "accountIds", "openingBalances"],
-            ["identity", "social", "economy", "institutions"]);
+            ["identity", "social", "economy", "institutions"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(mf, slot))
         {
             Bind(s, "teacher", "pupil", "voter");
@@ -74,7 +74,7 @@ internal static partial class SocialSiteAnnouncementsContract
         // A. settleEstate EventId colliding with an active announcement ID must fail BEFORE touching balances.
         string estSlot = Path.Combine(root, "estate-ann-col.sim");
         var estMf = new HostManifest(1, "w-est-col", ["actorIds", "accountIds", "openingBalances"],
-            ["identity", "economy", "commerce", "social", "institutions"]);
+            ["identity", "economy", "commerce", "social", "institutions"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(estMf, estSlot))
         {
             Bind(s, "peer", "owner", "heir");
@@ -117,7 +117,7 @@ internal static partial class SocialSiteAnnouncementsContract
         // B. Codex P2: zero-recipient announcement with ID == Fingerprint(ada, "announce/second")
         // must fail AnnounceSocial("second", presentActors: ["ada"]) and explicit LearnAnnouncements("ada", ...) atomically.
         string codexSlot = Path.Combine(root, "codex-p2-deliv.sim");
-        var codexMf = new HostManifest(1, "w-codex-p2", ["actorIds"], ["identity", "social"]);
+        var codexMf = new HostManifest(1, "w-codex-p2", ["actorIds"], ["identity", "social"]) { Judgment = "exact" };
         string reservedForAdaSecond = DeliveryEventId("ada", "second");
         using (var s = EngineSession.Connect(codexMf, codexSlot))
         {
@@ -178,7 +178,7 @@ internal static partial class SocialSiteAnnouncementsContract
         string coopSlot = Path.Combine(root, "coop-ann-col.sim");
         var coopMf = new HostManifest(1, "w-coop-col",
             ["actorIds", "opportunities", "actionOutcomes", "accountIds", "openingBalances"],
-            ["identity", "behavior", "social", "economy", "institutions", "cooperation"]);
+            ["identity", "behavior", "social", "economy", "institutions", "cooperation"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(coopMf, coopSlot))
         {
             Bind(s, "c1", "c2", "c3");
@@ -216,7 +216,7 @@ internal static partial class SocialSiteAnnouncementsContract
     {
         string slot = Path.Combine(root, "inst-study-occ.sim");
         var mf = new HostManifest(1, "w-is-occ", ["actorIds", "witnesses", "accountIds", "openingBalances"],
-            ["identity", "social", "economy", "institutions"]);
+            ["identity", "social", "economy", "institutions"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(mf, slot))
         {
             Bind(s, "teacher", "pupilStudy", "pupilInst", "pupilWd", "peer");
@@ -293,7 +293,7 @@ internal static partial class SocialSiteAnnouncementsContract
         // Expired occurrence on Converse & courier.
         string convSlot = Path.Combine(root, "occ-exp-conv-courier.sim");
         var convMf = new HostManifest(1, "w-occ-exp-cc", ["actorIds", "opportunities", "actionOutcomes"],
-            ["identity", "behavior", "social", "network"]);
+            ["identity", "behavior", "social", "network"]) { Judgment = "exact" };
         using (var sc = EngineSession.Connect(convMf, convSlot))
         {
             Bind(sc, "speaker", "listener", "courierDest");
@@ -335,7 +335,7 @@ internal static partial class SocialSiteAnnouncementsContract
     {
         // A. O(1) occurrence & withdrawal indexes handle 2,000+ inbox items cleanly.
         string scaleSlot = Path.Combine(root, "occ-index-scale.sim");
-        var scaleMf = new HostManifest(1, "w-occ-scale", ["actorIds"], ["identity", "social"]);
+        var scaleMf = new HostManifest(1, "w-occ-scale", ["actorIds"], ["identity", "social"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(scaleMf, scaleSlot))
         {
             Bind(s, "speaker", "listener", "other");
@@ -362,7 +362,7 @@ internal static partial class SocialSiteAnnouncementsContract
 
         // B. siteId == actorId isolation in Beliefs & KnowsActor:
         string isoSlot = Path.Combine(root, "site-actor-beliefs.sim");
-        var isoMf = new HostManifest(1, "w-sa-iso", ["actorIds"], ["identity", "social"]);
+        var isoMf = new HostManifest(1, "w-sa-iso", ["actorIds"], ["identity", "social"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(isoMf, isoSlot))
         {
             Bind(s, "ada", "bob");
@@ -404,7 +404,7 @@ internal static partial class SocialSiteAnnouncementsContract
     {
         string slot = Path.Combine(root, "sus-rel-autolearn.sim");
         var mf = new HostManifest(1, "w-sus-rel", ["actorIds", "opportunities", "actionOutcomes"],
-            ["identity", "behavior", "social"]);
+            ["identity", "behavior", "social"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(mf, slot))
         {
             Bind(s, "sleeper", "deniedOne", "peer");
@@ -459,7 +459,7 @@ internal static partial class SocialSiteAnnouncementsContract
     {
         // A. Forging announceDelivery + single-field replay mutations + learnUntil / until / cap / retraction content checks.
         string mutSlot = Path.Combine(root, "ann-mutations-host.sim");
-        var mutMf = new HostManifest(1, "w-ann-mut", ["actorIds"], ["identity", "social"]);
+        var mutMf = new HostManifest(1, "w-ann-mut", ["actorIds"], ["identity", "social"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(mutMf, mutSlot))
         {
             Bind(s, "ada", "bob");
@@ -580,7 +580,7 @@ internal static partial class SocialSiteAnnouncementsContract
         // C. Behavior + Network presence edge cases: walking, wrong clock, unknown/retired site, wrong site, departed, in-transit.
         string behSlot = Path.Combine(root, "ann-beh-mut.sim");
         var behMf = new HostManifest(1, "w-ann-bmut", ["actorIds", "opportunities", "actionOutcomes"],
-            ["identity", "behavior", "social", "network"]);
+            ["identity", "behavior", "social", "network"]) { Judgment = "exact" };
         using (var sb = EngineSession.Connect(behMf, behSlot))
         {
             Bind(sb, "walker", "stayer", "departed", "transit", "dest");
@@ -635,7 +635,7 @@ internal static partial class SocialSiteAnnouncementsContract
 
         // D. Tampered save checkpoints for every remaining field/shape mutation (tested with BOTH social ON and OFF!).
         string tSlot = Path.Combine(root, "ann-tamper-all.sim");
-        var onMf = new HostManifest(1, "w-ann-tall", ["actorIds"], ["identity", "social"]);
+        var onMf = new HostManifest(1, "w-ann-tall", ["actorIds"], ["identity", "social"]) { Judgment = "exact" };
         var offMf = new HostManifest(1, "w-ann-tall", [], []);
         using (var s = EngineSession.Connect(onMf, tSlot))
         {
@@ -728,7 +728,7 @@ internal static partial class SocialSiteAnnouncementsContract
 
     private static void CheckInputLimitsTamperAndRetractedRepeat(string root)
     {
-        var mf = new HostManifest(1, "w-ann-lim", ["actorIds", "witnesses"], ["identity", "social"]);
+        var mf = new HostManifest(1, "w-ann-lim", ["actorIds", "witnesses"], ["identity", "social"]) { Judgment = "exact" };
         var offMf = new HostManifest(1, "w-ann-lim", [], []);
         string limSlot = Path.Combine(root, "ann-limits.sim");
         using (var s = EngineSession.Connect(mf, limSlot))

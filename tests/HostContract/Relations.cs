@@ -23,7 +23,7 @@ internal static class RelationsContract
 
     private static readonly string[] Provides = ["actorIds", "opportunities", "actionOutcomes", "accountIds", "openingBalances"];
     private static EngineSession Open(string slot, string? encoding = null, params string[] more) =>
-        EngineSession.Connect(new(1, "town", Provides, ["identity", "social", .. more]) { CheckpointEncoding = encoding }, slot);
+        EngineSession.Connect(new(1, "town", Provides, ["identity", "social", .. more]) { Judgment = "exact", CheckpointEncoding = encoding }, slot);
 
     /// <summary>People who aren't on the map. The game says when each thing happens.</summary>
     private static EngineSession Town(string slot, string? encoding = null, params string[] more)
@@ -316,7 +316,7 @@ internal static class RelationsContract
     /// <summary>Four people in a camp, with dan on a hill two ticks away.</summary>
     private static EngineSession Camp(string slot, out HostManifest manifest, string? encoding = null, string execution = "sim")
     {
-        manifest = new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social", "behavior"]) { CheckpointEncoding = encoding };
+        manifest = new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social", "behavior"]) { Judgment = "exact", CheckpointEncoding = encoding };
         var game = EngineSession.Connect(manifest, slot);
         game.DefineNeed(new("rest", 100, 0)); game.DefineResource(new("bed", 100_000));
         foreach (string place in new[] { "camp", "hill" }) game.SupplyTarget(new("bed-" + place, "bed", 90_000, 1));
@@ -529,7 +529,7 @@ internal static class RelationsContract
     private static void EachWithItsOwnClock(string directory)
     {
         string slot = Path.Combine(directory, "trade.sim");
-        HostManifest manifest = new(1, "town", Provides, ["identity", "social", "economy", "commerce"]);
+        HostManifest manifest = new(1, "town", Provides, ["identity", "social", "economy", "commerce"]) { Judgment = "exact" };
         using (var game = Town(slot, null, "economy", "commerce"))
         {
             Require(game.Trade(new("s1", "stock", Ada, 100, Site: "camp", Good: "corn", Units: 5)) && game.SetRelationRules(new(1) { Fade = 10, Together = new(4, 5) }), "Setup: a trade, and then rules.");
@@ -730,7 +730,7 @@ internal static class RelationsContract
         }
         foreach (var (how, hears) in new[] { ("nothing", false), ("bond", false), ("help", true), ("together", true), ("again", false) })
         {
-            using var game = EngineSession.Connect(new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social", "behavior"]), Path.Combine(directory, $"news-{how}.sim"));
+            using var game = EngineSession.Connect(new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social", "behavior"]) { Judgment = "exact" }, Path.Combine(directory, $"news-{how}.sim"));
             foreach (string who in new[] { Ada, Ben }) { game.BindActor(new(who, who, "person")); game.RecordLifecycle(new($"start-{who}", 0, who, "arrive")); }
             game.DefineNeed(new("rest", 100, 0)); game.SetupAutonomy(new([new("camp", ["hill"], []), new("hill", ["camp"], [])]));
             Require(game.DefineRubric(new("near", 1) { Peers = 1_000 }) && game.SetRelationRules(new(1) { Together = new(40, 1) }) && game.SetCharacter(new(Ben, 1)) && game.ReportHome(new(Ben, 1, 0, "camp")), "Setup: Ben lives in the camp.");
@@ -771,7 +771,7 @@ internal static class RelationsContract
     private static void BrokenSaves(string directory)
     {
         string slot = Path.Combine(directory, "broken.sim");
-        var manifest = new HostManifest(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social"]);
+        var manifest = new HostManifest(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social"]) { Judgment = "exact" };
         using (var game = Town(slot))
         {
             At(game, 5); Require(game.SetRelationRules(new(1) { Fade = 10, Together = new(4, 5) }), "Setup: rules.");

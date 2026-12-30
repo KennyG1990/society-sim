@@ -228,7 +228,7 @@ internal static partial class PlaceChoicesContract
         Require(Beliefs(town) == null, "Nothing is left to save.");
     }
 
-    private static HostManifest With(params string[] more) => new(1, "news", ["actorIds", "witnesses", "opportunities", "actionOutcomes", "accountIds", "openingBalances"], ["identity", "behavior", "social", .. more]);
+    private static HostManifest With(params string[] more) => new(1, "news", ["actorIds", "witnesses", "opportunities", "actionOutcomes", "accountIds", "openingBalances"], ["identity", "behavior", "social", .. more]) { Judgment = "exact" };
 
     /// <summary>Whoever mourns knows, and so does everybody around them.</summary>
     private static void CheckMourning(string directory)

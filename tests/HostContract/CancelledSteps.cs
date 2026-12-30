@@ -12,7 +12,7 @@ internal static class CancelledStepsContract
 
     private sealed class Town : IDisposable
     {
-        private readonly HostManifest manifest = new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+        private readonly HostManifest manifest = new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" };
         private readonly string slot;
         private readonly bool mixed;
         private string? session;
@@ -80,7 +80,7 @@ internal static class CancelledStepsContract
     // There's bread in the shop and there was soup. The bread is put off, and then the soup, which is gone. What has been put off before doesn't keep her from the soup, so that's no reason to think again at once.
     private static void OneIsGone()
     {
-        using var game = EngineSession.Connect(new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        using var game = EngineSession.Connect(new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" });
         game.DefineNeed(new("food", 100, 0)); game.DefineResource(new("bread", 1_000)); game.DefineResource(new("soup", 1_000));
         game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 60)])); game.DefineAction(new("sip", 1, "soup", 1, 1, [new("food", 50)]));
         game.SupplyTarget(new("shelf", "bread", 1_000, 1)); game.SupplyTarget(new("pot", "soup", 1_000, 1));
@@ -178,7 +178,7 @@ internal static class CancelledStepsContract
             Require(taken is 1 or 2 && locked.Food > 30 && locked.Ada.Sightings.Any(s => s.SiteId != "home" && s.SiteId != door), $"{door} is locked, {how}: {taken} steps taken back, food {locked.Food}, she has seen {string.Join(", ", locked.Ada.Sightings.Select(s => s.SiteId))}.");
         }
         // A disposition for each of 40 things to eat. She can keep 32 of them in mind, so after that she'd begin with the first one again.
-        using (var many = EngineSession.Connect(new(1, "many", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, "many.sim")))
+        using (var many = EngineSession.Connect(new(1, "many", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" }, Path.Combine(directory, "many.sim")))
         {
             many.DefineNeed(new("food", 100, 0));
             many.DefineResource(new("bread", 1_000));

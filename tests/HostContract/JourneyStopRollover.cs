@@ -20,7 +20,7 @@ internal static class JourneyStopRolloverContract
     }
 
     private static HostManifest Manifest(string? encoding) =>
-        new(1, "roads", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
+        new(1, "roads", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact", CheckpointEncoding = encoding };
 
     /// <summary>The meal is at "inn". The two other places lie next to each other, so every way there can be stopped at the third.</summary>
     private static EngineSession Start(string slot, string? encoding, params string[] actors) => Start(slot, encoding, "host", actors);

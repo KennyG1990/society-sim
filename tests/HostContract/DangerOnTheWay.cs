@@ -39,7 +39,7 @@ internal static partial class DangerOnTheWayContract
         {
             (this.slot, host) = (slot, execution == "host");
             manifest = new(1, "danger", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"])
-            {
+            { Judgment = "exact",
                 CheckpointEncoding = forgetsStorms ? "br2" : encoding, Compaction = forgetsStorms ? new CompactionPolicy(8, 8, 8) { RetainSettledHazards = 0 } : null
             };
             var ways = roads.Split(' ').SelectMany(road =>

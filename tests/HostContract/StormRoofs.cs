@@ -181,7 +181,7 @@ internal static partial class DangerOnTheWayContract
     {
         foreach (string execution in new[] { "sim", "host" }) foreach (string what in new[] { "nothing", "a fire", "a fire at table", "gone", "a storm" })
         {
-            using var game = EngineSession.Connect(new(1, "rain", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"promised-{execution}-{what.Replace(' ', '-')}.sim"));
+            using var game = EngineSession.Connect(new(1, "rain", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" }, Path.Combine(directory, $"promised-{execution}-{what.Replace(' ', '-')}.sim"));
             game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("eat", 1, "bread", 1, what == "a fire at table" ? 8 : 1, [new("food", 60)])); game.SupplyTarget(new("bread", "bread", 900, 1));
             game.SetupAutonomy(new([new("home", ["road"], []), new("road", ["home", "attic"], []), new("attic", ["road"], ["bread"])], Execution: execution, Retention: 5_000));
             int map = 0;

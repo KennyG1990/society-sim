@@ -64,7 +64,7 @@ internal sealed partial class Behavior
         {
             if (Array.Find(actor.Levels, l => l.NeedId == s.NeedId) is not { } need) continue;
             int level = Level(need, tick);
-            bool enough = level * 100L >= (long)needs[s.NeedId].Capacity * mind.Profile.Threshold && level >= WatchBelow(mind, s.NeedId, tick), helped = level > s.Level && FoundHere(mind, s.NeedId);
+            bool enough = level * 100L >= (long)needs[s.NeedId].Capacity * Bothers(mind.Profile, s.NeedId) && level >= WatchBelow(mind, s.NeedId, tick), helped = level > s.Level && FoundHere(mind, s.NeedId);
             if (helped && enough || s.Enough is long since && tick - since >= World.Retention) continue;
             found |= helped;
             left.Add(s with { Level = level, Enough = enough ? s.Enough ?? tick : null });

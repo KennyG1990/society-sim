@@ -141,7 +141,7 @@ public sealed partial class EngineSession : IDisposable
                 ClearUnfinished(UnfinishedOf(slot));
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
             }
-            Restore(plan, manifest.RetrievalDomains);
+            Restore(plan, manifest);
         }
         catch
         {
@@ -160,7 +160,7 @@ public sealed partial class EngineSession : IDisposable
         checkpointEncoding = manifest.CheckpointEncoding ?? "plain";
         compactionPolicy = manifest.Compaction ?? new CompactionPolicy();
         image = ReadFromStream(checkpointStream, expectedHash);
-        Restore(plan, manifest.RetrievalDomains);
+        Restore(plan, manifest);
     }
 
     /// <summary>This save is fine, but what the manifest switches on doesn't go with it yet.</summary>
@@ -168,12 +168,12 @@ public sealed partial class EngineSession : IDisposable
     private sealed class InTheWayException(string message) : InvalidOperationException(message);
 
     // Every module checks its own part, each in its own way. Whatever is wrong with a save ends in InvalidDataException with that reason. The manifest has been checked before.
-    private void Restore(HostPlan plan, string[]? domains)
+    private void Restore(HostPlan plan, HostManifest manifest)
     {
         try
         {
             ValidateLoadedImage(image, plan);
-            Apply(plan, domains);
+            Apply(plan, manifest.RetrievalDomains, manifest.Judgment);
         }
         catch (Exception e) when (e is not (InvalidDataException or NotYetException or InTheWayException or OutOfMemoryException) && image != new Image(world))
         {
@@ -272,13 +272,13 @@ public sealed partial class EngineSession : IDisposable
         if ((manifest.CheckpointEncoding ?? "plain") != checkpointEncoding ||
             (manifest.Compaction ?? new CompactionPolicy()) != compactionPolicy)
             throw new ArgumentException("Reconnect to change checkpoint encoding.");
-        Apply(plan, manifest.RetrievalDomains);
+        Apply(plan, manifest.RetrievalDomains, manifest.Judgment);
         CommitForkMutation();
         EmitDelta(CurrentMaxTick(), "session", "configured", subjectId: world);
         return plan;
     }
 
-    private void Apply(HostPlan plan, string[]? domains)
+    private void Apply(HostPlan plan, string[]? domains, string? judgment)
     {
         // Prepare the complete change before switching either module.
         var selected = plan.Enabled.ToHashSet(StringComparer.Ordinal);
@@ -597,6 +597,8 @@ public sealed partial class EngineSession : IDisposable
         workday = nextWorkday;
         identities = nextIds;
         behavior = nextBehavior;
+        this.judgment = judgment;
+        if (behavior != null && judgment != null) behavior.Judges = judgment == "own";
         social = nextSocial;
         if (social != null)
         {
