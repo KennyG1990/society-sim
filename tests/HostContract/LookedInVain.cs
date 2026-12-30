@@ -28,6 +28,8 @@ internal static class LookedInVainContract
         MuchThirstier();
         WhatComesFirst();
         StoppedOnTheWay();
+        Crumbs();
+        NobodysAgreement();
         Tireless(Path.Combine(directory, "tireless.sim"));
         BrokenSaves(Path.Combine(directory, "broken.sim"));
         Console.WriteLine("PASS: #608 whoever looks in vain takes what's right here first, and goes on looking afterwards");
@@ -337,6 +339,38 @@ internal static class LookedInVainContract
     }
 
     // With nothing else to do they go on for good, and that can be saved at any time.
+    // What they have right here is next to nothing compared with what they're looking for. But it's something, and they come past it all the time (#778).
+    private static void Crumbs()
+    {
+        foreach (string shape in new[] { "star", "line" }) foreach (int fills in new[] { 1, 2, 5 }) foreach (int retention in new[] { 5, 100 })
+        {
+            using var town = new Town(fills, 6, shape, 1, retention).To(1_000); string told = $"{shape}, a meal gives {fills}, they remember {retention}: {town.Did("eat")} meals, {town.Seen.Count} places.";
+            Require(town.Did("eat", 200) is >= 25 && town.Seen.Count == 6, told);
+        }
+        // It doesn't keep them from finding the well, wherever it is.
+        foreach (int well in new[] { 7, 19 }) { using var town = new Town(2, 20, "line", 1, 100, well: well).To(1_500); Require(town.Did("drink", 1_000) > 1, $"The well at {well}: {town.Did("drink")} drinks, {town.Did("eat")} meals."); }
+    }
+
+    // Only members get in. Whoever is one looks for a seat, and nobody else does (#778).
+    private static void NobodysAgreement()
+    {
+        foreach (var (member, until) in new[] { ("ben", 90), (Who, 90), (Who, 9), ("", 0) })
+        {
+            using var game = EngineSession.Connect(new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])); game.DefineNeed(new("company", 100, 0)); game.DefineResource(new("seat", 1_000)); game.DefineAction(new("sit", 1, "seat", 1, 1, [new("company", 90)]) { AgreementOnly = true }); game.SupplyTarget(new("club", "seat", 900, 1)); game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 2)])); game.SupplyTarget(new("bread", "bread", 900, 1));
+            game.SetupAutonomy(new([new("home", ["lane"], ["bread", "club"]), new("lane", ["home", "yard"], []), new("yard", ["lane"], [])], Retention: 5)); foreach (string who in new[] { Who, "ben", "board" }) { game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "company", who == "board" ? 100 : 0)); game.AddNeed(new(who, "food", 5)); game.EnrollActor(new(who, "home")); }
+            int map = 0; foreach (var (from, to) in new[] { ("home", "lane"), ("lane", "yard") }) { game.ReviseHabitat(new(++map, "connect", from, to, 5)); game.ReviseHabitat(new(++map, "connect", to, from, 5)); }
+            if (member != "")
+            {
+                Require(game.ReportEntitlement(new("town", "card", "guild", 1, 0, 100, true, TargetId: "club")) && game.SubmitOffer(new("p", 1, member, "board", "guild", 5, [new OfferTerm("member") { Rights = [new LinkedRight("in", "card", 0, until, ActionId: "sit", Version: 1, TargetId: "club")], ValidUntil = until }])), "Setup: an offer.");
+                var answer = game.ConsiderOffer(new("p", 1, member, "guild")); Require(game.AuthorizeOffer(new("p", 1, member, "guild", "member", answer.Token!, true)), $"Setup: {answer.Decision}.");
+            }
+            // The club closes. Whoever has a right to a seat looks for another one, and forgets again and again where they've been.
+            game.ReviseHabitat(new(++map, "detach", "home", "club"));
+            var log = new List<LifeEvent>(); for (int t = 1; t <= 60; t++) log.AddRange(game.AdvanceAutonomy(new(t, 512, t)).Events.Where(e => e.ActorId == Who)); string went = string.Join(" ", log.Where(e => e.Kind is "arrived" or "completed").Select(e => $"{e.Kind[0]}{e.SiteId}@{e.Tick}"));
+            Require((member, until) switch { (Who, 90) => log.Count(e => e.Kind == "arrived") > 7, (Who, _) => log.Count(e => e.Kind == "arrived") <= 4, _ => log.All(e => e.Kind != "arrived") }, $"{(member == "" ? "Nobody" : member)} is a member until {until}: {went}");
+        }
+    }
+
     private static void Tireless(string slot)
     {
         using var town = new Town(100, 6, "star", 1, 5, slot: slot, food: -1).To(400);
