@@ -77,6 +77,7 @@ internal sealed partial class Behavior
     private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, bool includeGoals=false, bool includeRights=false, HashSet<string>? lacks=null)
     {
         var actor = actors[identity.ActorId];
+        lacks = InTheWay(mind, actor, lacks);
         bool danger = hazards.Count > 0 && AnyActiveHazards();
         bool careful = includeRights && !includeGoals && danger;
         long here = !includeGoals && danger ? CurrentHereHazardScore(mind, known, true) : 0;

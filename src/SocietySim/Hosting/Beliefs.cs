@@ -38,12 +38,13 @@ internal sealed partial class Behavior
             foreach (var hope in more)
                 if (hope.Delta > (effects.FirstOrDefault(e => e.NeedId == hope.NeedId)?.Delta ?? 0)) effects = [.. effects.Where(e => e.NeedId != hope.NeedId), hope];
         }
-        // With something at 0, they try whatever could still help, even if it looks bad, and no longer care what else it does. But what they know it costs they must have. Whatever looks better comes first.
+        // With something at 0, they try whatever could still help, and no longer care what else it does. But what they know it costs they must have. The worse it looks, the less they hope for: as much as from anything new, or next to nothing.
         int Left(NeedEffect e) => Level(actor.Levels.First(l => l.NeedId == e.NeedId), tick);
         bool CouldHelp(NeedEffect e) => Left(e) == 0 && (found == null || found.AtLeast?.Contains(e.NeedId) == true);
-        if (Array.Exists(effects, e => e.Delta < 0) && Array.Exists(effects, CouldHelp) && (found == null || Array.TrueForAll(effects, e => Left(e) + e.Delta >= 0)))
+        if (Array.Exists(effects, CouldHelp) && (found == null || Array.TrueForAll(effects, e => Left(e) + e.Delta >= 0)))
         {
-            NeedEffect[] little = [.. effects.Where(CouldHelp).Select(e => e with { Delta = 1 })];
+            long bad = effects.Where(e => e.Delta < 0).Sum(e => -100L * e.Delta / needs[e.NeedId].Capacity);
+            NeedEffect[] little = [.. effects.Where(CouldHelp).Select(e => e with { Delta = (int)Math.Max(1, needs[e.NeedId].Capacity * (10L * Hope - bad) / 1000) })];
             if (Score(actor, rule with { Effects = little }, tick, 0) > Score(actor, rule with { Effects = effects }, tick, 0)) effects = little;
         }
         return rule with { Effects = effects };
@@ -58,6 +59,15 @@ internal sealed partial class Behavior
     {
         foreach (string look in resources[rule.ResourceId].Looks ?? []) yield return look;
         if (rule.Family != null) yield return rule.Family;
+    }
+
+    // With nothing left of something they also want what it costs to get more of it.
+    private HashSet<string>? InTheWay(Mind mind, Participant actor, HashSet<string>? lacks)
+    {
+        if (mind.Profile.Learns != true || mind.Findings is not { } all || !Array.Exists(actor.Levels, l => Level(l, tick) == 0)) return lacks;
+        int Left(string need) => Level(actor.Levels.First(l => l.NeedId == need), tick);
+        string[] more = [.. all.Where(f => f.Effects.Any(e => e.Delta > 0 && Left(e.NeedId) == 0) || f.AtLeast?.Any(need => Left(need) == 0) == true).SelectMany(f => f.Effects).Where(e => e.Delta < 0).Select(e => e.NeedId)];
+        return more.Length == 0 ? lacks : [.. lacks ?? [], .. more];
     }
 
     // Only what bothers them makes them hope. For each thing that it's like, they go by everything else that's like that: what it did for this need, on average, and what they'd hope for without knowing anything counts once. What they like about it counts in full, however much else there is to it.

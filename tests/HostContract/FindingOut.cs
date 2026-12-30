@@ -8,7 +8,7 @@ internal static class FindingOutContract
 {
     internal static void Check(string directory)
     {
-        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, TiredAndHungry, NothingToNotice, FullOfItDoesntCount, ABrownBedAndABrownThorn, TheLesserEvil, WhatTheyKnowItCosts, AnyMeadow, OnlyForWhatBothers, FireWhileTheyreWeak, AShareBeforeAPromise, WhatTheyPromise, WhatTheyreOffered, WhatAnOrderTakes, RedWasGood, OnlyACopy, TooWeakAndInterrupted, LikingWhatALookPromises, DoesNothing, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, TiredAndHungry, NothingToNotice, FullOfItDoesntCount, ABrownBedAndABrownThorn, TheLesserEvil, WhatTheyKnowItCosts, WhatItTakesToEat, WhatItTakesToRest, TheBetterHope, ThereIsNothingElse, AnyMeadow, OnlyForWhatBothers, FireWhileTheyreWeak, AShareBeforeAPromise, WhatTheyPromise, WhatTheyreOffered, WhatAnOrderTakes, RedWasGood, OnlyACopy, TooWeakAndInterrupted, LikingWhatALookPromises, DoesNothing, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
             () => SameLife(directory), () => WithoutIt(directory), () => BrokenSaves(directory));
         Console.WriteLine("PASS: #770 whoever learns finds out what things do for them");
     }
@@ -31,15 +31,15 @@ internal static class FindingOutContract
     private static HostManifest World(string name = "meadow", string? encoding = null) => new(1, name, ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
 
     /// <summary>Everything is right where they are. Food falls by 1 a tick, strength doesn't change by itself.</summary>
-    private static EngineSession Meadow(Thing[] things, string who = "wing", int food = 40, int threshold = 75, bool? learns = true, (string What, int How)[]? likes = null, HostManifest? world = null, string? slot = null, string execution = "sim", DiscretionaryPolicy? free = null)
+    private static EngineSession Meadow(Thing[] things, string who = "wing", int food = 40, int threshold = 75, bool? learns = true, (string What, int How)[]? likes = null, HostManifest? world = null, string? slot = null, string execution = "sim", DiscretionaryPolicy? free = null, bool joy = false)
     {
-        var game = EngineSession.Connect(world ?? World(), slot); game.DefineNeed(new("food", 100, 1)); game.DefineNeed(new("strength", 100, 0));
+        var game = EngineSession.Connect(world ?? World(), slot); game.DefineNeed(new("food", 100, 1)); game.DefineNeed(new("strength", 100, 0)); if (joy) game.DefineNeed(new("joy", 100, 0));
         foreach (var t in things)
         {
             game.DefineResource(new(t.Id, 1_000_000) { Looks = t.Looks }); if (t.Units > 0) game.SupplyTarget(new("t-" + t.Id, t.Id, t.Units, 1));
             game.DefineAction(new(t.Id, 1, t.Id, t.Parts ? t.Takes : 1, t.Takes, t.Does) { Divisible = t.Parts ? true : null, Discretionary = t.Fun ? true : null, Family = t.Family });
         }
-        game.SetupAutonomy(new([new("here", [], [.. things.Select(t => "t-" + t.Id)])], Execution: execution, Retention: 5_000)); Join(game, who, food, threshold, learns, likes, free);
+        game.SetupAutonomy(new([new("here", [], [.. things.Select(t => "t-" + t.Id)])], Execution: execution, Retention: 5_000)); Join(game, who, food, threshold, learns, likes, free); if (joy) game.AddNeed(new(who, "joy", 100));
         return game;
     }
 
@@ -383,6 +383,53 @@ internal static class FindingOutContract
         }
     }
 
+    // They only mind being weak below 5, so with 15 strength they have no reason to try out the bed. They know that digging fills them and takes 20. Now they've nothing left to eat, and want strength for that. With 30 they could dig, but it's hardly worth it to them without a bed. It's the same if they dug while they were full, so that they only know what it takes.
+    private static void WhatItTakesToEat()
+    {
+        foreach (bool learns in new[] { true, false }) foreach (var (left, fills, ate) in new[] { (15, 60, 30), (30, 10, 30), (15, 60, 100) })
+        {
+            using var game = Meadow([new("dig", null, Food(fills), new("strength", -20)), new("bed", null, new NeedEffect("strength", 50))], food: 100, threshold: 5, learns: learns); int at = 0; void Set(string need, int level) { if (level != Level(game, need)) game.ReportNeedDelta(new("meadow", $"set-{need}-{at}", "wing", need, level - Level(game, need), at, "game", "a day")); }
+            foreach (var (id, food) in new[] { ("bed", 100), ("dig", ate) }) { Set("food", food); Set("strength", 100); game.SetCommitment(new("wing", "try-" + id, "guild", 1, id, at, at + 3, 90)); Play(game, at += 4); }
+            Set("food", 0); Set("strength", left); string[] did = Did(Play(game, at + 200)); int hungry = 0; for (int i = 1; i <= 100; i++) { Play(game, at + 200 + i); if (Level(game, "food") == 0) hungry++; }
+            Require(did.Contains("bed") && did.Contains("dig") && hungry < 20, $"{left} strength, digging gives {fills}, dug with {ate} food, learns {learns}: hungry for {hungry} of 100 ticks, and did {string.Join(" ", did.Take(10))}");
+        }
+    }
+
+    // The same the other way round, with needs that don't go down by themselves. They've napped while they were rested, so they only know that it takes joy, and sung while they were happy, so they only know that it isn't restful. Now they're worn out and haven't the joy for a nap.
+    private static void WhatItTakesToRest()
+    {
+        using var game = EngineSession.Connect(World()); foreach (string need in new[] { "strength", "joy" }) game.DefineNeed(new(need, 100, 0));
+        foreach (var (id, does) in new (string, NeedEffect[])[] { ("nap", [new("strength", 60), new("joy", -30)]), ("song", [new("joy", 50)]) }) { game.DefineResource(new(id, 1_000_000)); game.DefineAction(new(id, 1, id, 1, 1, does)); game.SupplyTarget(new("t-" + id, id, 900_000, 1)); }
+        game.SetupAutonomy(new([new("here", [], ["t-nap", "t-song"])], Retention: 5_000)); game.BindActor(new("wing", "wing", "creature")); game.AddNeed(new("wing", "strength", 100)); game.AddNeed(new("wing", "joy", 100)); game.EnrollActor(new("wing", "here", 5) { Learns = true }); int at = 0;
+        void Set(string need, int level) { if (level != Level(game, need)) game.ReportNeedDelta(new("meadow", $"{need}-{at}", "wing", need, level - Level(game, need), at, "game", "a day")); }
+        foreach (var (id, strength) in new[] { ("song", 90), ("nap", 100) }) { Set("strength", strength); game.SetCommitment(new("wing", "try-" + id, "guild", 1, id, at, at + 3, 90)); Play(game, at += 4); }
+        Set("strength", 0); Set("joy", 20); string did = string.Join(" ", Did(Play(game, at + 20)).Take(2)); Require(did == "song nap", did);
+    }
+
+    // Yellow things have been good to them, plain ones never did anything for them. With nothing left they still try the yellow one first.
+    private static void TheBetterHope()
+    {
+        for (int i = 0; i < 20; i++)
+        {
+            string me = "wing" + i; using var game = Meadow([new("tulip", ["yellow"], Food(40)) { Units = 1 }, new("daisy", ["yellow"], Food(50)), new("clover", ["green"], Food(50))], who: me, food: 40); game.SetCommitment(new(me, "try", "guild", 1, "tulip", 0, 3, 90)); Play(game, 4);
+            game.ReportNeedDelta(new("meadow", "bad", me, "food", -Level(game, "food", me), 4, "game", "a bad day")); string[] did = Did(Play(game, 40), me); Require(did.FirstOrDefault() == "daisy", $"Creature {i}: {string.Join(" ", did)}");
+        }
+    }
+
+    // A red thorn has hurt them, and now they've nothing left to eat. Two stops away there's a red berry that they've never tried. They're always a little thirsty again when they're half way, there's some danger everywhere, or it's hard to get. None of that keeps them from trying it.
+    private static void ThereIsNothingElse()
+    {
+        foreach (string what in new[] { "thirst", "danger", "cost" }) for (int i = 0; i < 6; i++)
+        {
+            string me = "wing" + i; using var game = EngineSession.Connect(World()); game.DefineNeed(new("food", 100, 1)); game.DefineNeed(new("water", 100, what == "thirst" ? 4 : 0)); int cost = what == "cost" ? 400 : 0;
+            foreach (var (id, looks, does, dear) in new (string, string[]?, NeedEffect, int)[] { ("well", null, new("water", 60), 0), ("thorn", ["red"], new("water", -40), 0), ("berry", ["red"], Food(60), cost) }) { game.DefineResource(new(id, 1_000_000) { Looks = looks }); game.DefineAction(new(id, 1, id, 1, 1, [does], Cost: dear)); game.SupplyTarget(new("t-" + id, id, 900_000, 1)); }
+            game.SetupAutonomy(new([new("home", ["yard"], ["t-well", "t-thorn"]), new("yard", ["home", "field"], []), new("field", ["yard"], ["t-berry"])], Retention: 5_000)); int map = 0; foreach (var (a, b) in new[] { ("home", "yard"), ("yard", "home"), ("yard", "field"), ("field", "yard") }) game.ReviseHabitat(new(++map, "connect", a, b, 7));
+            game.BindActor(new(me, me, "creature")); game.AddNeed(new(me, "food", 100)); game.AddNeed(new(me, "water", 100)); game.EnrollActor(new(me, "home", 85) { Learns = true }); game.SetCommitment(new(me, "try", "guild", 1, "thorn", 0, 3, 90)); Play(game, 4);
+            game.ReportNeedDelta(new("meadow", "bad", me, "food", -Level(game, "food", me), 4, "game", "a bad day")); if (what == "danger") game.ReportHazard(new("storm", "global", 5, "storm", 4, 1, "game"));
+            string[] did = Did(Play(game, 400), me); Require(did.Contains("berry"), $"{what}, creature {i}: {string.Join(" ", did.Take(20))}");
+        }
+    }
+
     // Red things have cost them a lot of strength, blue ones less. With nothing left to eat they try a flower of one of these colors, and rather the blue one.
     private static void TheLesserEvil()
     {
@@ -402,33 +449,37 @@ internal static class FindingOutContract
         {
             var d = new Random(seed); string[] colors = ["red", "blue", "brown"]; int kinds = d.Next(1, 4);
             Thing[] things = [.. Enumerable.Range(0, d.Next(2, 7)).Select(i => new Thing("t" + i, d.Next(4) == 0 ? null : [colors[d.Next(kinds)]], [.. new[] { "food", "strength" }.Where(_ => d.Next(3) > 0).Select(n => new NeedEffect(n, (d.Next(2) == 0 ? 1 : -1) * d.Next(1, 9) * 10))]))];
-            var tried = things.Where(_ => d.Next(2) == 0).Select(t => t.Id).ToArray(); int before = d.Next(70, 101), food = d.Next(3) * 10, strength = d.Next(5) * 10; string me = "wing" + seed; var starved = new int[2]; int left = 0;
+            var tried = things.Where(_ => d.Next(2) == 0).Select(t => t.Id).ToArray(); int before = d.Next(70, 101), food = d.Next(3) * 10, strength = d.Next(5) * 10; string me = "wing" + seed; var starved = new int[2]; int left = 0, bothers = d.Next(1, 21) * 5;
             string did = ""; foreach (bool learns in new[] { false, true })
             {
-                using var game = Meadow(things, who: me, food: 100, learns: learns); int at = 0; void Set(string need, int level) { if (level != Level(game, need, me)) game.ReportNeedDelta(new("meadow", $"set-{need}-{at}", me, need, level - Level(game, need, me), at, "game", "a day")); }
+                using var game = Meadow(things, who: me, food: 100, threshold: bothers, learns: learns); int at = 0; void Set(string need, int level) { if (level != Level(game, need, me)) game.ReportNeedDelta(new("meadow", $"set-{need}-{at}", me, need, level - Level(game, need, me), at, "game", "a day")); }
                 foreach (string id in tried) { Set("food", before); Set("strength", 100); game.SetCommitment(new(me, "try-" + id, "guild", 1, id, at, at + 2, 100)); Play(game, at += 3); }
                 Set("food", food); Set("strength", strength); var log = Play(game, at + 600); for (int i = 0; i < 100; i++) { Play(game, at + 601 + i); if (Level(game, "food", me) == 0) starved[learns ? 1 : 0]++; } did = string.Join(" ", Did(log, me).TakeLast(12)); left = Level(game, "strength", me);
             }
             // Bad luck can leave them where nobody could do anything any more.
-            bool Lost() { using var game = Meadow(things, who: me, food: 0, learns: false); if (left < 100) game.ReportNeedDelta(new("meadow", "same", me, "strength", left - 100, 0, "game", "a day")); Play(game, 100); return Level(game, "food", me) == 0; }
-            if (starved[0] < 20) { fine++; if (starved[1] > 60 && !Lost()) bad.Add($"{seed}: {string.Join(", ", things.Select(t => $"{t.Id} {string.Join("", t.Looks ?? ["plain"])}{string.Concat(t.Does.Select(e => $" {e.NeedId}{e.Delta:+0;-0}"))}"))}; did {string.Join(" ", tried)} at food {before}; then food {food} strength {strength}. Without knowing they're starving {starved[1]} of 100, with it {starved[0]}. {did}"); }
+            bool Lost() { using var game = Meadow(things, who: me, food: 0, threshold: bothers, learns: false); if (left < 100) game.ReportNeedDelta(new("meadow", "same", me, "strength", left - 100, 0, "game", "a day")); Play(game, 100); return Level(game, "food", me) == 0; }
+            if (starved[0] < 20) { fine++; if (starved[1] > 60 && !Lost()) bad.Add($"{seed}: {string.Join(", ", things.Select(t => $"{t.Id} {string.Join("", t.Looks ?? ["plain"])}{string.Concat(t.Does.Select(e => $" {e.NeedId}{e.Delta:+0;-0}"))}"))}; did {string.Join(" ", tried)} at food {before}; then food {food} strength {strength}, bothered below {bothers}. Without knowing they're starving {starved[1]} of 100, with it {starved[0]}. {did}"); }
         }
         if (Environment.GetEnvironmentVariable("MEADOWS") != null) { Console.WriteLine($"{range[1] - range[0]} meadows, {fine} to live in, starved in {bad.Count}"); foreach (string b in bad) Console.WriteLine(b); return; }
         Require(fine > 40 && bad.Count == 0, $"{bad.Count} of {fine}: {string.Join(" / ", bad)}");
     }
 
-    // The order takes more strength than they have, although they aren't tired enough to rest for their own sake. They try whether the bed helps.
+    // The order takes more strength than they have, although they aren't tired enough to rest for their own sake. They try whether the bed helps. That's no different if they've nothing left to eat and can't do anything about it, because they lack the joy that baking takes. They've been to bed once while they weren't tired.
     private static void WhatAnOrderTakes()
     {
-        foreach (bool learns in new[] { false, true })
+        foreach (bool learns in new[] { false, true }) foreach (bool starving in new[] { false, true })
         {
-            using var game = Meadow([new("rest", null, new NeedEffect("strength", 40))], food: 100, threshold: 40, learns: learns, execution: "host"); game.DefineProcedure(new("smith", 1, [new("forge", "raw", "done", 5, Effects: [new("strength", -70)])])); game.ReportNeedDelta(new("meadow", "work", "wing", "strength", -50, 0, "game", "a long day"));
-            game.ReportFacility(new("wing", "here", "ops", 1, 0, true, true, [])); game.OpenOrder(new("order", "wing", "iron", 1, "raw", "smith", 1, "done", "here", "ops", 1_000, Importance: 40, Source: "ops")); bool delivered = false;
-            for (long t = 1; t <= 60; t++)
+            using var game = Meadow([new("rest", null, new NeedEffect("strength", 40)), new("bake", null, Food(60), new("joy", -30))], food: 100, threshold: 40, learns: learns, execution: "host", joy: true); game.DefineProcedure(new("smith", 1, [new("forge", "raw", "done", 5, Effects: [new("strength", -70)])]));
+            bool delivered = false; void Go(long from, long to)
             {
-                delivered |= Play(game, t).Any(e => e.Kind == "delivered"); if (game.ReadAutonomy(new("wing")).Actor is { Waiting: true, Step: { } step } && step.DueTick <= t) delivered |= game.RespondAutonomy(new("wing", step.Token, true) { Work = step.Work is { } w ? new(w.OrderId, w.SubjectId, w.Quantity, w.Output, "here", w.Source) : null }).Kind == "delivered";
+                for (long t = from; t <= to; t++)
+                {
+                    delivered |= Play(game, t).Any(e => e.Kind == "delivered"); if (game.ReadAutonomy(new("wing")).Actor is { Waiting: true, Step: { } step } && step.DueTick <= t) delivered |= game.RespondAutonomy(new("wing", step.Token, true) { Work = step.Work is { } w ? new(w.OrderId, w.SubjectId, w.Quantity, w.Output, "here", w.Source) : null }).Kind == "delivered";
+                }
             }
-            Require(delivered, $"Learns: {learns}. They never deliver.");
+            if (starving) { game.SetCommitment(new("wing", "try", "guild", 1, "bake", 0, 3, 90)); Go(1, 4); game.SetCommitment(new("wing", "try-rest", "guild", 1, "rest", 4, 7, 90)); Go(5, 8); Require(Level(game, "joy") == 70 && (!learns || game.ReadAutonomy(new("wing")).Actor!.Findings is [{ ActionId: "bake" }, { ActionId: "rest", Effects: [], AtLeast: ["strength"] }]), "Setup: they've baked, and rested while they weren't tired."); foreach (var (need, less) in new[] { ("food", Level(game, "food")), ("joy", 50) }) game.ReportNeedDelta(new("meadow", "bad-" + need, "wing", need, -less, 8, "game", "a bad day")); }
+            int now = starving ? 8 : 0; game.ReportNeedDelta(new("meadow", "work", "wing", "strength", -50, now, "game", "a long day")); game.ReportFacility(new("wing", "here", "ops", 1, now, true, true, [])); game.OpenOrder(new("order", "wing", "iron", 1, "raw", "smith", 1, "done", "here", "ops", 1_000, Importance: 40, Source: "ops")); Go(now + 1, now + 60);
+            Require(delivered, $"Learns: {learns}, starving: {starving}. They never deliver.");
         }
     }
 
