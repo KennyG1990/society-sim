@@ -57,7 +57,7 @@ internal sealed partial class Behavior
     // Once as much time has passed as it took to come back before, they count on it. If it wasn't there then either, they give it as long again as it's been gone.
     private Sighting AsTheyExpect(Mind mind, Sighting seen)
     {
-        if (mind.Comebacks == null || seen.SiteId == mind.Place) return seen;
+        if (mind.Comebacks == null) return seen;
         foreach (var gone in WasGone(seen).ToArray())
         {
             if (Back(mind, gone.Kind) is not { } back || tick - gone.Since < back.Within || seen.Tick - gone.Since >= back.Within && tick - seen.Tick < seen.Tick - gone.Since) continue;

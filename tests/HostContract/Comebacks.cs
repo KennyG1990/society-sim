@@ -9,7 +9,7 @@ internal static class ComebacksContract
 
     internal static void Check(string directory)
     {
-        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TheRoadOpens, TheRoadStaysClosed, TheGateAtNight, TheOtherWayRound, FullAgain, TooLittleIsLikeNothing, WhenToComeBack, NeverAgain, OneOfMany, NotForNothing, KnownFromElsewhere, () => OldSave(directory), () => SameLife(directory), () => BrokenSaves(directory));
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TheRoadOpens, TheRoadStaysClosed, TheGateAtNight, TheOtherWayRound, ALongWayToAnEmptyBush, BetterThanCrumbs, FullAgain, TooLittleIsLikeNothing, WhenToComeBack, NeverAgain, OneOfMany, NotForNothing, KnownFromElsewhere, EachKindByItself, ManyKinds, OnlyACopy, () => OldSave(directory), () => SameLife(directory), () => BrokenSaves(directory));
         Console.WriteLine("PASS: #784 what was gone can be there again");
     }
 
@@ -90,27 +90,29 @@ internal static class ComebacksContract
     private static void TheOtherWayRound()
     {
         using var game = Road(5_000); var set = Gate(game, "passage"); int map = 0; Require(game.ReviseHabitat(new(++map, "add", "path")), "Setup"); foreach (var (from, to) in new[] { ("home", "path"), ("path", "home"), ("path", "inn"), ("inn", "path") }) Require(game.ReviseHabitat(new(++map, "connect", from, to, 6)), "Setup");
+        // They'd like some music as well, and there's none anywhere. That's no reason to look at the gate either.
+        game.DefineNeed(new("music", 100, 1)); game.DefineResource(new("harp", 10)); game.DefineAction(new("play", 1, "harp", 1, 1, [new("music", 50)])); game.AddNeed(new(Who, "music", 60));
         var log = Play(game, 1_000, t => { if (t != 30) return; set(t, false); Require(game.SetPassage(new("inn", "gate1", false, 1)), "Setup"); }); Require(Did(log, "eat") > 12 && Knocks(log, after: 120).Length == 0, $"{Did(log, "eat")} meals, at the gate at {string.Join(" ", Knocks(log))}.");
     }
 
-    /// <summary>Home with nothing, and bushes around it, one tick away each. Food falls by 1 a tick, and one berry is 45. The bushes in Empty have nothing when they start.</summary>
+    /// <summary>Home with nothing, and bushes around it, one tick away each. Food falls by 1 a tick, and one berry is 45. The bushes in empty have one too few for a meal when they start.</summary>
     private static EngineSession Bushes(int count, int keeps = 5_000, string who = Who, int[]? empty = null, int food = 60, int units = 1, string? slot = null, string name = "bushes", int far = 1)
     {
         var game = EngineSession.Connect(new(1, name, ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), slot); game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("berry", 1_000)); game.DefineAction(new("eat", 1, "berry", units, 1, [new("food", 45)]));
-        for (int i = 0; i < count; i++) game.SupplyTarget(new("b" + i, "berry", empty?.Contains(i) == true ? 0 : units, 1));
+        for (int i = 0; i < count; i++) game.SupplyTarget(new("b" + i, "berry", empty?.Contains(i) == true ? units - 1 : units, 1));
         game.SetupAutonomy(new([new("home", [.. Enumerable.Range(0, count).Select(i => "s" + i)], []), .. Enumerable.Range(0, count).Select(i => new Site("s" + i, ["home"], ["b" + i]))], Retention: keeps));
         if (far > 1) for (int i = 0; i < count; i++) { game.ReviseHabitat(new(2 * i + 1, "connect", "home", "s" + i, far)); game.ReviseHabitat(new(2 * i + 2, "connect", "s" + i, "home", far)); }
         game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "food", food)); game.EnrollActor(new(who, "home", 70)); return game;
     }
 
     /// <summary>Each bush has berries again so long after somebody has eaten there.</summary>
-    private static List<LifeEvent> Seasons(EngineSession game, long until, Func<int, long> back, int units = 1)
+    private static List<LifeEvent> Seasons(EngineSession game, long until, Func<int, long> back, int units = 1, Action<long>? each = null)
     {
         var log = new List<LifeEvent>(); var again = new List<(long At, int Bush)>(); var revision = new Dictionary<int, int>();
         for (long t = game.ReadAutonomy(new()).Tick + 1; t <= until; t++)
         {
             foreach (var x in again.Where(x => x.At <= t).ToArray()) { again.Remove(x); revision[x.Bush] = revision.GetValueOrDefault(x.Bush, 1) + 1; game.SupplyTarget(new("b" + x.Bush, "berry", units, revision[x.Bush])); }
-            var now = Play(game, t); log.AddRange(now); foreach (var e in now) if (e.Kind == "completed" && e.Step?.TargetId is { } at) { int bush = int.Parse(at[1..]); if (back(bush) is > 0 and var time) again.Add((t + time, bush)); }
+            each?.Invoke(t); var now = Play(game, t); log.AddRange(now); foreach (var e in now) if (e.Kind == "completed" && e.Step?.TargetId is ['b', ..] and { } at) { int bush = int.Parse(at[1..]); if (back(bush) is > 0 and var time) again.Add((t + time, bush)); }
         }
         return log;
     }
@@ -146,6 +148,20 @@ internal static class ComebacksContract
         using var game = Bushes(4); var log = Seasons(game, 4_000, _ => 0); Require(Did(log, "eat") == 4 && log.Count(e => e.Kind == "arrived" && e.Tick is > 1_000 and <= 2_000) is var early && log.Count(e => e.Kind == "arrived" && e.Tick > 3_000) is var late && late <= early && early < 100, $"Steps: {log.Count(e => e.Kind == "arrived" && e.Tick is > 1_000 and <= 2_000)} at first, {log.Count(e => e.Kind == "arrived" && e.Tick > 3_000)} later.");
     }
 
+    // They found it empty the first time, and it's 20 ticks away. They don't turn around at the door to look again.
+    private static void ALongWayToAnEmptyBush()
+    {
+        using var game = Bushes(1, empty: [0], far: 20, units: 2); var at = Knocks(Play(game, 400), "s0", 0); Require(at.Length > 2 && at[1] - at[0] >= 60, $"At the bush at {string.Join(" ", at)}.");
+    }
+
+    // There are always crumbs at home, and they aren't much. When there should be two berries again, as many as a meal takes, they go and get them.
+    private static void BetterThanCrumbs()
+    {
+        using var game = Bushes(1, far: 3, units: 2); game.DefineResource(new("crumb", 1_000_000)); game.DefineAction(new("nibble", 1, "crumb", 1, 1, [new("food", 4)])); game.SupplyTarget(new("crumbs", "crumb", 900_000, 1));
+        var log = Seasons(game, 2_000, _ => 60, units: 2, each: t => { if (t == 400) Require(game.ReadAutonomy(new(Who)).Actor!.Comebacks != null && game.ReviseHabitat(new(3, "attach", "home", "crumbs")), "Setup: they've seen it come back, and now there are crumbs."); });
+        int eaten = log.Count(e => e.Kind == "completed" && e.Step!.ActionId == "eat" && e.Tick > 400); Require(eaten > 12 && Did(log, "nibble") > 0, $"{eaten} berries, {Did(log, "nibble")} crumbs.");
+    }
+
     // Every other bush never has berries again. They go by the ones that do, and that doesn't fool them for long with the others.
     private static void OneOfMany()
     {
@@ -168,6 +184,34 @@ internal static class ComebacksContract
         using var game = Bushes(2, far: 5, food: 100); long t = 0; void To(long until) { Play(game, t = until); } To(120); Require(Did([], "eat") == 0 && game.ReadAutonomy(new(Who)).Actor!.Sightings.Count(s => s.SiteId != "home") == 2, "Setup: they know both.");
         game.SupplyTarget(new("b0", "berry", 1, 2)); To(500); var known = game.ReadAutonomy(new(Who)).Actor!; Require(known.Comebacks is [{ ResourceId: "berry" }], "Setup: they've seen one come back."); game.SupplyTarget(new("b1", "berry", 1, 2)); long wait = known.Comebacks[0].Within; var log = Play(game, 500 + 2 * wait + 20);
         Require(Did(log, "eat") == 1 && log.Where(e => e.Kind == "completed").All(e => e.Step!.TargetId == "b1"), $"They look at the other one within {wait} ticks or so.");
+    }
+
+    // Berries take 60 ticks and water 200. They learn both, and one says nothing about the other.
+    private static void EachKindByItself()
+    {
+        using var game = Bushes(1, food: 60); game.DefineNeed(new("water", 100, 1)); game.DefineResource(new("water", 1_000)); game.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 90)])); game.SupplyTarget(new("w", "water", 1, 1)); game.ReviseHabitat(new(1, "add", "well")); game.ReviseHabitat(new(2, "connect", "home", "well")); game.ReviseHabitat(new(3, "connect", "well", "home")); game.ReviseHabitat(new(4, "attach", "well", "w")); game.AddNeed(new(Who, "water", 60));
+        int berry = 1, water = 1; long full = 0, wet = 0;
+        for (long t = 1; t <= 1_500; t++)
+        {
+            foreach (var e in Play(game, t)) if (e.Kind == "completed") { if (e.Step!.ActionId == "eat") full = t + 60; else wet = t + 200; }
+            if (t == full) game.SupplyTarget(new("b0", "berry", 1, ++berry)); if (t == wet) game.SupplyTarget(new("w", "water", 1, ++water));
+        }
+        var known = game.ReadAutonomy(new(Who)).Actor!.Comebacks!.ToDictionary(c => c.ResourceId!); Require(known.Count == 2 && known["berry"].Within is >= 59 and < 120 && known["water"].Within is >= 199 and < 400, string.Join(" ", known.Values.Select(c => c.ToString())));
+    }
+
+    // They keep the latest 64 kinds in mind.
+    private static void ManyKinds()
+    {
+        using var game = EngineSession.Connect(new(1, "shed", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])); game.DefineNeed(new("food", 100, 1)); string[] kinds = [.. Enumerable.Range(0, 70).Select(i => $"k{i:00}")];
+        foreach (string kind in kinds) { game.DefineResource(new(kind, 10)); game.DefineAction(new(kind, 1, kind, 2, 1, [new("food", 1)])); game.SupplyTarget(new(kind, kind, 1, 1)); }
+        game.SetupAutonomy(new([new("home", [], kinds)], Retention: 5_000)); game.BindActor(new(Who, Who, "person")); game.AddNeed(new(Who, "food", 40)); game.EnrollActor(new(Who, "home", 70)); Play(game, 5); for (int i = 0; i < 70; i++) { game.SupplyTarget(new(kinds[i], kinds[i], 1, 2)); Play(game, 6 + i); }
+        var known = game.ReadAutonomy(new(Who)).Actor!.Comebacks!; Require(known.Length == 64 && known.Select(c => c.ResourceId).Order(StringComparer.Ordinal).SequenceEqual(kinds[6..]), $"{known.Length}: {string.Join(" ", known.Select(c => c.ResourceId))}");
+    }
+
+    private static void OnlyACopy()
+    {
+        using var game = Bushes(1); Seasons(game, 100, _ => 60); Play(game, 400); string Says() => System.Text.Json.JsonSerializer.Serialize(game.ReadAutonomy(new(Who)).Actor, EngineSession.Json); string before = Says(); var mine = game.ReadAutonomy(new(Who)).Actor!;
+        mine.Comebacks![0] = mine.Comebacks[0] with { Within = 1 }; var seen = mine.Sightings.Single(s => s.SiteId == "s0"); seen.Missing![0] = new(1) { TargetId = "other" }; Require(Says() == before, "Changing an answer changes nothing in the game.");
     }
 
     // Saves from before don't say since when something has been missing. They open, and then people begin to wonder.
@@ -237,6 +281,34 @@ internal static class ComebacksContract
                 if (p == 0) tale = string.Join(" ", log.Where(e => e.Kind == "arrived" && e.Step?.Destination == gate && e.Tick > 30).Take(14).Select(e => e.Tick)) + " | " + System.Text.Json.JsonSerializer.SerializeToNode(game.ReadAutonomy(new(who)).Actor, EngineSession.Json)?["comebacks"]?.ToJsonString() + " | " + string.Join(" ", log.Where(e => e.Kind == "completed" && e.Tick is > 90 and < 200).Take(12).Select(e => e.Tick + e.Step!.ActionId));
             }
             Console.WriteLine($"{how}, remember {keeps}, {kind}: {meals} meals, {drinks} drinks, {knocks} times at the gate, food at 0 for {empty}, {fed} ate after 200, on average {first / Math.Max(1, fed)} later. {tale}");
+        }
+    }
+
+    /// <summary>Not a test: random maps on which things run out and grow again, and gates close and open. LANDS=0-500 says which ones. To compare two versions, run it with each.</summary>
+    internal static void Lands()
+    {
+        int[] which = [.. (Environment.GetEnvironmentVariable("LANDS") ?? "0-100").Split('-').Select(int.Parse)];
+        for (int land = which[0]; land < which[1]; land++)
+        {
+            var dice = new Random(land); int places = dice.Next(4, 10), people = dice.Next(1, 4), keeps = dice.Next(2) == 0 ? 100 : 5_000; string At(int i) => "p" + i;
+            using var game = EngineSession.Connect(new(1, "land" + land, ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+            foreach (var (need, brings) in new[] { ("food", 50), ("water", 70) }) { game.DefineNeed(new(need, 100, 1)); game.DefineResource(new(need, 1_000)); game.DefineAction(new(need, 1, need, 1, dice.Next(1, 4), [new(need, brings)])); }
+            var things = new List<(string Id, string Kind, int Place, int Units)>(); foreach (string kind in new[] { "food", "water" }) for (int i = dice.Next(1, 4) + (kind == "food" ? 1 : 0); i > 0; i--) things.Add(($"{kind}{i}", kind, dice.Next(places), dice.Next(1, 4)));
+            foreach (var t in things) game.SupplyTarget(new(t.Id, t.Kind, t.Units, 1)); var grows = new Dictionary<string, int> { ["food"] = dice.Next(30, 200), ["water"] = dice.Next(10, 80) };
+            game.SetupAutonomy(new([.. Enumerable.Range(0, places).Select(i => new Site(At(i), [], [.. things.Where(t => t.Place == i).Select(t => t.Id)]))], Retention: keeps)); int map = 0; void Way(int a, int b, int far) { game.ReviseHabitat(new(++map, "connect", At(a), At(b), far)); game.ReviseHabitat(new(++map, "connect", At(b), At(a), far)); }
+            var ways = new HashSet<(int, int)>(); for (int i = 1; i < places; i++) { int to = dice.Next(i); ways.Add((to, i)); Way(to, i, dice.Next(1, 9)); } for (int i = dice.Next(3); i > 0; i--) { int a = dice.Next(places), b = dice.Next(places); if (a < b && ways.Add((a, b))) Way(a, b, dice.Next(1, 9)); }
+            for (int i = 0; i < people; i++) { string who = $"{land}n{i}"; game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "food", dice.Next(40, 100))); game.AddNeed(new(who, "water", dice.Next(40, 100))); game.EnrollActor(new(who, At(dice.Next(places)), 70)); }
+            var gate = ways.ElementAt(dice.Next(ways.Count)); int shut = dice.Next(3) * dice.Next(20, 90), round = shut + dice.Next(30, 200), gates = 0; bool open = true;
+            var revision = things.ToDictionary(t => t.Id, _ => 1); var again = new List<(long At, string Id)>(); int[] empty = new int[people * 2]; var told = new System.Text.StringBuilder(); int meals = 0, steps = 0;
+            for (long t = 1; t <= 2_500; t++)
+            {
+                if (shut > 0 && open == t % round < shut) { open = !open; gates++; game.SetPassage(new(At(gate.Item1), At(gate.Item2), open, gates)); game.SetPassage(new(At(gate.Item2), At(gate.Item1), open, gates)); }
+                foreach (var x in again.Where(x => x.At <= t).ToArray()) { again.Remove(x); game.SupplyTarget(new(x.Id, things.Single(h => h.Id == x.Id).Kind, 1, ++revision[x.Id])); }
+                foreach (var e in Play(game, t)) { if (e.Kind is "arrived" or "completed" && t is > 900 and < 1_300) told.Append($"{e.Tick}{e.ActorId[^1]}{(e.Kind == "arrived" ? $"{e.Step?.Purpose[0]}>{e.SiteId}" : e.Step?.ActionId)} "); if (e.Kind == "arrived") steps++; if (e.Kind != "completed") continue; meals++; again.Add((t + grows[e.Step!.ActionId!], e.Step.TargetId!)); }
+                for (int i = 0; i < people; i++) { var levels = game.ReadBehavior(new($"{land}n{i}")).Levels!; for (int n = 0; n < 2; n++) if (levels.Single(l => l.NeedId == (n == 0 ? "food" : "water")).Level == 0) empty[i * 2 + n]++; }
+            }
+            if (Environment.GetEnvironmentVariable("TALK") != null) { Console.WriteLine($"grows {string.Join(" ", grows)}, ways {string.Join(" ", ways)} closed {gate}, {string.Join(" ", things)}"); Console.WriteLine(told.ToString()); }
+            Console.WriteLine($"{land} keeps {keeps} gate {shut}/{round} meals {meals} steps {steps} empty {string.Join(" ", empty)}");
         }
     }
 }
