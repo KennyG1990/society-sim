@@ -245,8 +245,8 @@ internal sealed partial class Behavior
         return policy with { GatheringTags = tags };
     }
 
-    private static Enrollment NormalizeEnrollment(Enrollment profile, bool restoring) =>
-        profile.Discretionary == null
+    private static Enrollment NormalizeEnrollment(Enrollment given, bool restoring) =>
+        NormalizeLearning(given, restoring) is var profile && profile.Discretionary == null
             ? profile
             : profile with { Discretionary = NormalizeDiscretionaryPolicy(profile.Discretionary, restoring) };
 
@@ -1486,6 +1486,7 @@ internal sealed partial class Behavior
                     if (IsSuppressed(mind, rule.ActionId, rule.Version, target.TargetId))
                         continue;
                     if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
+                    rule = AsTheySeeIt(mind, actor, rule);
                     long finish = tick + route.Distance + rule.Duration;
                     if (finish > MaxTick || finish > departCap) continue;
                     if (rule.Effects.Any(e => e.Delta < 0 &&
@@ -1544,6 +1545,7 @@ internal sealed partial class Behavior
         long finish = tick + route.Distance + rule.Duration;
         if (finish > MaxTick || finish > departCap) return null;
         if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) return null;
+        rule = AsTheySeeIt(mind, actor, rule);
         if (rule.Effects.Any(e => e.Delta < 0 &&
             Level(actor.Levels.First(l => l.NeedId == e.NeedId), finish) + e.Delta < 0))
             return null;

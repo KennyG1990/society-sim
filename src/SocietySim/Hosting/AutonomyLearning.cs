@@ -196,7 +196,8 @@ internal sealed partial class Behavior
                 else
                 {
                     var activeRule = Remaining(rule, intent.Offset);
-                    if (activeRule.Effects.Any(e => e.Delta < 0 &&
+                    // Whoever doesn't know what it does to them does it anyway.
+                    if (mind.Profile.Learns != true && activeRule.Effects.Any(e => e.Delta < 0 &&
                         Level(actor.Levels.First(l => l.NeedId == e.NeedId), tick) + e.Delta < 0))
                         success = false;
                 }
@@ -233,7 +234,7 @@ internal sealed partial class Behavior
                 directory, memory, miss, matchedGoalFam,
                 recordAvoid: receipt?.Disposition == null,
                 recordFamilyOutcome: !transientRejection && !deferred);
-            if (success && result == 0) mind = FindOut(mind, rule, actor.Levels, actors[id].Levels);
+            if (success && result == 0) mind = FindOut(mind, rule, rule.Duration - (intent.Offset ?? 0), actor.Levels, actors[id].Levels);
             if (intent.Offset!=null) mind=mind with { Progress=Transition(id,mind.Progress!,success?"finished":"paused") };
             if (success && result==0)
             {

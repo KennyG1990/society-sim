@@ -584,7 +584,7 @@ internal sealed partial class Behavior(string world)
                 int level = Level(levels[i], outcome.Tick) + effect.Delta;
                 if (level < 0)
                 {
-                    Require(outcome.ClampNeedUnderflow == true, "Insufficient level at completion. Decline the intent.");
+                    Require(outcome.ClampNeedUnderflow == true || Learns(outcome.ActorId), "Insufficient level at completion. Decline the intent.");
                     level = 0;
                 }
                 levels[i] = levels[i] with { Level = Math.Min(level, needs[effect.NeedId].Capacity), At = outcome.Tick };

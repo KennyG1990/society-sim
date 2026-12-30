@@ -665,7 +665,7 @@ internal sealed partial class Behavior
             wants |= active;
         }
         long Leaves(Plan p) => p.FollowUp is { } next && actions.TryGetValue(next, out var rest) &&
-            !rest.Effects.Any(b => b.Delta < 0 && p.First.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))
+            !AsTheySeeIt(m, actor, rest).Effects.Any(b => b.Delta < 0 && p.First.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))
             ? Score(actor, p.First.Rule, tick + p.First.Route.Distance, p.First.Route.Distance, p.First.FamilyOverride) : p.Value;
         bool StepBack(string place, string? target) =>
             (Routes(place, known, id).FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue) >

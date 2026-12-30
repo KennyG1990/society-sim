@@ -87,7 +87,8 @@ internal sealed partial class Behavior
         {
             int i=Array.FindIndex(levels,l=>l.NeedId==e.NeedId);
             int level=Level(levels[i],at)+e.Delta/rule.Duration*delta;
-            if (level<0) return null;
+            if (level<0 && !Learns(actor.ActorId)) return null;
+            level=Math.Max(0,level);
             levels[i]=levels[i] with { At=at,Level=Math.Min(level,needs[e.NeedId].Capacity) };
         }
         return levels;
@@ -111,6 +112,7 @@ internal sealed partial class Behavior
         var nextDisc = m.Discretionary?.Active != null
             ? m.Discretionary with { Active = null, LastDiscretionaryTick = tick, LastPreemptReason = reason }
             : m.Discretionary;
+        if (delta > 0) m=FindOut(m,rule,delta,actor.Levels,levels);
         Schedule(m with { Step=null,Due=tick,Priority=Urgency(m.Profile,tick),Progress=p,LastReceipt=null,
             Discretionary=nextDisc,
             LastResult=new(m.Profile.ActorId,tick,"interrupted",m.Place,m.Step) });

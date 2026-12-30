@@ -87,7 +87,7 @@ internal sealed partial class Behavior
         ArgumentNullException.ThrowIfNull(rule);
         ModuleCatalog.CheckId(rule.ResourceId, "resourceId");
         Require(rule.Capacity is > 0 and <= 1000000, "Invalid resource capacity.");
-        return Register(resources, rule.ResourceId, rule, ResourceRuleLimit);
+        return Register(resources, rule.ResourceId, rule with { Looks = NormalizeLooks(rule.Looks) }, ResourceRuleLimit);
     }
 
     private static bool Register<T>(Dictionary<string, T> rules, string key, T rule, Limit limit) where T : class

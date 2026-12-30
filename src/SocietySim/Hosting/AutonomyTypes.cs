@@ -19,6 +19,11 @@ public sealed record Enrollment(string ActorId, string Home, int Threshold = 75,
     public DiscretionaryPolicy? Discretionary { get; init; }
     /// <summary>True if they only know what they can do, and find out by themselves what it does for them.</summary>
     public bool? Learns { get; init; }
+    /// <summary>What draws them or puts them off before they've tried anything.</summary>
+    public Instinct[]? Instincts { get; init; }
+    public bool Equals(Enrollment? other) => other != null && (ActorId, Home, Threshold, Importance, Share, Learns) == (other.ActorId, other.Home, other.Threshold, other.Importance, other.Share, other.Learns) &&
+        Discretionary == other.Discretionary && (Instincts ?? []).SequenceEqual(other.Instincts ?? []);
+    public override int GetHashCode() => HashCode.Combine(ActorId, Home);
 }
 public sealed record Passage(string From, string To, bool Open, long Revision);
 public sealed record AdvanceRequest(long Until, int Budget, long Batch, string? ContextId = null)

@@ -114,7 +114,7 @@ internal sealed partial class Behavior
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
                     if (IsSuppressed(mind, rule.ActionId, rule.Version, target.TargetId)) continue;
                     if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
-                    rule = AsTheySeeIt(mind, actor, rule, tick);
+                    rule = AsTheySeeIt(mind, actor, rule);
                     if (!includeGoals && liveRight==null && mind.Goals != null)
                     {
                         int effDist = danger && HelpsAtZero(actor, rule.Effects)
@@ -338,7 +338,7 @@ internal sealed partial class Behavior
         return known;
     }
 
-    private bool HasDefinedReliefForNeed(string needId, Participant actor, ActorIdentity identity)
+    private bool HasDefinedReliefForNeed(string needId, Mind mind, Participant actor, ActorIdentity identity)
     {
         foreach (var rule in actions.Values)
         {
@@ -357,7 +357,7 @@ internal sealed partial class Behavior
                 if (e.NeedId == needId && e.Delta > 0)
                     hasPos = true;
             }
-            if (tracksAll && hasPos) return true;
+            if (tracksAll && (mind.Profile.Learns == true ? CouldHelp(mind, rule, needId) : hasPos)) return true;
         }
         return HasDefinedSustainedReliefForNeed(needId, actor, identity);
     }
@@ -542,7 +542,7 @@ internal sealed partial class Behavior
                     coveredNeeds.Add(e.NeedId);
             if (second && plan.FollowUp != null && actions.TryGetValue(plan.FollowUp, out var followRule))
             {
-                foreach (var e in followRule.Effects)
+                foreach (var e in AsTheySeeIt(mind, actor, followRule).Effects)
                     if (e.Delta > 0)
                         coveredNeeds.Add(e.NeedId);
             }
@@ -564,7 +564,7 @@ internal sealed partial class Behavior
             int level = Level(l, tick);
             bool belowNeed = (long)level * 100L < (long)nRule.Capacity * Bothers(mind.Profile, l.NeedId) || level < WatchBelow(mind, l.NeedId, tick);
             if (!belowNeed) continue;
-            if (!HasDefinedReliefForNeed(l.NeedId, actor, identity)) continue;
+            if (!HasDefinedReliefForNeed(l.NeedId, mind, actor, identity)) continue;
             nothingLeft |= level == 0;
             long missing = Math.Max(0, nRule.Capacity - level);
             long score = (long)nRule.Weight * missing * missing - exploreRoute.Distance;
@@ -738,7 +738,7 @@ internal sealed partial class Behavior
         }
         // Somebody who waits for calm under a roof that isn't home doesn't take a step back from it for something smaller that they lack. Otherwise they'd go home for that and start all over again.
         // For a goal they look at whole plans. If the rest of one doesn't need the first step, only that step counts: they could do the rest from here just as well.
-        long Leaves(Plan p) => p.FollowUp is { } next && actions.TryGetValue(next, out var rest) && !rest.Effects.Any(b => b.Delta < 0 && p.First.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))
+        long Leaves(Plan p) => p.FollowUp is { } next && actions.TryGetValue(next, out var rest) && !AsTheySeeIt(mind, actor, rest).Effects.Any(b => b.Delta < 0 && p.First.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))
             ? Score(actor, p.First.Rule, tick + p.First.Route.Distance, p.First.Route.Distance, p.First.FamilyOverride) : p.Value;
         bool StepBack(string place, string? target) => (Routes(place, known, id).FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue) > (routes.FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue);
         if (plan is { First.Route: { Distance: > 0 } first } && mind.Place != mind.Profile.Home && bigger.Worth > Leaves(plan) && StepBack(first.Place, bigger.Place)) forGoal = plan = null;
