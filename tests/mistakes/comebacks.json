@@ -54,7 +54,7 @@
   {
    "name": "they count on it even if it wasn't there",
    "file": "Hosting/Comebacks.cs",
-   "old": " || seen.Tick - gone.Since >= back.Within && tick - seen.Tick < (seen.Tick - gone.Since) / 2",
+   "old": " || seen.Tick - gone.Since >= back.Within && tick - seen.Tick <= (seen.Tick - gone.Since) / 2",
    "new": ""
   },
   {
@@ -182,6 +182,12 @@
    "file": "Hosting/Comebacks.cs",
    "old": "is > 1 and var ticks",
    "new": "is > 1_000_000 and var ticks"
+  },
+  {
+   "name": "they count on what they see is gone",
+   "file": "Hosting/Comebacks.cs",
+   "old": "tick - seen.Tick <= (seen.Tick - gone.Since) / 2",
+   "new": "tick - seen.Tick < (seen.Tick - gone.Since) / 2"
   }
  ]
 }

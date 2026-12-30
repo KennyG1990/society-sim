@@ -57,13 +57,13 @@ internal sealed partial class Behavior
         return (mind, still.Count == 0 ? now : now with { Missing = [.. still] });
     }
 
-    // Once as much time has passed as it took to come back before, they count on it. If it wasn't there then either, they give it half as long again as it's been gone.
+    // Once as much time has passed as it took to come back before, they count on it. If it wasn't there then either, they give it half as long again as it's been gone. What they see right now they never count on, however quick it was before.
     private Sighting AsTheyExpect(Mind mind, Sighting seen)
     {
         if (mind.Comebacks == null) return seen;
         foreach (var gone in WasGone(mind, seen).ToArray())
         {
-            if (Back(mind, gone.Kind) is not { } back || tick - gone.Since < back.Within || seen.Tick - gone.Since >= back.Within && tick - seen.Tick < (seen.Tick - gone.Since) / 2) continue;
+            if (Back(mind, gone.Kind) is not { } back || tick - gone.Since < back.Within || seen.Tick - gone.Since >= back.Within && tick - seen.Tick <= (seen.Tick - gone.Since) / 2) continue;
             seen = gone.To != null ? seen with { Exits = [.. seen.Exits, gone.To], Closed = [.. seen.Closed!.Where(to => to != gone.To)], Costs = travel.GetValueOrDefault((seen.SiteId, gone.To), 1) is > 1 and var ticks ? [.. seen.Costs ?? [], new(gone.To, ticks)] : seen.Costs }
                 : seen with { Targets = [.. seen.Targets.Select(t => t.TargetId == gone.Target ? t with { Available = Math.Max(t.Available, back.Units) } : t)] };
         }
