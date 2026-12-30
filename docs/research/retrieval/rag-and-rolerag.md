@@ -2,7 +2,7 @@
 
 Historical research, edited for host-independent terminology. [Research guide](../README.md)
 
-> Research edition of the completed Deep Research report, prepared 2026-10-26 for the reference system. This page is research, not a claim that proposed RAG features are implemented or verified in host. The complete original report remains in the ChatGPT Deep Research result; this Notion edition preserves its core analysis and references, with explicit engineering caveats.
+> Research edition of the completed Deep Research report, prepared 2026-10-26 for the reference system. This page is research, not a claim that proposed RAG features are implemented or verified in host. This edition preserves its core analysis and references, with explicit engineering caveats.
 
 ## Executive summary
 
@@ -419,4 +419,4 @@ The research report provides an engineering survey and implementation starting p
 
 ---
 
-<b>Document status:</b> Research reference / not implementation verification. This page is a Notion-formatted synthesis of the Deep Research report and its cited materials. The original ChatGPT Deep Research report contains additional prose and citation markers.
+<b>Document status:</b> Research reference / not implementation verification. This page is a Notion-formatted synthesis of the Deep Research report and its cited materials.
