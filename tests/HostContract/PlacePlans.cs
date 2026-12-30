@@ -10,7 +10,7 @@ internal static class PlacePlansContract
     internal static void Check(string directory)
     {
         if (directory == "show") { Show(); return; }
-        foreach (var scene in new Action[] { TheSameRules, AlmostTheBest, NothingBetterNearby, WorthAnotherLook, WhatTheyAreCalled, BetterTogether, TheHarbor, WhoFoundsIt, WhatStandsStays, RoomForLater, NowBeforeLater, HelpIsNoExcuse, RoomForBoth, HousesInAField, WhyThere, WhoseItIs, WhatTheyLike, WhoIsGone, ThereIsAnEnd, WhatBlocksWhat, NoPlaceForIt, Refused, NothingChanges }) scene();
+        foreach (var scene in new Action[] { TheSameRules, AlmostTheBest, NothingBetterNearby, WorthAnotherLook, WhatTheyAreCalled, BetterTogether, TheHarbor, WhoFoundsIt, WhatStandsStays, RoomForLater, NowBeforeLater, HelpIsNoExcuse, RoomForBoth, HousesInAField, WhyThere, WhoseItIs, WhatTheyLike, WhoIsGone, ThereIsAnEnd, WhatBlocksWhat, NoPlaceForIt, ToTaste, Refused, NothingChanges }) scene();
         Console.WriteLine("PASS: #742 places planned together");
     }
 
@@ -77,9 +77,10 @@ internal static class PlacePlansContract
 
     internal static readonly PlanThing[] Village = [new("Well") { RubricId = "well" }, new("Market") { RubricId = "market" }, new("Home") { RubricId = "home", Count = 8, Later = 4 }, new("Smith") { RubricId = "forge", Kinds = ["workshop"] }, new("Kiln") { RubricId = "kiln", Kinds = ["workshop", "smoky"] }, new("Field") { RubricId = "field", Count = 4 }];
 
-    internal static EngineSession Founders(params string[] who)
+    internal static EngineSession Founders(params string[] who) => Founders(null, who);
+    private static EngineSession Founders(string? how, string[] who)
     {
-        var game = EngineSession.Connect(new(1, "valley", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        var game = EngineSession.Connect(new(1, "valley", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = how });
         foreach (string id in who) game.BindActor(new(id, id, "person"));
         game.DefineRubric(new("well", 1) { Weights = [new("water", -20), new("steep", -10)], Ways = [new() { Kind = "Home", Points = -4 }] });
         game.DefineRubric(new("market", 1) { Limits = [new("steep", Max: 15)], Weights = [new("steep", -10)], Ways = [new() { Kind = "Well", Points = -20 }] });
@@ -140,9 +141,9 @@ internal static class PlacePlansContract
             Ways = [.. Kinds.Take(2).Select(k => new RubricWay { Kind = k, Points = Points() * 40, Leanings = Leaning(), Max = 5 + Maybe(40, 4) }).Append(new() { SiteId = "road", Points = Points() }).Append(new() { Kind = C("t1"), Points = Points() * 40 })]
         };
 
-        internal EngineSession Start()
+        internal EngineSession Start(string? how = null)
         {
-            var game = EngineSession.Connect(new(1, "mixed", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+            var game = EngineSession.Connect(new(1, "mixed", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = how });
             for (int i = 0; i < Who.Length; i++)
             {
                 game.BindActor(new(Who[i], Who[i], "person")); game.SetCharacter(new(Who[i], 1) { Leanings = new() { ["calm"] = new Random(i).Next(-100, 101), ["proud"] = new Random(i + 9).Next(-100, 101) } });
@@ -229,7 +230,7 @@ internal static class PlacePlansContract
         int best = 0, all = 0; long lost = 0, range = 0;
         for (int seed = 0; seed < 120; seed++)
         {
-            var land = new Mixed(1_000 + seed, 7, 2, limits: false); using var game = land.Start(); var plan = land.Plan(game);
+            var land = new Mixed(1_000 + seed, 7, 2, limits: false); using var game = land.Start("exact"); var plan = land.Plan(game);
             string[] things = [.. plan.Things.Where(t => t.OptionId != null).Select(t => t.ThingId)]; if (things.Length < 2) continue;
             var taken = land.Stands.Select(s => s.OptionId).ToHashSet(); long most = long.MinValue, least = long.MaxValue; var none = land.Things.Select(t => t with { Count = 0, Later = null }).ToArray();
             void Try(int i, List<PlanStand> stands)
@@ -255,7 +256,7 @@ internal static class PlacePlansContract
         // The last ones are larger, and some things have no place there.
         foreach (int seed in Enumerable.Range(0, 190))
         {
-            var land = seed < 150 ? new Mixed(2_000 + seed, 12, 4, limits: false) : new Mixed(2_000 + seed, 16, 7, limits: false); using var game = land.Start(); var plan = land.Plan(game); int first = land.Stands.Length;
+            var land = seed < 150 ? new Mixed(2_000 + seed, 12, 4, limits: false) : new Mixed(2_000 + seed, 16, 7, limits: false); using var game = land.Start("exact"); var plan = land.Plan(game); int first = land.Stands.Length;
             var none = land.Things.Select(t => t with { Count = 0, Later = null }).ToArray(); var all = land.Stands.Concat(plan.Things.Where(t => t.OptionId != null).Select(t => new PlanStand(t.ThingId, t.OptionId!))).ToArray();
             long Score(PlanStand[] those) => game.PlanPlaces(new(land.Who, none, land.Spots) { Stands = those }).Score; bool Blocks(string a, string b) => a == b || land.Spots.Any(s => s.OptionId == a && s.Blocks?.Contains(b) == true || s.OptionId == b && s.Blocks?.Contains(a) == true);
             Require(Score(all) == plan.Score, $"{seed}: {plan.Score}, and {Score(all)} once it stands.");
@@ -286,7 +287,7 @@ internal static class PlacePlansContract
             {
                 var names = new Dictionary<string, string>(); var dice = new Random(seed * 10 + naming);
                 string Called(string x) { if (naming == 0) return x; if (!names.TryGetValue(x, out string? y)) names.Add(x, y = $"{(char)('a' + dice.Next(26))}{(char)('a' + dice.Next(26))}-{names.Count}"); return y; }
-                var land = new Mixed(seed, 14, 4, limits: seed % 2 == 0, Called); using var game = land.Start();
+                var land = new Mixed(seed, 14, 4, limits: seed % 2 == 0, Called); using var game = land.Start("exact");
                 string plan = string.Join(" ", land.Plan(game).Things.Select(t => $"{Array.FindIndex(land.Things, x => x.ThingId == t.ThingId)}@{Array.FindIndex(land.Spots, s => s.OptionId == t.OptionId)}:{t.Score}{t.Blocker}")); first ??= plan;
                 Require(plan == first, $"{seed}, names {naming}: {plan} instead of {first}.");
             }
@@ -299,6 +300,24 @@ internal static class PlacePlansContract
         string? answer = null;
         try { act(); } catch (ArgumentException ex) { answer = ex.Message; }
         Require(answer?.Contains(expected, StringComparison.Ordinal) == true, $"Expected '{expected}', got '{answer ?? "accepted"}'.");
+    }
+
+    // They know roughly where everything goes, and then they put it a few steps from there, where they like it. So two founders never build the same village on the same land, and it's still about as good to live in as the best plan.
+    private static void ToTaste()
+    {
+        using var game = Founders("ada", "ben"); using var exact = Founders("exact", ["ada", "ben"]); int things = 0, moved = 0, far = 0, apart = 0; long daily = 0, best = 0; int disturbed = 0;
+        for (int seed = 1; seed <= 12; seed++)
+        {
+            var land = new Land(seed); PlacePlan Ask(EngineSession by, string who, PlaceOption[] spots) => by.PlanPlaces(new([who], Village, spots)); var (whole, ada, ben) = (Ask(exact, "ada", land.Spots), Ask(game, "ada", land.Spots), Ask(game, "ben", land.Spots));
+            string[] there = [.. whole.Things.Select(t => $"{t.ThingId}@{t.OptionId}")]; var near = land.Spots.SelectMany(s => (s.Ways ?? []).SelectMany(w => new[] { (s.OptionId, w.Other), (w.Other, s.OptionId) })).ToLookup(w => w.Item1, w => w.Item2);
+            foreach (var t in ada.Things) { things++; if (there.Contains($"{t.ThingId}@{t.OptionId}")) continue; moved++; if (!near[t.OptionId!].Any(o => there.Contains($"{t.ThingId}@{o}"))) far++; }
+            Require(ada.Things.All(t => t.OptionId != null) && Where(ada) == Where(Ask(game, "ada", land.Spots)), $"{seed}: everything has its place, each time the same."); if (Where(ada) != Where(ben)) apart++;
+            var (life, then) = (LifeIn(land, ada.Things), LifeIn(land, whole.Things)); daily += life.Daily; best += then.Daily; disturbed += life.Disturbed;
+            // Without ways nothing is near anything, so it stays where the plan puts it.
+            if (seed < 4) { PlaceOption[] islands = [.. land.Spots.Select(s => s with { Ways = null })]; Require(Where(Ask(game, "ada", islands)) == Where(Ask(exact, "ada", islands)), $"{seed}: no ways, but something moved."); }
+        }
+        Require(moved * 8 > things && moved * 2 < things && far == 0 && apart == 12, $"{moved} of {things} things aren't where the best plan has them, {far} of those are farther than a few steps, and on {apart} of 12 lands two founders build another village.");
+        Require(daily * 100 < best * 112 && disturbed <= 2, $"Ways every day: {daily} ticks, and {best} with the best plan. {disturbed} homes are disturbed.");
     }
 
     /// <summary>What a village is like to live in, counted from the map alone and not from what the rubrics say.</summary>

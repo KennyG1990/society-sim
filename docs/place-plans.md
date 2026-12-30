@@ -56,9 +56,24 @@ Each thing goes by its own rubric, with everything else where the plan puts it. 
 - **Keep the points small.** Beyond a quadrillion (10^15) for one spot, the plan sees no difference any more.
 - **People only plan with what you tell them** about the spots. How far it is from a spot to a site that they know is up to you as well.
 
-The plan is a good one, but not always the best there is. On small pieces of land where every plan could be tried, it found the best one in 95 of 99 cases. Things get their places one after the other. Then they move, swap, and make way for each other as long as the whole gets better. If two places are equally good, the order of your lists decides, never a name.
+Things get their places one after the other. Then they move, swap, and make way for each other as long as the whole gets better. That's a good plan, but not always the best there is. On small pieces of land where every plan could be tried, it was the best one in 95 of 99 cases.
 
 They don't go on forever. A village with 60 buildings on 480 spots takes about half a second. With as many spots, things and rules as a question can have, they stop looking for something better at some point, and it takes a few seconds.
+
+## It looks like people built it
+
+Nobody builds a village exactly as planned. [People](judgment.md) know roughly where everything goes, and then they put it where they like it. So once there's a good plan, each thing can still move a few steps:
+
+- It only goes to a free spot that one of the `ways` leads to directly from where the plan had it. Without `ways` nothing moves.
+- It only goes there if that's about as good. It may lose 12 % of what the best spot has ahead of an ordinary one.
+- No limit is broken for it.
+- Everybody in `actorIds` has a say, one after the other. Two founders never build the same village on the same land, and the same founder always gives the same answer.
+
+It's still a plan. On 289 of 300 pieces of land, the village was better than one where each thing got its place without a thought for the next. The daily ways were a quarter shorter, and 11 homes had noise or smoke instead of 51.
+
+With `"judgment": "exact"` in the manifest, everything stays where the plan puts it. If two places are equally good there, the order of your lists decides, never a name.
+
+**Don't put the spots on a grid.** A village can only look as natural as the places it can choose from. Spread them freely, about half a building apart, and say with `blocks` which of them are too close to each other. On open land like that, about a third of the things move a few steps.
 
 ## The answer
 

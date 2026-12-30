@@ -112,7 +112,7 @@ internal sealed partial class Behavior
     /// <remarks>What's equally good goes by the order in the question, never by a name.</remarks>
     private sealed class Layout
     {
-        private const int MaxRounds = 24, MaxWishes = 3, LooseSpots = 5, LooseShare = 8;
+        private const int MaxRounds = 24, MaxWishes = 3, LooseShare = 12;
         private const long MaxLooks = 250_000_000;
         // So that a sum of everything can't overflow. No sensible rubric gets there.
         private const long Most = 1_000_000_000_000_000;
@@ -493,23 +493,26 @@ internal sealed partial class Behavior
                 if (best is not { } b || (effect.Broken == b.Effect.Broken && takes != b.Takes ? takes < b.Takes : effect.Beats(b.Effect))) best = (s, takes, effect);
             }
             if (best is not { } found) return false;
-            if (toTaste) found.Spot = Liked(thing, before, found.Effect.Score);
+            if (toTaste) found.Spot = Liked(thing, before, (found.Spot, found.Effect.Score));
             Put(thing, found.Spot);
             return found.Spot != before;
         }
 
-        // Nobody plans a village to the last step. Once there's a good plan, each thing in turn gets one of the best places left for it that are about as good, and of those the one that somebody likes.
+        // Nobody plans a village to the last step. They know roughly where everything goes, and then each thing in turn gets a place a few steps from there that somebody likes and that's about as good.
         private void Loosen(int[] order)
         {
             foreach (int t in order) if (at[t] >= 0) Settle(t, Take(t), whole: true, toTaste: true);
         }
 
-        private int Liked(int thing, int before, long best)
+        private int Liked(int thing, int before, (int Spot, long Score) best)
         {
-            var free = Enumerable.Range(0, spots.Length).Where(s => s == before || holds[s] < 0 && blocked[s] == 0 && fits[kinds[thing]][s] && broken[s] == 0).OrderByDescending(s => score[s]).ToArray();
-            long least = best - (best - (long)(free.Aggregate(Int128.Zero, (sum, s) => sum + score[s]) / free.Length)) * LooseShare / 100;
+            long[] free = [.. Enumerable.Range(0, spots.Length).Where(s => Open(s)).Select(s => score[s]).Order()];
+            // What's about as good is measured by an ordinary place. The worst ones can be bad beyond measure.
+            long least = best.Score - (best.Score - free[free.Length / 2]) * LooseShare / 100;
             // They take turns, so everybody has a say.
-            return free.TakeWhile(s => score[s] >= least).Take(LooseSpots).MaxBy(s => world.Own("plans", who[thing % who.Length], $"{things[kinds[thing]].ThingId} {spots[s].Id}", 1_000));
+            return ways[before].Select(w => w.Other).Where(s => s < spots.Length).Append(before).Where(s => Open(s) && score[s] >= least).DefaultIfEmpty(best.Spot)
+                .MaxBy(s => world.Own("plans", who[thing % who.Length], $"{things[kinds[thing]].ThingId} {spots[s].Id}", 1_000));
+            bool Open(int s) => s == before || holds[s] < 0 && blocked[s] == 0 && fits[kinds[thing]][s] && broken[s] == 0;
         }
 
         private bool Swap(int a, int b)
