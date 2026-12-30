@@ -77,8 +77,10 @@ internal static class ContractRunner
         {
             var watch = Stopwatch.StartNew();
             try { test.Check(Directory.CreateDirectory(Path.Combine(directory, test.Name)).FullName); }
-            catch (Exception wrong)
+            catch (Exception thrown)
             {
+                Exception wrong = thrown;
+                while (wrong is TargetInvocationException { InnerException: { } inner }) wrong = inner;
                 // This line comes first, so it's there even if asking for the reason goes wrong.
                 Console.Error.WriteLine($"FAIL {test.Name}: {wrong}");
                 failed.Add((test.Name, Why(wrong)));
@@ -102,7 +104,6 @@ internal static class ContractRunner
     private static string Why(Exception wrong)
     {
         if (wrong is AggregateException several) wrong = several.Flatten().InnerExceptions[0];
-        while (wrong is TargetInvocationException { InnerException: { } inner }) wrong = inner;
         string said = $"{wrong.GetType().Name}: {wrong.Message.ReplaceLineEndings(" ")}";
         return said.Length <= 400 ? said : said[..400] + "…";
     }

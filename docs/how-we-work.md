@@ -26,7 +26,7 @@ For everybody who builds or reviews in this repository. It keeps the way to a me
 | --- | --- |
 | The test for what you're working on | on your computer: `dotnet run --project tests/HostContract -c Release -- only OwnContract`, with the names of one or more tests |
 | All suites, before a merge | on GitHub: the workflow **Verify Candidate**, on the exact commit ([how it works](verifier.md)) |
-| Planted mistakes and thousands of random stories | on GitHub: the workflow **Heavy tests**, spread over many computers |
+| Planted mistakes and thousands of random stories | on GitHub: the workflow **Heavy tests**, spread over many computers. It can only be started once it's on `main` as well |
 
 **Planted mistakes** are a list in `tests/mistakes`, one file for each feature:
 

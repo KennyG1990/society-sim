@@ -23,10 +23,12 @@ WORKFLOW_CORE_SHA256 = "6f4f2064f524e55f0c59cfe514fec42ffbee69a41f204b8885dddb33
 TRUSTED_META_KEYS = ("repository", "sha", "runId", "runAttempt", "workflowRef")
 # As many suites at the same time as there are processors, and at most four. The longest ones start first, so that none of them is left alone at the end.
 SUITES_AT_ONCE = max(1, min(4, os.cpu_count() or 1))
-LONG_SUITES = {
-    "py:check_planner_forks", "py:check_procurement", "py:check_instruction", "py:check_cooperation", "py:check_directions", "py:check_handoff", "py:check_agreements",
+# From the longest one down. None of the others takes more than about 25 seconds.
+LONG_SUITES = [
+    "py:check_planner_forks", "py:check_procurement", "py:check_instruction", "py:check_handoff", "py:check_directions", "py:check_cooperation", "py:check_agreements",
     "py:check_workshops", "py:check_autonomy", "py:check_social", "py:check_skills_crews", "py:check_commitments", "py:check_mandates", "py:check_long_world",
-}
+    "py:check_stationary", "py:check_routes", "py:check_help", "py:check_projects", "py:check_settlement",
+]
 SENSITIVE_ENV_VARS = {
     "SOCIETYSIM_VERIFIER_KEY",
     "GITHUB_TOKEN",
@@ -431,16 +433,8 @@ def _discover_suite_commands(
     return commands
 
 
-def _suite_batches(
-    suite_commands: list[tuple[str, list[str], str, int | None]],
-) -> list[list[tuple[str, list[str], str, int | None]]]:
-    """One batch per suite, longest first. Suites that build a project of their own against the sources share one batch, so no two builds write to the same folders."""
-    building, single = [], []
-    for suite in suite_commands:
-        script = next(Path(part) for part in suite[1] if part.endswith(".py"))
-        (building if '"build"' in script.read_text(encoding="utf-8") else single).append(suite)
-    single.sort(key=lambda suite: suite[0] not in LONG_SUITES)
-    return [[suite] for suite in single if suite[0] in LONG_SUITES] + ([building] if building else []) + [[suite] for suite in single if suite[0] not in LONG_SUITES]
+def _longest_first(suite_commands: list[tuple[str, list[str], str, int | None]]) -> list[tuple[str, list[str], str, int | None]]:
+    return sorted(suite_commands, key=lambda suite: LONG_SUITES.index(suite[0]) if suite[0] in LONG_SUITES else len(LONG_SUITES))
 
 
 def run_verification(
@@ -538,7 +532,8 @@ def run_verification(
             if rc != 0:
                 entry["tail"] = tail
                 overall_ok = False
-                print(tail, file=sys.stderr, flush=True)
+                if not suite_id.startswith("py:check_"):
+                    print(tail, file=sys.stderr, flush=True)
             suites[suite_id] = entry
 
         rc, elapsed, tail = _run_cmd(
@@ -550,18 +545,17 @@ def run_verification(
         print(f"[{'PASS' if rc == 0 else 'FAIL'}] csharp:HostContract ({elapsed:.2f}s)", flush=True)
         record("csharp:HostContract", rc, elapsed, tail)
 
-        def run_suites(batch: list[tuple[str, list[str], str, int | None]]) -> list[tuple[str, int, float, str]]:
-            done = []
-            for suite_id, cmd, prior_mode, min_timeout in batch:
-                suite_timeout = max(timeout_seconds, min_timeout) if min_timeout else timeout_seconds
-                rc, elapsed, tail = _run_cmd(cmd, repo_root, suite_timeout, child_env)
-                print(f"[{'PASS' if rc == 0 else 'FAIL'}] {suite_id} ({elapsed:.2f}s, prior={prior_mode})", flush=True)
-                done.append((suite_id, rc, elapsed, tail))
-            return done
+        def run_suite(suite: tuple[str, list[str], str, int | None]) -> tuple[str, int, float, str]:
+            suite_id, cmd, prior_mode, min_timeout = suite
+            suite_timeout = max(timeout_seconds, min_timeout) if min_timeout else timeout_seconds
+            rc, elapsed, tail = _run_cmd(cmd, repo_root, suite_timeout, child_env)
+            # The reason comes in one piece with the name, because others run at the same time.
+            print(f"[{'PASS' if rc == 0 else 'FAIL'}] {suite_id} ({elapsed:.2f}s, prior={prior_mode})" + (f"\n{tail}" if rc != 0 else ""), flush=True)
+            return suite_id, rc, elapsed, tail
 
         # Every suite has its own temporary folder, so several run at the same time. The receipt lists them in the same order as before.
         with ThreadPoolExecutor(max_workers=SUITES_AT_ONCE) as pool:
-            finished = {suite[0]: suite for batch in pool.map(run_suites, _suite_batches(suite_commands)) for suite in batch}
+            finished = {suite[0]: suite for suite in pool.map(run_suite, _longest_first(suite_commands))}
         for suite_id, _, prior_mode, _ in suite_commands:
             _, rc, elapsed, tail = finished[suite_id]
             record(suite_id, rc, elapsed, tail, priorArchiveMode=prior_mode)

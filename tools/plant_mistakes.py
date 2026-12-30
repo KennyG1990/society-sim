@@ -2,13 +2,13 @@
 
 A mistake that no test notices shows what isn't tested. The list is a JSON file:
 
-    {"tests": ["OwnEyesContract"],
-     "mistakes": [{"name": "taste 20", "file": "Hosting/Outlook.cs", "old": "Taste = 15", "new": "Taste = 20"}]}
+    {"tests": ["NeedDeltasContract"],
+     "mistakes": [{"name": "nobody gets hungry", "file": "Hosting/Behavior.cs", "old": "if (decay <= 0) return", "new": "if (decay >= 0) return"}]}
 
 `file` lies under src/SocietySim, and `old` has to be in it exactly once. The engine is built once. Each mistake after
 that only needs the compiler, with one other file, so it takes a few seconds and not a whole build.
 
-    python tools/plant_mistakes.py tests/mistakes/own-eyes.json [--part 1/10] [--at-once 2] [--only "taste 20"]
+    python tools/plant_mistakes.py tests/mistakes/need-levels.json [--part 1/10] [--at-once 2] [--only "nobody gets hungry"]
 """
 from __future__ import annotations
 
@@ -40,16 +40,22 @@ def text(path):
 def compiler(folder):
     """Builds the engine once and returns how the compiler was called for it."""
     built = run(["dotnet", "build", ENGINE, "-c", "Release", "-nologo", "-v", "d", "--no-incremental", "-o", folder / "engine", "-p:UseSharedCompilation=false"], cwd=ROOT)
-    line = next((part.strip() for part in built.stdout.splitlines() if re.search(r"csc\.(dll|exe)", part) and "/out:" in part), None)
-    if built.returncode or line is None:
-        raise RuntimeError("The engine doesn't build:\n" + "\n".join(part for part in built.stdout.splitlines() if " error " in part)[-2000:])
-    words = [word.replace('"', "") for word in re.findall(r'(?:[^\s"]|"[^"]*")+', line)]
-    first = next(i for i, word in enumerate(words) if word.startswith("/noconfig"))
-    # The path in front can have a blank in it and isn't always in quotes.
-    single = re.search(r'([A-Za-z]:\\[^"]*?csc\.exe)', line)
-    start = [single[1]] if single else ["dotnet", re.findall(r'((?:[A-Za-z]:\\|/)[^"]*?csc\.dll)', line)[-1].split("dotnet.exe ")[-1].split("/dotnet ")[-1]]
+    if built.returncode:
+        sys.exit("The engine doesn't build:\n" + "\n".join(part for part in built.stdout.splitlines() if " error " in part)[-2000:])
+    line = next((part.strip() for part in built.stdout.splitlines() if re.search(r'csc(\.dll|\.exe)?"? /noconfig ', part)), None)
+    if line is None:
+        sys.exit("The build doesn't say how it calls the compiler.")
+    start, arguments = compiler_call(line)
     skip = ("/noconfig", "/analyzer:", "/analyzerconfig:", "/refout:", "/generatedfilesout", "/warnaserror", "/embed:")
-    return start, [word for word in words[first:] if not word.startswith(skip)]
+    return start, [word for word in arguments if not word.startswith(skip)]
+
+
+def compiler_call(line):
+    """What starts the compiler, and its arguments. It's a program of its own (csc.exe, or csc on Linux) or a library for dotnet, and its path can have a blank in it without being in quotes."""
+    before, after = line.split("/noconfig ", 1)
+    before = before.strip()
+    library = re.search(r'(?:exec\s+|dotnet(?:\.exe)?"?\s+)"?([^"]*csc\.dll)"?$', before)
+    return ["dotnet", library[1]] if library else [before.strip('"')], [word.replace('"', "") for word in re.findall(r'(?:[^\s"]|"[^"]*")+', after)]
 
 
 def main():
@@ -65,8 +71,14 @@ def main():
     stale = [m["name"] for m in mistakes if text(ENGINE / m["file"]).count(m["old"]) != 1]
     if stale:
         sys.exit("Not in the code exactly once any more: " + ", ".join(stale))
+    if options.only and len(mistakes) != len(set(options.only)):
+        sys.exit("There's no mistake called " + ", ".join(sorted(set(options.only) - {m["name"] for m in mistakes})) + ".")
     part, parts = map(int, options.part.split("/"))
+    if not 1 <= part <= parts:
+        sys.exit(f"There's no part {part} of {parts}.")
     mistakes = mistakes[part - 1::parts]
+    if not mistakes:
+        sys.exit("There's nothing to plant.")
     with TemporaryDirectory() as temporary:
         folder = Path(temporary)
         start, arguments = compiler(folder)
@@ -80,10 +92,10 @@ def main():
             here = folder / str(number)
             shutil.copytree(release, here / "test")
             if mistake:
-                source = here / Path(mistake["file"]).name
+                original, source = (ENGINE / mistake["file"]).resolve(), here / Path(mistake["file"]).name
                 source.write_text(text(ENGINE / mistake["file"]).replace(mistake["old"], mistake["new"]), encoding="utf-8")
                 changed = [f"/out:{here / 'SocietySim.dll'}" if word.startswith("/out:") else f"/pdb:{here / 'SocietySim.pdb'}" if word.startswith("/pdb:") else
-                           str(source) if word.replace("\\", "/").endswith(mistake["file"]) else word for word in arguments]
+                           str(source) if (ENGINE / word).resolve() == original else word for word in arguments]
                 assert str(source) in changed, f"{mistake['file']} isn't among the compiled files."
                 response = here / "all.rsp"
                 response.write_text("\n".join(f'"{word}"' if " " in word else word for word in changed), encoding="utf-8")

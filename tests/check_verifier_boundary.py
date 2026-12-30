@@ -349,13 +349,10 @@ def run_boundary_checks(starter_path: Path | None, starter_sha256: str | None) -
         rc_mal, out_mal = _cli_verify(malformed, active_sha, active_starter, True)
         assert rc_mal == 2 and not out_mal["accepted"] and out_mal["errors"] == ["ERR_MALFORMED_RECEIPT"], (rc_mal, out_mal)
 
-    # Several suites run at the same time, but each of them exactly once, and never two that build against the sources.
+    # Several suites run at the same time, but each of them exactly once, and the longest ones start first.
     suites = vc._discover_suite_commands(vc.ROOT, Path("starter.zip"), "0" * 64, "dotnet")
-    batches = vc._suite_batches(suites)
-    assert sorted(s[0] for batch in batches for s in batch) == sorted(s[0] for s in suites) and vc.LONG_SUITES <= {s[0] for s in suites}
-    builds = [i for i, batch in enumerate(batches) for s in batch if any(p.endswith(".py") and '"build"' in Path(p).read_text(encoding="utf-8") for p in s[1])]
-    assert len(builds) > 1 and len(set(builds)) == 1, "Suites that build share one batch."
-    assert {s[0] for batch in batches[:len(vc.LONG_SUITES)] for s in batch} >= {i for i in vc.LONG_SUITES if i not in {s[0] for s in batches[builds[0]]}}, "The longest ones start first."
+    order = [suite[0] for suite in vc._longest_first(suites)]
+    assert sorted(order) == sorted(suite[0] for suite in suites) and order[:len(vc.LONG_SUITES)] == vc.LONG_SUITES, order
 
     print("PASS verifier boundary: positive control, altered expected answer, stale starter digest, missing trust anchor, forged actor/signature, dirty tree, failed/omitted suite and malformed receipt all enforced")
 

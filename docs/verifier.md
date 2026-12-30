@@ -22,7 +22,7 @@ This repository separates **builder execution** (local runs, exploratory edits, 
 
 ## Suites that run at the same time
 
-The Python suites run up to four at a time, the longest first, each in a temporary folder of its own. Those that build a project against the sources run one after the other. All of them have to pass, and the receipt lists them in the same order as if they had run one by one. So a new suite must not write into the folders of the repository, and a time limit in it has to leave room for a busy computer. If it takes longer than 20 seconds, add it to `LONG_SUITES` in `tools/verify_candidate.py`.
+The Python suites run up to four at a time, the longest first, each in a temporary folder of its own. All of them have to pass, and the receipt lists them in the same order as if they had run one by one. So a new suite must not write into the folders of the repository, and a time limit in it has to leave room for a busy computer. If it takes longer than about 25 seconds, add it to `LONG_SUITES` in `tools/verify_candidate.py`. If a suite fails, what it said comes right after its name in the log.
 
 ## Scope Transparency (`environmentScope`)
 
