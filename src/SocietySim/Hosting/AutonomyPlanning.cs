@@ -37,6 +37,8 @@ internal sealed partial class Behavior
             var supply = targets[id];
             return new SeenTarget(id, supply.Last.ResourceId, EffectiveTargetUnits(id, supply, tick) - supply.Reserved);
         }).ToArray();
+        var old = mind.Sightings.FirstOrDefault(s => s.SiteId == mind.Place && tick - s.Tick < World.Retention);
+        mind = Notice(mind, old, seen);
         var current = new Sighting(mind.Place, tick, exits, seen)
         {
             Sheltered = site.Sheltered == true ? true : null,
@@ -49,7 +51,7 @@ internal sealed partial class Behavior
         };
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
         if (CurrentMapRevision > 0 || passages.Count > 0)
-            current=ObserveMap(mind.Profile.ActorId,current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention),retained);
+            current=ObserveMap(mind.Profile.ActorId,current,site,old,retained);
         var updated = CheckDirections(KeepRoads(mind) with { Sightings = [.. retained, current] },current);
         if (discretionaryActors.Count > 0) updated = UpdateSeenPeers(updated);
         return updated;
@@ -332,7 +334,7 @@ internal sealed partial class Behavior
 
     private Dictionary<string, Sighting> BuildPlanningKnown(Mind mind)
     {
-        var known = mind.Sightings.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
+        var known = mind.Sightings.ToDictionary(s => s.SiteId, s => AsTheyExpect(mind, s), StringComparer.Ordinal);
         if (mind.LastResult is { Kind: "blocked", Step: { } blocked } last && last.Tick == tick &&
             known.TryGetValue(mind.Place, out var here))
         {
@@ -383,7 +385,7 @@ internal sealed partial class Behavior
         Turn? first = null;
         foreach (var r in routes)
         {
-            if (known.ContainsKey(r.Place)) continue;
+            if (!WorthALook(mind, known, r.Place, need)) continue;
             var turn = TurnOf(r, since ?? tick, places, othersTurn, society?.Avoid(id, r.Place, tick) == true);
             if (first is { } other && !turn.Before(other) || Open(r) is not { } way) continue;
             best = way;
@@ -397,13 +399,13 @@ internal sealed partial class Behavior
         {
             // They go on to where they've set off for. What's about as near is something else at every step, so they could turn around each time and never get anywhere.
             // But not if it's become much farther than they thought, because a road is closed or it burns there.
-            if (mind.Lookout?.Toward is { } aim && routes.Find(r => r.Place == aim) is { } on && !known.ContainsKey(aim) &&
+            if (mind.Lookout?.Toward is { } aim && routes.Find(r => r.Place == aim) is { } on && WorthALook(mind, known, aim, need) &&
                 !TurnOf(on, since ?? tick, places, othersTurn, society?.Avoid(id, aim, tick) == true).Later && Open(on) is { Danger: 0 } further && AboutAsFar(further.Distance, mind.Lookout.Way ?? further.Distance)) return further;
             int most = -1;
             foreach (var r in routes)
             {
                 int draws = Own("looks", id, r.Place, 1_000);
-                if (draws <= most || known.ContainsKey(r.Place)) continue;
+                if (draws <= most || !WorthALook(mind, known, r.Place, need)) continue;
                 var turn = TurnOf(r, since ?? tick, places, othersTurn, society?.Avoid(id, r.Place, tick) == true);
                 if (!turn.Later && AboutAsFar(turn.Way, near.Way) && Open(r) is { Danger: 0 } way) (most, best) = (draws, way);
             }

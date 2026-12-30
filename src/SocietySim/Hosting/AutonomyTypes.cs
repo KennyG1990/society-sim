@@ -52,7 +52,11 @@ public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarg
     public Dictionary<string, int>? Attributes { get; init; }
     public SiteRelation[]? Relations { get; init; }
 }
-public sealed record SeenTarget(string TargetId, string ResourceId, int Available);
+public sealed record SeenTarget(string TargetId, string ResourceId, int Available)
+{
+    /// <summary>Since when there's been too little of it to do anything with it, as far as they know. Null if there was enough.</summary>
+    public long? Since { get; init; }
+}
 public sealed record Experience(string ActionId, int Version, string TargetId, int Wins, int Losses)
 {
     /// <summary>When they learned of the last result that counted, if that was a failure and the record shows no success. An old success can drop out of it. A test that narrows down how something is done isn't a failure.</summary>
@@ -166,6 +170,8 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public Lookout? Lookout { get; init; }
     /// <summary>What they've found out about what things do for them.</summary>
     public FoundOut[]? Findings { get; init; }
+    /// <summary>What they've seen come back after it was gone. The latest last.</summary>
+    public Comeback[]? Comebacks { get; init; }
     /// <summary>Where they waited to go on with their order, while they're away from there.</summary>
     public WaitingPlace? WaitsAt { get; init; }
     /// <summary>Where they had looked for shelter before they did something else. The storm still goes on.</summary>
