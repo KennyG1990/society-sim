@@ -1,0 +1,19 @@
+{
+  "tests": ["PlacePlansContract", "OpenLandContract"],
+  "mistakes": [
+    {"name": "every plan is perfect", "file": "Hosting/PlacePlan.cs", "old": "            if (world.Judges) Loosen(all);\n", "new": ""},
+    {"name": "exact plans aren't exact", "file": "Hosting/PlacePlan.cs", "old": "if (world.Judges) Loosen(all);", "new": "Loosen(all);"},
+    {"name": "any spot will do", "file": "Hosting/PlacePlan.cs", "old": "Open(s) && score[s] >= least)", "new": "Open(s))"},
+    {"name": "they put up with far worse spots", "file": "Hosting/PlacePlan.cs", "old": "LooseShare = 12;", "new": "LooseShare = 70;"},
+    {"name": "hardly anything is good enough", "file": "Hosting/PlacePlan.cs", "old": "LooseShare = 12;", "new": "LooseShare = 0;"},
+    {"name": "measured by the worst spot", "file": "Hosting/PlacePlan.cs", "old": "free[free.Length / 2]", "new": "free[0]"},
+    {"name": "anywhere, not only a few steps away", "file": "Hosting/PlacePlan.cs", "old": "return ways[before].Select(w => w.Other).Where(s => s < spots.Length).Append(before)", "new": "return Enumerable.Range(0, spots.Length)"},
+    {"name": "everything has to move", "file": "Hosting/PlacePlan.cs", "old": "Where(s => s < spots.Length).Append(before).Where(", "new": "Where(s => s < spots.Length).Where("},
+    {"name": "only the first founder has a say", "file": "Hosting/PlacePlan.cs", "old": "who[thing % who.Length]", "new": "who[0]"},
+    {"name": "to their taste, against a limit", "file": "Hosting/PlacePlan.cs", "old": "fits[kinds[thing]][s] && broken[s] == 0;", "new": "fits[kinds[thing]][s];"},
+    {"name": "to their taste, too close to something", "file": "Hosting/PlacePlan.cs", "old": "s == before || holds[s] < 0 && blocked[s] == 0 && fits", "new": "s == before || holds[s] < 0 && fits"},
+    {"name": "to their taste, where it can't stand", "file": "Hosting/PlacePlan.cs", "old": "&& fits[kinds[thing]][s] && broken[s] == 0;", "new": "&& broken[s] == 0;"},
+    {"name": "to their taste, where something stands", "file": "Hosting/PlacePlan.cs", "old": "s == before || holds[s] < 0 && blocked", "new": "s == before || blocked"},
+    {"name": "loosening breaks what others need", "file": "Hosting/PlacePlan.cs", "old": "Settle(t, Take(t), whole: true, toTaste: true)", "new": "Settle(t, Take(t), whole: false, toTaste: true)"}
+  ]
+}
