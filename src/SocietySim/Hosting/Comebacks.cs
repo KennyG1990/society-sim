@@ -1,52 +1,88 @@
 namespace SocietySim.Hosting;
 
-/// <summary>What somebody has noticed about a kind of thing that wasn't there any more and then was again.</summary>
+/// <summary>Something that's been missing at a place since before they looked there last: a target with too little left to do anything with it, or a way that's closed.</summary>
+/// <param name="Since">When they noticed it first.</param>
+public sealed record Missing(long Since)
+{
+    public string? TargetId { get; init; }
+    public string? To { get; init; }
+}
+
+/// <summary>What somebody has noticed about a kind of thing that was gone and then was there again.</summary>
+/// <param name="ResourceId">Null if it's about ways that were closed.</param>
 /// <param name="Within">How long that took at most.</param>
 /// <param name="Units">How much of it was there then.</param>
 /// <param name="At">When they noticed it last.</param>
-public sealed record Comeback(string ResourceId, long Within, int Units, long At);
+public sealed record Comeback(string? ResourceId, long Within, int Units, long At);
 
-// What somebody remembers is how it was when they looked. Whether it still is, they can only wonder, or know from experience.
+// What somebody remembers is how it was when they looked. Whether it still is, they can only wonder, or know from experience. It's the same for everything that can be gone and come back.
 internal sealed partial class Behavior
 {
     internal const int MostComebacks = 64;
 
-    // Enough for anything that somebody could do with it.
-    private bool Enough(SeenTarget seen) => !byResource.TryGetValue(seen.ResourceId, out var rules) || rules.Count == 0 || rules.Exists(r => r.Units <= seen.Available);
+    private readonly record struct Absence(string? Target, string? To, string? Kind, long Since);
 
-    // They compare what they see with what they remember of this place.
-    private Mind Notice(Mind mind, Sighting? old, SeenTarget[] seen)
+    // What was missing there when they looked last, and since when as far as they know.
+    private IEnumerable<Absence> WasGone(Sighting seen)
     {
-        for (int i = 0; i < seen.Length; i++)
-        {
-            var now = seen[i];
-            long? since = old?.Targets.FirstOrDefault(t => t.TargetId == now.TargetId && t.ResourceId == now.ResourceId)?.Since;
-            var known = mind.Comebacks?.FirstOrDefault(c => c.ResourceId == now.ResourceId);
-            // If it should have been there again by now, somebody else must have taken it.
-            if (!Enough(now)) seen[i] = now with { Since = since is { } gone && !(tick - gone >= known?.Within) ? gone : tick };
-            else if (since is { } was)
-                mind = mind with { Comebacks = [.. (mind.Comebacks ?? []).Where(c => c != known).TakeLast(MostComebacks - 1), new(now.ResourceId, Math.Max(1, Math.Min(known?.Within ?? long.MaxValue, tick - was)), now.Available, tick)] };
-        }
-        return mind;
+        long Since(string? target, string? to) => seen.Missing?.FirstOrDefault(m => m.TargetId == target && m.To == to)?.Since ?? seen.Tick;
+        foreach (var t in seen.Targets)
+            if (!Enough(t)) yield return new(t.TargetId, null, t.ResourceId, Since(t.TargetId, null));
+        foreach (string to in seen.Closed ?? []) yield return new(null, to, null, Since(null, to));
     }
 
-    // Once as much time has passed as it took to come back before, they count on it.
-    private Sighting AsTheyExpect(Mind mind, Sighting seen) => mind.Comebacks == null || seen.SiteId == mind.Place || !Array.Exists(seen.Targets, t => t.Since != null) ? seen : seen with
-    {
-        Targets = [.. seen.Targets.Select(t => t.Since is { } since && mind.Comebacks.FirstOrDefault(c => c.ResourceId == t.ResourceId) is { } back && tick - since >= back.Within ? t with { Available = Math.Max(t.Available, back.Units) } : t)]
-    };
+    // Enough for anything that somebody could do with it.
+    private bool Enough(SeenTarget seen) => !byResource.TryGetValue(seen.ResourceId, out var rules) || rules.Count == 0 || rules.Exists(r => r.Units <= seen.Available);
+    private static Comeback? Back(Mind mind, string? kind) => mind.Comebacks?.FirstOrDefault(c => c.ResourceId == kind);
 
-    // They've never been there. Or something was missing there that would help, and they've never seen anything like it come back. It had been missing for a while when they looked last. After as long again they wonder whether it still is.
-    private bool WorthALook(Mind mind, Dictionary<string, Sighting> known, string place, string? need) => !known.TryGetValue(place, out var seen) || place != mind.Place && tick > seen.Tick &&
-        Array.Exists(seen.Targets, t => t.Since is { } since && tick - seen.Tick >= seen.Tick - since && mind.Comebacks?.Any(c => c.ResourceId == t.ResourceId) != true && Helps(mind, t, need));
+    // They compare what they see with what they remember of this place.
+    private (Mind, Sighting) Compare(Mind mind, Sighting? old, Sighting now)
+    {
+        if (old == null) return (mind, now);
+        var still = new List<Missing>();
+        foreach (var was in WasGone(old))
+        {
+            if (was.Since == tick) continue;
+            var target = was.Target == null ? null : now.Targets.FirstOrDefault(t => t.TargetId == was.Target && t.ResourceId == was.Kind);
+            if (was.To == null ? target != null && !Enough(target) : now.Closed?.Contains(was.To) == true) still.Add(new(was.Since) { TargetId = was.Target, To = was.To });
+            else if (was.To == null ? target != null : now.Exits.Contains(was.To))
+                mind = mind with { Comebacks = [.. (mind.Comebacks ?? []).Where(c => c.ResourceId != was.Kind).TakeLast(MostComebacks - 1), new(was.Kind, Math.Min(Back(mind, was.Kind)?.Within ?? long.MaxValue, tick - was.Since), target?.Available ?? 1, tick)] };
+        }
+        return (mind, still.Count == 0 ? now : now with { Missing = [.. still] });
+    }
+
+    // Once as much time has passed as it took to come back before, they count on it. If it wasn't there then either, they give it as long again as it's been gone.
+    private Sighting AsTheyExpect(Mind mind, Sighting seen)
+    {
+        if (mind.Comebacks == null || seen.SiteId == mind.Place) return seen;
+        foreach (var gone in WasGone(seen).ToArray())
+        {
+            if (Back(mind, gone.Kind) is not { } back || tick - gone.Since < back.Within || seen.Tick - gone.Since >= back.Within && tick - seen.Tick < seen.Tick - gone.Since) continue;
+            seen = gone.To != null ? seen with { Exits = [.. seen.Exits, gone.To], Closed = [.. seen.Closed!.Where(to => to != gone.To)] }
+                : seen with { Targets = [.. seen.Targets.Select(t => t.TargetId == gone.Target ? t with { Available = Math.Max(t.Available, back.Units) } : t)] };
+        }
+        return seen;
+    }
+
+    // They've never been there. Or something was missing there, and they wonder whether it still is. If they know how long such a thing takes to come back, they give it that long. Otherwise as long again as it had been missing when they looked last,
+    // so they go back less and less often to what never comes back.
+    private bool WorthALook(Mind mind, List<Route> routes, Dictionary<string, Sighting> known, string place, string? need) => !known.TryGetValue(place, out var seen) || place != mind.Place && tick > seen.Tick &&
+        WasGone(seen).Any(gone => tick - seen.Tick >= (Back(mind, gone.Kind)?.Within ?? seen.Tick - gone.Since) && (gone.To == null ? Helps(mind, gone.Kind!, need) : !routes.Exists(r => r.Place == gone.To)));
+
+    private bool Helps(Mind mind, string resource, string? need) => byResource.TryGetValue(resource, out var rules) && actors.TryGetValue(mind.Profile.ActorId, out var actor) &&
+        rules.Exists(r => r.Discretionary != true && AsTheySeeIt(mind, actor, r).Effects.Any(e => e.Delta > 0 && (need == null || e.NeedId == need)));
+
+    private static void ValidateMissing(Sighting seen)
+    {
+        if (seen.Missing is not { } all) return;
+        Require(all.Length > 0 && all.All(m => m != null && m.Since >= 0 && m.Since < seen.Tick && (m.TargetId == null ? m.To != null && seen.Closed?.Contains(m.To) == true : m.To == null && seen.Targets.Any(t => t.TargetId == m.TargetId))) &&
+            all.DistinctBy(m => (m.TargetId, m.To)).Count() == all.Length, "Invalid memory of what was missing.");
+    }
 
     private void ValidateComebacks(Mind mind)
     {
         if (mind.Comebacks is not { } all) return;
-        Require(all.Length is > 0 and <= MostComebacks && all.All(c => c is { ResourceId: not null, Within: > 0, Units: > 0 } && resources.ContainsKey(c.ResourceId) && c.At >= c.Within && c.At <= tick) &&
+        Require(all.Length is > 0 and <= MostComebacks && all.All(c => c is { Within: > 0, Units: > 0 } && (c.ResourceId == null ? c.Units == 1 : resources.ContainsKey(c.ResourceId)) && c.At >= c.Within && c.At <= tick) &&
             all.DistinctBy(c => c.ResourceId, StringComparer.Ordinal).Count() == all.Length && all.Zip(all.Skip(1)).All(p => p.First.At <= p.Second.At), "Invalid memory of what came back.");
     }
-
-    private bool Helps(Mind mind, SeenTarget seen, string? need) => byResource.TryGetValue(seen.ResourceId, out var rules) && actors.TryGetValue(mind.Profile.ActorId, out var actor) &&
-        rules.Exists(r => r.Discretionary != true && AsTheySeeIt(mind, actor, r).Effects.Any(e => e.Delta > 0 && (need == null || e.NeedId == need)));
 }

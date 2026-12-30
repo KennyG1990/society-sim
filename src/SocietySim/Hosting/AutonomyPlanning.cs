@@ -38,7 +38,6 @@ internal sealed partial class Behavior
             return new SeenTarget(id, supply.Last.ResourceId, EffectiveTargetUnits(id, supply, tick) - supply.Reserved);
         }).ToArray();
         var old = mind.Sightings.FirstOrDefault(s => s.SiteId == mind.Place && tick - s.Tick < World.Retention);
-        mind = Notice(mind, old, seen);
         var current = new Sighting(mind.Place, tick, exits, seen)
         {
             Sheltered = site.Sheltered == true ? true : null,
@@ -50,8 +49,9 @@ internal sealed partial class Behavior
                 : [.. Map.ExitsAmong(site.SiteId, bound).Where(to => HiddenFrom(mind.Profile.ActorId, site.SiteId, to)).Order(StringComparer.Ordinal)]
         };
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
-        if (CurrentMapRevision > 0 || passages.Count > 0)
+        if (CurrentMapRevision > 0 || passages.Count > 0 || RegionTransitBlocked != null)
             current=ObserveMap(mind.Profile.ActorId,current,site,old,retained);
+        (mind, current) = Compare(mind, old, current);
         var updated = CheckDirections(KeepRoads(mind) with { Sightings = [.. retained, current] },current);
         if (discretionaryActors.Count > 0) updated = UpdateSeenPeers(updated);
         return updated;
@@ -385,7 +385,7 @@ internal sealed partial class Behavior
         Turn? first = null;
         foreach (var r in routes)
         {
-            if (!WorthALook(mind, known, r.Place, need)) continue;
+            if (!WorthALook(mind, routes, known, r.Place, need)) continue;
             var turn = TurnOf(r, since ?? tick, places, othersTurn, society?.Avoid(id, r.Place, tick) == true);
             if (first is { } other && !turn.Before(other) || Open(r) is not { } way) continue;
             best = way;
@@ -399,13 +399,13 @@ internal sealed partial class Behavior
         {
             // They go on to where they've set off for. What's about as near is something else at every step, so they could turn around each time and never get anywhere.
             // But not if it's become much farther than they thought, because a road is closed or it burns there.
-            if (mind.Lookout?.Toward is { } aim && routes.Find(r => r.Place == aim) is { } on && WorthALook(mind, known, aim, need) &&
+            if (mind.Lookout?.Toward is { } aim && routes.Find(r => r.Place == aim) is { } on && WorthALook(mind, routes, known, aim, need) &&
                 !TurnOf(on, since ?? tick, places, othersTurn, society?.Avoid(id, aim, tick) == true).Later && Open(on) is { Danger: 0 } further && AboutAsFar(further.Distance, mind.Lookout.Way ?? further.Distance)) return further;
             int most = -1;
             foreach (var r in routes)
             {
                 int draws = Own("looks", id, r.Place, 1_000);
-                if (draws <= most || !WorthALook(mind, known, r.Place, need)) continue;
+                if (draws <= most || !WorthALook(mind, routes, known, r.Place, need)) continue;
                 var turn = TurnOf(r, since ?? tick, places, othersTurn, society?.Avoid(id, r.Place, tick) == true);
                 if (!turn.Later && AboutAsFar(turn.Way, near.Way) && Open(r) is { Danger: 0 } way) (most, best) = (draws, way);
             }

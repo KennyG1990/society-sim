@@ -384,7 +384,7 @@ internal sealed partial class Behavior
     // What a host reads is its own. The engine shares these lists between a site and everybody who has seen it.
     private static Sighting CopySighting(Sighting s) => s with
     {
-        Hidden = null, Exits = [.. s.Exits], Targets = [.. s.Targets], Costs = s.Costs?.ToArray(), Closed = s.Closed?.ToArray(), Removed = s.Removed?.ToArray(),
+        Hidden = null, Exits = [.. s.Exits], Targets = [.. s.Targets], Costs = s.Costs?.ToArray(), Closed = s.Closed?.ToArray(), Removed = s.Removed?.ToArray(), Missing = s.Missing?.ToArray(),
         Tags = s.Tags?.ToArray(), Attributes = s.Attributes == null ? null : new(s.Attributes, StringComparer.Ordinal), Relations = s.Relations?.ToArray()
     };
 

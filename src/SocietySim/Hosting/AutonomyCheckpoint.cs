@@ -391,6 +391,7 @@ internal sealed partial class Behavior
             NormalizeSiteTags(sight.Tags, restoring: true);
             Require(Same(Levels(sight.Attributes, MaxSiteAttributes, MaxPoints, "attributes"), sight.Attributes), "Invalid saved sighting attributes.");
             CheckSeenRelations(sight);
+            ValidateMissing(sight);
             var site = sites[sight.SiteId];
             Require(sight.Exits.Length <= MaxNeighborsPerSite && sight.Targets.Length <= MaxTargetsPerSite,
                 "A saved sighting holds more than a site can have in use.");
@@ -407,7 +408,6 @@ internal sealed partial class Behavior
             foreach (var t in sight.Targets)
             {
                 ArgumentNullException.ThrowIfNull(t);
-                Require(!(t.Since < 0) && !(t.Since > sight.Tick), "Invalid saved sighting.");
                 Require(seen.Add(t.TargetId) && Map.HasTarget(site.SiteId, t.TargetId) &&
                     targets[t.TargetId].Last.ResourceId == t.ResourceId &&
                     t.Available >= 0 && t.Available <= resources[t.ResourceId].Capacity, "Invalid observation.");

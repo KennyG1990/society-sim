@@ -42,6 +42,8 @@ public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarg
     public RouteCost[]? Costs { get; init; }
     public string[]? Closed { get; init; }
     public string[]? Removed { get; init; }
+    /// <summary>What was already missing there when they looked before.</summary>
+    public Missing[]? Missing { get; init; }
     /// <summary>
     /// Ways that a border hid at that moment. The person doesn't know that there's anything, so this is only for judging what the look can say.
     /// It's null if nothing was written down, and empty if nothing was hidden.
@@ -52,11 +54,7 @@ public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarg
     public Dictionary<string, int>? Attributes { get; init; }
     public SiteRelation[]? Relations { get; init; }
 }
-public sealed record SeenTarget(string TargetId, string ResourceId, int Available)
-{
-    /// <summary>Since when there's been too little of it to do anything with it, as far as they know. Null if there was enough.</summary>
-    public long? Since { get; init; }
-}
+public sealed record SeenTarget(string TargetId, string ResourceId, int Available);
 public sealed record Experience(string ActionId, int Version, string TargetId, int Wins, int Losses)
 {
     /// <summary>When they learned of the last result that counted, if that was a failure and the record shows no success. An old success can drop out of it. A test that narrows down how something is done isn't a failure.</summary>
