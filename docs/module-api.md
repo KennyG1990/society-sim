@@ -37,6 +37,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | behavior | [How people choose](judgment.md) | `judgment` in the manifest |
 | behavior | [Creatures that find out what's good for them](finding-out.md) | `learns` in enrollActor, `looks` in defineResource, setInclination |
 | behavior | [Choose a place](place-choices.md) | defineRubric, setCharacter, reportHome, characterStatus, choosePlace, knownRelations |
+| behavior | [Plan several places together](place-plans.md) | planPlaces |
 | behavior | [What a group works toward](group-goals.md) | defineLadder, planCapabilities |
 | behavior | [What a group lacks](group-plans.md) | setGroupPlan, offerProject, reportProject, groupPlanStatus |
 | behavior | [Personal route learning](route-learning.md) | setRouteLearning, routeStatus, elapsed on travel receipts |

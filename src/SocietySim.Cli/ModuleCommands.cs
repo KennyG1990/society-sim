@@ -338,6 +338,7 @@ internal static class ModuleCommands
                 "characterStatus" => session.CharacterStatus(Data<CharacterQuery>(value)),
                 "knownRelations" => session.KnownRelations(Data<RelationQuery>(value)),
                 "choosePlace" => session.ChoosePlace(Data<PlaceQuery>(value)),
+                "planPlaces" => session.PlanPlaces(Data<PlacePlanQuery>(value)),
                 "advanceAutonomy" => session.AdvanceAutonomy(Data<AdvanceRequest>(value)),
                 "respondAutonomy" => session.RespondAutonomy(Data<HostResult>(value)),
                 "reportActionOutcome" => new { applied = session.ReportActionOutcome(Data<DelayedOutcomeReport>(value)) },

@@ -406,7 +406,7 @@ internal sealed partial class Behavior
                 Techniques = [.. actor.Techniques], Experience = [.. actor.Experience], Stays = actor.Stays?.ToArray(), Storm = actor.Storm is { } storm ? storm with { Wind = [.. storm.Wind] } : null,
                 Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(),
                 Comebacks=actor.Comebacks?.ToArray(),
-                Findings=actor.Findings?.Select(f => f with { Effects=[.. f.Effects] }).ToArray(),
+                Findings=actor.Findings?.Select(f => f with { Effects=[.. f.Effects], AtLeast=f.AtLeast?.ToArray(), Like=f.Like?.ToArray() }).ToArray(),
                 Lookout=actor.Lookout is {} looks ? looks with { Needs=[.. looks.Needs], Places=[.. looks.Places] } : null,
                 Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,
                 HelpConcerns=actor.HelpConcerns?.Select(CopyConcernState).ToArray(),

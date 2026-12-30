@@ -19,7 +19,7 @@
   {
    "name": "forgets over a bite where they were going",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": "CameFor(mind) is { } aim ? o.Rule.ActionId == aim : o.Rule.Duration <= most",
+   "old": "aim != null ? o.Rule.ActionId == aim : o.Rule.Duration <= most",
    "new": "o.Rule.Duration <= most"
   },
   {
@@ -139,14 +139,20 @@
   {
    "name": "they leave again without what they've come for",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": "CameFor(mind) is { } aim ? o.Rule.ActionId == aim :",
-   "new": "CameFor(mind) != null ? tick < 0 :"
+   "old": "aim != null ? o.Rule.ActionId == aim :",
+   "new": "aim != null ? tick < 0 :"
   },
   {
    "name": "what they've come for has to be quick",
    "file": "Hosting/AutonomyPlanning.cs",
    "old": "? o.Rule.ActionId == aim :",
    "new": "? o.Rule.ActionId == aim && o.Rule.Duration <= most :"
+  },
+  {
+   "name": "what they came for only counts if the next place is far",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "if ((most > 0 || aim != null) && Search(",
+   "new": "if (most > 0 && Search("
   }
  ]
 }

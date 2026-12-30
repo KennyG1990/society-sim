@@ -4,7 +4,13 @@ namespace SocietySim.Hosting;
 /// <param name="Effects">What it did for them. Empty if they felt nothing.</param>
 /// <param name="Times">How often they've done it.</param>
 /// <param name="At">When they did it last.</param>
-public sealed record FoundOut(string ActionId, int Version, NeedEffect[] Effects, int Times, long At);
+public sealed record FoundOut(string ActionId, int Version, NeedEffect[] Effects, int Times, long At)
+{
+    /// <summary>Needs that were full afterwards each time. It could be good for more than they felt.</summary>
+    public string[]? AtLeast { get; init; }
+    /// <summary>What it was like then: the looks of the thing and the family of the action.</summary>
+    public string[]? Like { get; init; }
+}
 
 // Whoever is enrolled with learns knows what they can do, but not what it does for them. They find out by trying. Until then they hope, by what they like and by how similar things went. That's a different matter from Experience, which only says how often something worked.
 // Everything that plans goes by what they believe. Only what happens in the end goes by the rule of the game.
@@ -18,13 +24,22 @@ internal sealed partial class Behavior
     private bool Learns(string actor) => minds.TryGetValue(actor, out var mind) && mind.Profile.Learns == true;
 
     /// <summary>The action as this person sees it. If it's the rest of one that they've begun, it's their part of it.</summary>
-    private ActionRule AsTheySeeIt(Mind mind, Participant actor, ActionRule rule)
+    private ActionRule AsTheySeeIt(Mind mind, Participant actor, ActionRule rule, HashSet<string>? lacks = null)
     {
         if (mind.Profile.Learns != true) return rule;
-        if (Found(mind, rule.ActionId, rule.Version) is not { } found) return rule with { Effects = Hopes(mind, actor, rule) };
+        if (Found(mind, rule.ActionId, rule.Version) is not { } found) return rule with { Effects = Hopes(mind, actor, rule, lacks) };
         int whole = actions[rule.ActionId].Duration;
-        return rule with { Effects = rule.Duration == whole ? found.Effects : [.. found.Effects.Select(e => e with { Delta = (int)((long)e.Delta * rule.Duration / whole) }).Where(e => e.Delta != 0)] };
+        var effects = rule.Duration == whole ? found.Effects : [.. found.Effects.Select(e => e with { Delta = (int)((long)e.Delta * rule.Duration / whole) }).Where(e => e.Delta != 0)];
+        // They'd have noticed if it had been bad for what was full. So there's nothing to fear, only something to hope for.
+        if (found.AtLeast is { } more)
+            foreach (var hope in Hopes(mind, actor, rule, lacks))
+                if (more.Contains(hope.NeedId) && Math.Max(1, hope.Delta) is var good && good > (effects.FirstOrDefault(e => e.NeedId == hope.NeedId)?.Delta ?? 0)) effects = [.. effects.Where(e => e.NeedId != hope.NeedId), hope with { Delta = good }];
+        return rule with { Effects = effects };
     }
+
+    /// <summary>The action as they see it if they've promised it, or somebody has given it to them. What they don't know about it doesn't keep them from it, but they don't count on anything either.</summary>
+    private ActionRule AsPromised(Mind mind, Participant actor, ActionRule rule) =>
+        mind.Profile.Learns == true && Found(mind, rule.ActionId, rule.Version) == null ? rule with { Effects = [] } : AsTheySeeIt(mind, actor, rule);
 
     // What a thing and what one does with it are like. It's the same for liking something and for expecting something of it.
     private IEnumerable<string> Like(ActionRule rule)
@@ -34,7 +49,7 @@ internal sealed partial class Behavior
     }
 
     // Only what bothers them makes them hope. For each thing that it's like, they go by everything else that's like that: what it did for this need, on average, and what they'd hope for without knowing anything counts once. What they like about it counts in full, however much else there is to it.
-    private NeedEffect[] Hopes(Mind mind, Participant actor, ActionRule rule)
+    private NeedEffect[] Hopes(Mind mind, Participant actor, ActionRule rule, HashSet<string>? lacks)
     {
         string?[] likes = [.. Like(rule).Distinct(StringComparer.Ordinal)];
         if (likes.Length == 0) likes = [null];
@@ -42,20 +57,27 @@ internal sealed partial class Behavior
         foreach (var level in actor.Levels)
         {
             int capacity = needs[level.NeedId].Capacity;
-            if (Level(level, tick) * 100L >= capacity * (long)Bothers(mind.Profile, level.NeedId)) continue;
+            if (Level(level, tick) * 100L >= capacity * (long)Bothers(mind.Profile, level.NeedId) && lacks?.Contains(level.NeedId) != true) continue;
             long sum = 0;
             foreach (string? like in likes)
             {
                 long felt = (long)capacity * (Hope + likes.Length * Affinity(actor.ActorId, like)), times = 1;
                 foreach (var f in mind.Findings ?? [])
-                    if (like == null || Like(actions[f.ActionId]).Contains(like, StringComparer.Ordinal))
-                        (felt, times) = (felt + 100L * (f.Effects.FirstOrDefault(e => e.NeedId == level.NeedId)?.Delta ?? 0), times + 1);
+                {
+                    if (like != null && f.Like?.Contains(like, StringComparer.Ordinal) != true) continue;
+                    int did = f.Effects.FirstOrDefault(e => e.NeedId == level.NeedId)?.Delta ?? 0;
+                    // Whoever had enough of it couldn't notice anything.
+                    if (did > 0 || f.AtLeast?.Contains(level.NeedId) != true) (felt, times) = (felt + 100L * did, times + 1);
+                }
                 sum += felt / times;
             }
             // As long as nothing speaks against it, there's always a little hope. With nothing left, they try even what looks bad.
             int hope = (int)Math.Clamp(sum / likes.Length / 100, -capacity, capacity);
             hopes.Add(new(level.NeedId, hope > 0 ? hope : sum >= 0 || Level(level, tick) == 0 ? 1 : Math.Min(hope, -1)));
         }
+        // With something at 0, they no longer care what else it could cost them. Whatever looks better comes first.
+        if (hopes.Exists(h => h.Delta < 0) && Score(actor, rule with { Effects = [.. hopes] }, tick, 0) <= 0 && hopes.Where(h => Level(actor.Levels.First(l => l.NeedId == h.NeedId), tick) == 0).ToArray() is { Length: > 0 } urgent)
+            return [.. urgent.Select(h => h with { Delta = 1 })];
         return [.. hopes];
     }
 
@@ -73,7 +95,9 @@ internal sealed partial class Behavior
             else if (now == 0) delta = Math.Min(delta, known);
             if (delta != 0) felt.Add(effect with { Delta = delta });
         }
-        return mind with { Findings = [.. (mind.Findings ?? []).Where(f => f != old).TakeLast(MostFindings - 1), new(rule.ActionId, rule.Version, [.. felt], (int)Math.Min(MaxLevel, (old?.Times ?? 0) + 1L), tick)] };
+        // It could be good for whatever was full, only that they couldn't notice it. Once they've done it without that, they know.
+        string[] more = [.. after.Where(l => Level(l, tick) == needs[l.NeedId].Capacity && (old == null || old.AtLeast?.Contains(l.NeedId) == true)).Select(l => l.NeedId)], like = [.. Like(rule).Distinct(StringComparer.Ordinal)];
+        return mind with { Findings = [.. (mind.Findings ?? []).Where(f => f != old).TakeLast(MostFindings - 1), new(rule.ActionId, rule.Version, [.. felt], (int)Math.Min(MaxLevel, (old?.Times ?? 0) + 1L), tick) { AtLeast = more.Length > 0 ? more : null, Like = like.Length > 0 ? like : null }] };
     }
 
     private static Enrollment NormalizeLearning(Enrollment profile, bool restoring)
@@ -100,7 +124,9 @@ internal sealed partial class Behavior
         foreach (var f in all)
             Require(f is { ActionId: not null, Effects: not null, Times: > 0 and <= MaxLevel } && actions.TryGetValue(f.ActionId, out var rule) && f.Version > 0 && f.Version <= rule.Version && f.At >= 0 && f.At <= tick &&
                 f.Effects.All(e => e != null && e.Delta is not 0 and >= -MaxLevel and <= MaxLevel && levels.Any(l => l.NeedId == e.NeedId)) &&
-                f.Effects.DistinctBy(e => e.NeedId, StringComparer.Ordinal).Count() == f.Effects.Length, Wrong);
+                f.Effects.DistinctBy(e => e.NeedId, StringComparer.Ordinal).Count() == f.Effects.Length &&
+                (f.AtLeast == null || f.AtLeast.Length > 0 && f.AtLeast.All(n => levels.Any(l => l.NeedId == n)) && f.AtLeast.Distinct(StringComparer.Ordinal).Count() == f.AtLeast.Length) &&
+                (f.Like == null || f.Like.Length is > 0 and <= MostLooks + 1 && f.Like.All(l => l != null) && f.Like.Distinct(StringComparer.Ordinal).Count() == f.Like.Length), Wrong);
         Require(all.Zip(all.Skip(1)).All(p => p.First.At <= p.Second.At) && all.DistinctBy(f => (f.ActionId, f.Version)).Count() == all.Length, Wrong);
     }
 }

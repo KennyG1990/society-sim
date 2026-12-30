@@ -250,7 +250,7 @@ internal static class SameRoundContract
         // She has been to both long ago, and longer ago to c for the way it takes. With a storm on the way, the 10 ticks to b are as much as 25, and then it's c's turn.
         foreach (bool storm in new[] { false, true })
         {
-            using var later = Town("home-c:30 z-b:9", "home=songs b=water", 100, g =>
+            using var later = Town("home-c:30 z-b:9 far-off:1", "home=songs off=water", 100, g =>
             {
                 g.DefineNeed(new("water", 100, 1)); g.DefineNeed(new("calm", 200, 1));
                 g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)])); g.DefineAction(new("sing", 1, "songs", 2, 1, [new("calm", 200)]));

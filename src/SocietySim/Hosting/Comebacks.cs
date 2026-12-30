@@ -9,11 +9,14 @@ public sealed record Missing(long Since)
 }
 
 /// <summary>What somebody has noticed about a kind of thing that was gone and then was there again.</summary>
-/// <param name="ResourceId">Null if it's about ways that were closed.</param>
 /// <param name="Within">How long that took at most.</param>
 /// <param name="Units">How much of it was there then.</param>
 /// <param name="At">When they noticed it last.</param>
-public sealed record Comeback(string? ResourceId, long Within, int Units, long At);
+public sealed record Comeback(long Within, int Units, long At)
+{
+    /// <summary>Null if it's about ways that were closed.</summary>
+    public string? ResourceId { get; init; }
+}
 
 // What somebody remembers is how it was when they looked. Whether it still is, they can only wonder, or know from experience. It's the same for everything that can be gone and come back.
 internal sealed partial class Behavior
@@ -46,7 +49,7 @@ internal sealed partial class Behavior
             var target = was.Target == null ? null : now.Targets.FirstOrDefault(t => t.TargetId == was.Target && t.ResourceId == was.Kind);
             if (was.To == null ? target != null && !Enough(target) : now.Closed?.Contains(was.To) == true) still.Add(new(was.Since) { TargetId = was.Target, To = was.To });
             else if (was.To == null ? target != null : now.Exits.Contains(was.To))
-                mind = mind with { Comebacks = [.. (mind.Comebacks ?? []).Where(c => c.ResourceId != was.Kind).TakeLast(MostComebacks - 1), new(was.Kind, Math.Min(Back(mind, was.Kind)?.Within ?? long.MaxValue, tick - was.Since), target?.Available ?? 1, tick)] };
+                mind = mind with { Comebacks = [.. (mind.Comebacks ?? []).Where(c => c.ResourceId != was.Kind).TakeLast(MostComebacks - 1), new(Math.Min(Back(mind, was.Kind)?.Within ?? long.MaxValue, tick - was.Since), target?.Available ?? 1, tick) { ResourceId = was.Kind }] };
         }
         return (mind, still.Count == 0 ? now : now with { Missing = [.. still] });
     }
@@ -65,9 +68,9 @@ internal sealed partial class Behavior
     }
 
     // They've never been there. Or something was missing there, and they wonder whether it still is. If they know how long such a thing takes to come back, they give it that long. Otherwise as long again as it had been missing when they looked last,
-    // so they go back less and less often to what never comes back.
-    private bool WorthALook(Mind mind, List<Route> routes, Dictionary<string, Sighting> known, string place, string? need) => !known.TryGetValue(place, out var seen) || place != mind.Place && tick > seen.Tick &&
-        WasGone(seen).Any(gone => tick - seen.Tick >= (Back(mind, gone.Kind)?.Within ?? seen.Tick - gone.Since) && (gone.To == null ? Helps(mind, gone.Kind!, need) : !routes.Exists(r => r.Place == gone.To)));
+    // and at least for as long as the way there and back takes. So they go back less and less often to what never comes back.
+    private bool WorthALook(Mind mind, List<Route> routes, Dictionary<string, Sighting> known, Route way, string? need) => !known.TryGetValue(way.Place, out var seen) || way.Distance > 0 && tick > seen.Tick &&
+        WasGone(seen).Any(gone => tick - seen.Tick >= (Back(mind, gone.Kind)?.Within ?? Math.Max(2L * way.Distance, seen.Tick - gone.Since)) && (gone.To == null ? Helps(mind, gone.Kind!, need) : !routes.Exists(r => r.Place == gone.To)));
 
     private bool Helps(Mind mind, string resource, string? need) => byResource.TryGetValue(resource, out var rules) && actors.TryGetValue(mind.Profile.ActorId, out var actor) &&
         rules.Exists(r => r.Discretionary != true && AsTheySeeIt(mind, actor, r).Effects.Any(e => e.Delta > 0 && (need == null || e.NeedId == need)));
