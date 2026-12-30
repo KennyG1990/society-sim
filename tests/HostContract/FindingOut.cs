@@ -8,7 +8,7 @@ internal static class FindingOutContract
 {
     internal static void Check(string directory)
     {
-        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, WhatTheSecondStepIsFor, DoesNothing, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
             () => SameLife(directory), () => WithoutIt(directory), () => BrokenSaves(directory));
         Console.WriteLine("PASS: #770 whoever learns finds out what things do for them");
     }
@@ -224,6 +224,38 @@ internal static class FindingOutContract
         Require(seen > 5, $"Only {seen} of 12 graze again.");
     }
 
+    // Digging is fun, too, but they've only dug when they'd had all the fun they wanted, so they don't know that. Now they're too weak for it and would have to rest first. That's a plan for food and strength.
+    // So on the way there they still take what's fun right here, or look for it next door.
+    private static void WhatTheSecondStepIsFor()
+    {
+        foreach (bool crumbs in new[] { true, false })
+        {
+            using var game = EngineSession.Connect(World() with { Judgment = "exact" }); foreach (var (need, weight) in new[] { ("food", 1), ("strength", 1), ("fun", 3) }) game.DefineNeed(new(need, 100, 0, weight));
+            foreach (var (what, does) in new (string, NeedEffect[])[] { ("rest", [new("strength", 40)]), ("dig", [Food(60), new("fun", 50), new("strength", -30)]), ("toy", [new("fun", 5)]) }) { game.DefineResource(new(what, 1_000)); game.DefineAction(new(what, 1, what, 1, 1, does) { Family = "to-" + what }); game.SupplyTarget(new(what, what, 900, 1)); }
+            game.SetupAutonomy(new([new("field", ["here"], ["dig", "rest"]), new("here", ["field", "lane"], crumbs ? ["toy"] : []), new("lane", ["here"], [])], Retention: 5_000)); game.ReviseHabitat(new(1, "connect", "field", "here", 6)); game.ReviseHabitat(new(2, "connect", "here", "field", 6));
+            game.BindActor(new("wing", "wing", "creature")); foreach (string need in new[] { "food", "strength", "fun" }) game.AddNeed(new("wing", need, need == "fun" && crumbs ? 40 : 100)); game.EnrollActor(new("wing", "here", 50) { Learns = true }); int reports = 0; long t = 3;
+            void Now(string need, int level) { if (Level(game, need) != level) game.ReportNeedDelta(new("meadow", "now" + reports++, "wing", need, level - Level(game, need), t, "game", "test")); }
+            Play(game, t); Now("fun", 100); Now("food", 60); game.SetCommitment(new("wing", "go", "guild", 1, "dig", 3, 30, 90, "dig")); game.ReportDirection(new("wing", "go", 1, 1, 3, 30, "field", "dig", "town", "reported")); while (t < 30 && Knows(game, "dig") == null) Play(game, ++t);
+            Now("strength", 30); while (t < 40 && Knows(game, "rest") == null) Play(game, ++t); Now("strength", 90); Play(game, t += 20); string known = $"{game.ReadAutonomy(new("wing")).Actor!.Place}, dig {Text(Knows(game, "dig"))}, rest {Text(Knows(game, "rest"))}, toy {Text(Knows(game, "toy"))}";
+            Require(known.StartsWith("here, dig 1: food 40 strength -30, rest 1: strength 40, toy " + (crumbs ? "" : "nothing"), StringComparison.Ordinal), "Setup: " + known);
+            Now("food", 20); Now("strength", 10); Now("fun", 0); var log = Play(game, t + 12); string did = string.Join(" ", log.Select(e => $"{e.Kind} {e.Step?.ActionId}{e.Step?.NextAction} {e.Step?.Destination}"));
+            Require(crumbs ? did.StartsWith("act toy", StringComparison.Ordinal) : log.Any(e => e.Step is { Purpose: "explore", Destination: "lane" }), did);
+        }
+    }
+
+    // A stone does nothing for anybody. They can still have promised to polish it, right here or somewhere else, and whoever learns finds out that there's nothing in it for them.
+    private static void DoesNothing()
+    {
+        foreach (bool learns in new[] { true, false })
+            foreach (bool away in new[] { false, true })
+            {
+                using var game = EngineSession.Connect(World()); game.DefineNeed(new("food", 100, 1)); game.DefineNeed(new("strength", 100, 0)); game.DefineResource(new("stone", 1_000)); game.DefineAction(new("polish", 1, "stone", 1, 1, [])); game.SupplyTarget(new("stone", "stone", 900, 1));
+                game.SetupAutonomy(new([new("here", ["yard"], away ? [] : ["stone"]), new("yard", ["here"], away ? ["stone"] : [])], Retention: 5_000) { AttributeCauses = true }); Join(game, "wing", food: 100, threshold: 20, learns: learns);
+                for (int i = 0; i < 2; i++) { game.SetCommitment(new("wing", "job" + i, "guild", 1, "polish", 5 + 20 * i, 15 + 20 * i, 90, "stone")); if (away) game.ReportDirection(new("wing", "job" + i, 1, 1, 0, 15 + 20 * i, "yard", "stone", "town", "reported")); }
+                string[] did = Did(Play(game, 40)); Require(did.SequenceEqual(["polish", "polish"]) && Text(Knows(game, "polish")) == (learns ? "2: " : "nothing"), $"Learns: {learns}, away: {away}. {string.Join(" ", did)}, {Text(Knows(game, "polish"))}");
+            }
+    }
+
     // If nothing helps, they try everything once, look everywhere and then leave it. They can't know whether there's something else, so it makes no difference if there is.
     private static void NothingHelps()
     {
@@ -272,7 +304,7 @@ internal static class FindingOutContract
             }
             string[] sites = ["here", "s1", "s2", "s3"]; int map = 0; var there = sites.Select(s => Enumerable.Range(0, dice.Next(1, 4)).Select(i => (Id: $"{s}-{i}", Kind: kinds[dice.Next(6)])).ToArray()).ToArray();
             foreach (var (id, kind) in there.SelectMany(t => t)) game.SupplyTarget(new(id, kind, dice.Next(1, 30), 1));
-            game.SetupAutonomy(new([.. sites.Select((s, i) => new Site(s, [.. sites.Where(o => o != s)], [.. there[i].Select(t => t.Id)]))], Retention: 1_000)); foreach (string s in sites) foreach (string o in sites) if (s != o) game.ReviseHabitat(new(++map, "connect", s, o, dice.Next(1, 9)));
+            game.SetupAutonomy(new([.. sites.Select((s, i) => new Site(s, [.. sites.Where(o => o != s)], [.. there[i].Select(t => t.Id)]))], Retention: 1_000) { AttributeCauses = seed % 5 == 0 ? true : null }); foreach (string s in sites) foreach (string o in sites) if (s != o) game.ReviseHabitat(new(++map, "connect", s, o, dice.Next(1, 9)));
             foreach (string w in new[] { "ada", "ben" })
             {
                 game.BindActor(new(w, w, "creature")); foreach (string n in needs) game.AddNeed(new(w, n, dice.Next(100)));
