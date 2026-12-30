@@ -294,14 +294,14 @@
   {
    "name": "looking around: they choose again at every step",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": " is { Danger: 0 } further) return further;",
-   "new": " is { Danger: 0 } further) { }"
+   "old": " further.Distance)) return further;",
+   "new": " further.Distance)) { }"
   },
   {
    "name": "looking around: they go on into danger",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": " is { Danger: 0 } further)",
-   "new": " is { } further)"
+   "old": " is { Danger: 0 } further &&",
+   "new": " is { } further &&"
   },
   {
    "name": "looking around: they go on although nothing is there",
@@ -312,7 +312,7 @@
   {
    "name": "looking around: picky with nothing left",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": " && !Array.Exists(actors[id].Levels, l => l.NeedId == need && Level(l, tick) == 0) &&",
+   "old": " && !Array.Exists(actors[id].Levels, l => Level(l, tick) == 0) &&",
    "new": " &&"
   },
   {
@@ -332,6 +332,18 @@
    "file": "Hosting/Outlook.cs",
    "old": "if (own > told && sustainedRulesByVersion.Count > 0)",
    "new": "if (false && own > told)"
+  },
+  {
+   "name": "looking around: they go on however far it has become",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " && AboutAsFar(further.Distance, mind.Lookout.Way ?? further.Distance)) return",
+   "new": ") return"
+  },
+  {
+   "name": "own moment: a new bed changes nothing",
+   "file": "Hosting/SustainedActivities.cs",
+   "old": "        sustainedRulesByVersion[(normalized.ActivityId, normalized.Version)] = normalized;\n        restsUntil = null;\n",
+   "new": "        sustainedRulesByVersion[(normalized.ActivityId, normalized.Version)] = normalized;\n"
   }
  ]
 }
