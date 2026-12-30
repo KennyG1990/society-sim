@@ -8,7 +8,7 @@ internal static class FindingOutContract
 {
     internal static void Check(string directory)
     {
-        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, TiredAndHungry, NothingToNotice, FullOfItDoesntCount, ABrownBedAndABrownThorn, TheLesserEvil, WhatTheyKnowItCosts, WhatItTakesToEat, WhatItTakesToRest, TheBetterHope, ThereIsNothingElse, AnyMeadow, OnlyForWhatBothers, FireWhileTheyreWeak, AShareBeforeAPromise, WhatTheyPromise, WhatTheyreOffered, WhatAnOrderTakes, RedWasGood, OnlyACopy, TooWeakAndInterrupted, LikingWhatALookPromises, DoesNothing, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, TiredAndHungry, NothingToNotice, FullOfItDoesntCount, ABrownBedAndABrownThorn, TheLesserEvil, WhatTheyKnowItCosts, StrongEnoughOnArrival, WhatItTakesToEat, WhatItTakesToRest, TheBetterHope, ThereIsNothingElse, AnyMeadow, OnlyForWhatBothers, FireWhileTheyreWeak, AShareBeforeAPromise, WhatTheyPromise, WhatTheyreOffered, WhatAnOrderTakes, RedWasGood, OnlyACopy, TooWeakAndInterrupted, LikingWhatALookPromises, DoesNothing, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
             () => SameLife(directory), () => WithoutIt(directory), () => BrokenSaves(directory));
         Console.WriteLine("PASS: #770 whoever learns finds out what things do for them");
     }
@@ -381,6 +381,26 @@ internal static class FindingOutContract
             foreach (var (need, level) in new[] { ("food", 0), ("strength", left) }) game.ReportNeedDelta(new("meadow", "bad-" + need, "wing", need, level - Level(game, need), 4, "game", "a bad day"));
             string did = string.Join(" ", Did(Play(game, 60))); Require(did == (left < 30 ? "" : "dig"), $"{left} strength, learns {learns}: {did}");
         }
+    }
+
+    // The food is far away, and they get weaker on the way. They've dug there once while they were full, so they know that it takes strength, but not that it fills them. They have to rest until it's enough for when they get there. Wherever somebody who knows everything gets by, they do as well.
+    private static void StrongEnoughOnArrival()
+    {
+        int fine = 0; for (int seed = 0; seed < 60; seed++)
+        {
+            var d = new Random(seed); int falls = d.Next(1, 4), far = d.Next(1, 7) * 5, takes = d.Next(2, 6) * 15, bed = d.Next(1, 5) * 5, bothers = d.Next(1, 20) * 5, start = d.Next(1, 11) * 10; var eats = new int[2];
+            foreach (bool learns in new[] { false, true })
+            {
+                using var game = EngineSession.Connect(World() with { Judgment = "exact" }); game.DefineNeed(new("food", 100, 1)); game.DefineNeed(new("strength", 100, falls));
+                foreach (var (id, does) in new (string, NeedEffect[])[] { ("bed", [new("strength", bed)]), ("dig", [Food(60), new("strength", -takes)]) }) { game.DefineResource(new(id, 1_000_000) { Looks = [id] }); game.DefineAction(new(id, 1, id, 1, 1, does)); game.SupplyTarget(new(id, id, 900_000, 1)); }
+                game.SetupAutonomy(new([new("home", ["field"], ["bed"]), new("field", ["home"], ["dig"])], Retention: 5_000)); game.ReviseHabitat(new(1, "connect", "home", "field", far)); game.ReviseHabitat(new(2, "connect", "field", "home", far)); game.BindActor(new("wing", "wing", "creature")); foreach (string need in new[] { "food", "strength" }) game.AddNeed(new("wing", need, 100)); game.EnrollActor(new("wing", "home", bothers) { Learns = learns ? true : null });
+                game.SetCommitment(new("wing", "see", "guild", 1, "dig", 0, 60, 90, "dig")); game.ReportDirection(new("wing", "see", 1, 1, 0, 60, "field", "dig", "town", "reported")); int t = 0; void Set(string need, int level) { if (Level(game, need) != level) game.ReportNeedDelta(new("meadow", $"{need}-{t}", "wing", need, level - Level(game, need), t, "game", "a day")); }
+                while (t < 2 * far + 10) { Play(game, ++t); if (t <= far) { Set("food", 100); Set("strength", 100); } }
+                Set("food", 0); Set("strength", start); eats[learns ? 1 : 0] = Play(game, t + 1_000).Count(e => e.Kind == "completed" && e.Step?.ActionId == "dig" && e.Tick > t + 500);
+            }
+            if (eats[0] > 0) { fine++; Require(eats[1] > 0, $"World {seed}: strength falls by {falls}, {far} ticks away, digging takes {takes}, the bed gives {bed}, they mind below {bothers}, begin with {start}. Whoever knows it all eats {eats[0]} times, and whoever finds out never."); }
+        }
+        Require(fine > 20, $"{fine} worlds to live in.");
     }
 
     // They only mind being weak below 5, so with 15 strength they have no reason to try out the bed. They know that digging fills them and takes 20. Now they've nothing left to eat, and want strength for that. With 30 they could dig, but it's hardly worth it to them without a bed. It's the same if they dug while they were full, so that they only know what it takes.

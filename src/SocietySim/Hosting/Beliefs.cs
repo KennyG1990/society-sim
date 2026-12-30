@@ -24,7 +24,7 @@ internal sealed partial class Behavior
     private bool Learns(string actor) => minds.TryGetValue(actor, out var mind) && mind.Profile.Learns == true;
 
     /// <summary>The action as this person sees it. If it's the rest of one that they've begun, it's their part of it.</summary>
-    private ActionRule AsTheySeeIt(Mind mind, Participant actor, ActionRule rule, HashSet<string>? lacks = null)
+    private ActionRule AsTheySeeIt(Mind mind, Participant actor, ActionRule rule, HashSet<string>? lacks = null, int way = 0)
     {
         if (mind.Profile.Learns != true) return rule;
         var found = Found(mind, rule.ActionId, rule.Version);
@@ -38,10 +38,10 @@ internal sealed partial class Behavior
             foreach (var hope in more)
                 if (hope.Delta > (effects.FirstOrDefault(e => e.NeedId == hope.NeedId)?.Delta ?? 0)) effects = [.. effects.Where(e => e.NeedId != hope.NeedId), hope];
         }
-        // With something at 0, they try whatever could still help, and no longer care what else it does. But what they know it costs they must have. The worse it looks, the less they hope for: as much as from anything new, or next to nothing.
-        int Left(NeedEffect e) => Level(actor.Levels.First(l => l.NeedId == e.NeedId), tick);
-        bool CouldHelp(NeedEffect e) => Left(e) == 0 && (found == null || found.AtLeast?.Contains(e.NeedId) == true);
-        if (Array.Exists(effects, CouldHelp) && (found == null || Array.TrueForAll(effects, e => Left(e) + e.Delta >= 0)))
+        // With something at 0, they try whatever could still help, and no longer care what else it does. But what they know it costs they must have when they get there. The worse it looks, the less they hope for: as much as from anything new, or next to nothing.
+        int Left(NeedEffect e, int ahead) => Level(actor.Levels.First(l => l.NeedId == e.NeedId), tick + ahead);
+        bool CouldHelp(NeedEffect e) => Left(e, 0) == 0 && (found == null || found.AtLeast?.Contains(e.NeedId) == true);
+        if (Array.Exists(effects, CouldHelp) && (found == null || Array.TrueForAll(effects, e => e.Delta >= 0 || Left(e, way) + e.Delta >= 0)))
         {
             long bad = effects.Where(e => e.Delta < 0).Sum(e => -100L * e.Delta / needs[e.NeedId].Capacity);
             NeedEffect[] little = [.. effects.Where(CouldHelp).Select(e => e with { Delta = (int)Math.Max(1, needs[e.NeedId].Capacity * (10L * Hope - bad) / 1000) })];

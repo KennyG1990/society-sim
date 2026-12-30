@@ -7,7 +7,7 @@
   {
    "name": "the planner sees what things really do",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": "                    rule = AsTheySeeIt(mind, actor, rule, lacks);",
+   "old": "                    rule = AsTheySeeIt(mind, actor, rule, lacks, route.Distance);",
    "new": ""
   },
   {
@@ -319,7 +319,7 @@
   {
    "name": "with nothing left it doesn't matter what they know it costs",
    "file": "Hosting/Beliefs.cs",
-   "old": " && (found == null || Array.TrueForAll(effects, e => Left(e) + e.Delta >= 0))",
+   "old": " && (found == null || Array.TrueForAll(effects, e => e.Delta >= 0 || Left(e, way) + e.Delta >= 0))",
    "new": ""
   },
   {
@@ -369,6 +369,12 @@
    "file": "Hosting/Beliefs.cs",
    "old": "if (Array.Exists(effects, CouldHelp) &&",
    "new": "if (Array.Exists(effects, e => e.Delta < 0) && Array.Exists(effects, CouldHelp) &&"
+  },
+  {
+   "name": "enough strength for now is enough",
+   "file": "Hosting/Beliefs.cs",
+   "old": "Left(e, way) + e.Delta >= 0",
+   "new": "Left(e, 0) + e.Delta >= 0"
   }
  ]
 }
