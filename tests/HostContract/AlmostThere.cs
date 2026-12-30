@@ -48,7 +48,7 @@ internal static partial class AlmostThereContract
         /// <summary>A row of places p0, p1 … with water at p0 and a bite at the end.</summary>
         internal Road(int bite, int away, int thirst, int food = 40, int water = 100, string? slot = null, string? encoding = null, int weight = 3, bool meal = false, int desk = 0, bool shop = false, int buying = 1, bool toy = false, int stone = 0, int carving = 0, int fame = 0)
         {
-            (this.slot, world) = (slot, new(1, "road", ["actorIds", "opportunities", "actionOutcomes"], stone > 0 ? ["identity", "behavior", "deliberation"] : ["identity", "behavior"]) { CheckpointEncoding = encoding });
+            (this.slot, world) = (slot, new(1, "road", ["actorIds", "opportunities", "actionOutcomes"], stone > 0 ? ["identity", "behavior", "deliberation"] : ["identity", "behavior"]) { Judgment = "exact", CheckpointEncoding = encoding });
             Game = EngineSession.Connect(world, slot);
             Game.DefineNeed(new("food", 100, 1)); Game.DefineNeed(new("water", 100, thirst, weight));
             Game.DefineResource(new("snack", 1_000_000)); Game.DefineResource(new("water", 1_000_000));
@@ -352,7 +352,7 @@ internal static partial class AlmostThereContract
     // They've eaten at home very often, so they know what they get there, and they've never tried this well. But now they stand right in front of it, with nothing left of either.
     private static void AtTheWell()
     {
-        using var game = EngineSession.Connect(new(1, "well", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        using var game = EngineSession.Connect(new(1, "well", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" });
         game.DefineNeed(new("food", 100, 5)); game.DefineNeed(new("water", 100, 0)); game.DefineResource(new("bread", 1_000_000)); game.DefineResource(new("water", 1_000_000));
         game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 57)])); game.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 100)]));
         game.SupplyTarget(new("bread", "bread", 900_000, 1)); game.SupplyTarget(new("well", "water", 900_000, 1));

@@ -34,7 +34,7 @@ internal static class GroupWorkContract
         internal Camp(string slot, int members, int meals, int places, int step = 1, bool reopen = false, string execution = "sim", string? encoding = null, params string[] more)
         {
             (this.slot, this.step, this.reopen, host) = (slot, step, reopen, execution == "host");
-            Manifest = new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", .. more.Where(m => m != "")]) { CheckpointEncoding = encoding };
+            Manifest = new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", .. more.Where(m => m != "")]) { Judgment = "exact", CheckpointEncoding = encoding };
             Game = EngineSession.Connect(Manifest, slot);
             foreach (string need in new[] { "rest", "use" }) Game.DefineNeed(new(need, 100, need == "rest" ? 1 : 0));
             foreach (string resource in new[] { "bed", "plot", "wood" }) Game.DefineResource(new(resource, 100_000));
@@ -705,7 +705,7 @@ internal static class GroupWorkContract
     private static (HashSet<string> Done, int Shares, HashSet<string> Knew) Errands(string directory, int seed, int importance, bool free)
     {
         var dice = new Random(seed * 7919);
-        using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"errands-{seed}-{importance}-{free}.sim"));
+        using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" }, Path.Combine(directory, $"errands-{seed}-{importance}-{free}.sim"));
         string[] places = ["p0", "p1", "p2", "p3"]; string Any() => places[dice.Next(4)];
         var things = new List<(string Name, string Place, int Takes, bool Word)>(); int unseen = dice.Next(8), forgets = dice.Next(2) == 0 ? 1_000 : dice.Next(30, 200);
         for (int i = 0; i < 3; i++) things.Add(($"word{i}", Any(), dice.Next(2, 6), true));
@@ -784,7 +784,7 @@ internal static class GroupWorkContract
     {
         string Did(string name, string plot, int takes, int offered, int from, Action<EngineSession, Action<long>, Func<string, long, long, string, string, string>> also, int memory = 5_000, int within = 25, bool lake = false, int important = 50)
         {
-            using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"together-{name}.sim"));
+            using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" }, Path.Combine(directory, $"together-{name}.sim"));
             foreach (string need in new[] { "rest", "use", "fun" }) game.DefineNeed(new(need, 100, 0));
             (string Action, int Takes, string At, bool Word)[] acts = [("nap", 2, "bed", false), ("raise", takes, "plot", false), ("chop", 3, "tree", false), ("dig", 5, "clay", false), ("watch", 5, "post", true), ("guard", 3, "gate", true), ("sweep", 3, "broom", false)];
             foreach (var a in acts) { game.DefineResource(new(a.At, 100_000)); game.DefineAction(new(a.Action, 1, a.At, 1, a.Takes, [new(a.Word ? "fun" : a.Action == "nap" ? "rest" : "use", a.Word ? 10 : 1)]) { AgreementOnly = a.Word ? true : null }); }

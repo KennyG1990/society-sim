@@ -21,7 +21,7 @@ internal static partial class InTimeForLaterContract
 
     private static HostManifest Manifest(bool social = false, bool ponders = false) =>
         new(1, "later", ["actorIds", "opportunities", "actionOutcomes", .. social ? new[] { "witnesses" } : []],
-            ["identity", "behavior", .. social ? new[] { "social" } : [], .. ponders ? new[] { "deliberation" } : []]);
+            ["identity", "behavior", .. social ? new[] { "social" } : [], .. ponders ? new[] { "deliberation" } : []]) { Judgment = "exact" };
 
     /// <summary>
     /// A small map. "a-b:3" is a road of three ticks both ways, "a>b:3" one way. Every place x has a sign to look at (see-x)

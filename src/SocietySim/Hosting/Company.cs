@@ -54,7 +54,7 @@ internal sealed partial class Behavior
         // The road back can be longer than the road there, as far as they know.
         if (!(back ??= WaysTo(mind.Place, known, id)).TryGetValue(to, out var ways)) return null;
         long home = Math.Min(MaxTick, tick + (long)way + policy.DwellTicks + ways.Min(w => w.Distance));
-        return actor.Levels.Any(l => needs[l.NeedId].Decay > 0 && Level(l, home) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold) ? null : next;
+        return actor.Levels.Any(l => needs[l.NeedId].Decay > 0 && Level(l, home) * 100 < needs[l.NeedId].Capacity * Bothers(mind.Profile, l.NeedId)) ? null : next;
     }
 
     // How long they wait for the one in front: as long as they'd stay on a visit, or longer if that one is still busy or waits for somebody too, but not longer than MaxCompanyWait after they've come.

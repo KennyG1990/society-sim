@@ -48,7 +48,7 @@ A mistake that has been fixed gets a test of its own. The stories can change whe
 | A refused call changes nothing | the save is the same before and after, also for questions and for calls that answer `applied: false` | `StoryRules.cs` |
 | Saving changes nothing | a second world is saved and opened after every step. It has to give the same answers and the same save | `StoryRules.cs` |
 | Big and small steps agree | a second world takes every advance tick by tick | `StoryClock.cs` |
-| Names don't matter | a second world uses other names in the same order, full of characters that somebody might use to join or split names | `StoryNames.cs` |
+| Names don't matter | a second world uses other names in the same order, full of characters that somebody might use to join or split names. Only in every second story, where people [weigh things exactly](judgment.md) | `StoryNames.cs` |
 | Nothing comes from nowhere | coins, goods and what's on the shelves are counted before and after every step | `StoryCounts.cs` |
 | Nobody knows what they can't | a plain list of who has ever known what. Whatever somebody has heard, somebody told them who knew it. And whoever remembers something was there | `StoryKnowledge.cs` |
 | A damaged save opens or is refused | after the story, 16 single values of the save are changed, one at a time. It opens and can be saved again, or it ends in `InvalidDataException`, or in one of the errors for [a module that can't be switched on yet](module-api.md) | `StoryDamage.cs` |
@@ -120,7 +120,7 @@ STORYGRID=1 STORYVILLAGES=failing STORIES=100 dotnet run --project tests/HostCon
 Eight to fourteen people live in a few houses around a square. One of them keeps the shop there, about two thirds of the others farm, and the rest fish. What they bring in goes to the shop, and everybody buys their food there. The game does what a game does: it fills the shelf, sets the price of the day, says who was with whom, and tells people what they've seen. After a quarter of the time, one of them falls out with the shopkeeper. For the next quarter the shop buys nothing from them, and what they bring in doesn't get onto the shelf.
 
 - **`quiet`**: there's enough. Hardly anybody ever has nothing left to eat.
-- **`failing`**: after 200 of the 600 ticks the field is gone. Nobody tells the farmers. The bread runs out, fish gets dear, and from tick 400 on many people have nothing left to eat much of the time.
+- **`failing`**: after 200 of the 600 ticks the field is gone. Nobody tells the farmers. The bread runs out and fish gets dear. From tick 400 on, more than a third of the people have nothing left to eat at times, and one in five more than a quarter of the time.
 
 A part that hardly matters while there's enough can matter a lot when there isn't. So it's worth looking at both.
 

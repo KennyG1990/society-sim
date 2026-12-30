@@ -65,6 +65,7 @@
     "py:check_institutions",
     "py:check_instruction",
     "py:check_journey_stops",
+    "py:check_judgment",
     "py:check_lifecycle_care",
     "py:check_linked_agreements",
     "py:check_long_world",

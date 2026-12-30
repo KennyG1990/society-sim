@@ -17,7 +17,7 @@ def denied(g, op, **data):
 def scenario(root, key, mode, good):
     path = root / (key+".json")
     slot = path.with_suffix(".sim")
-    config = dict(version=1, world="shared", enable=["identity","memory","behavior","retrieval","social"],
+    config = dict(version=1, judgment="exact", world="shared", enable=["identity","memory","behavior","retrieval","social"],
                   provides=["actorIds","opportunities","actionOutcomes","witnesses"])
     path.write_text(json.dumps(config))
     with GameConnection(path, slot) as g:
@@ -98,7 +98,7 @@ def scenario(root, key, mode, good):
 
 def crowded(root):
     path = root/"crowd.json"
-    path.write_text(json.dumps(dict(version=1, world="crowd", enable=["identity","behavior","social"],
+    path.write_text(json.dumps(dict(version=1, judgment="exact", world="crowd", enable=["identity","behavior","social"],
                                    provides=["actorIds","opportunities","actionOutcomes"])))
     base = root/"crowd.sim"
     people = [f"unit{i:04d}" for i in range(1000)]
@@ -166,7 +166,7 @@ def crowded(root):
 
 def succession(root):
     path=root/"succession.json"
-    path.write_text(json.dumps(dict(version=1,world="peers",provides=["actorIds"],enable=["identity","social"])))
+    path.write_text(json.dumps(dict(version=1,judgment="exact",world="peers",provides=["actorIds"],enable=["identity","social"])))
     with GameConnection(path,root/"peers.sim") as g:
         for who in "ABCD":
             g.call("bindActor",actorId=who,hostKey=who,kind="unit",capabilities=["witness"])
@@ -193,7 +193,7 @@ def succession(root):
 def announcements(root):
     path = root / "announcements.json"
     slot = path.with_suffix(".sim")
-    config = dict(version=1, world="ann-public", enable=["identity", "memory", "behavior", "retrieval", "social"],
+    config = dict(version=1, judgment="exact", world="ann-public", enable=["identity", "memory", "behavior", "retrieval", "social"],
                   provides=["actorIds", "opportunities", "actionOutcomes", "witnesses"])
     path.write_text(json.dumps(config))
     with GameConnection(path, slot) as g:

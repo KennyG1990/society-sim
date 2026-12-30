@@ -18,7 +18,7 @@ internal static class FreeTimeAndPromisesContract
     /// <summary>Ben lives at home and can play there. On the square there's Ada, and he can wash.</summary>
     private static EngineSession Village(string slot, string act, int dwell, int far = 3, bool mid = false)
     {
-        var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]), slot);
+        var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]) { Judgment = "exact" }, slot);
         game.DefineNeed(new("fun", 100, 0)); game.DefineResource(new("toy", 100_000)); game.DefineResource(new("water", 100_000));
         game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 1)])); game.DefineAction(new("wash", 1, "water", 1, 2, [new("fun", 1)]) { Discretionary = true }); game.DefineAction(new("bathe", 1, "water", 1, 1, [new("fun", 1)]));
         game.SupplyTarget(new("game", "toy", 90_000, 1)); game.SupplyTarget(new("tub", "water", 90_000, 1));
@@ -122,7 +122,7 @@ internal static class FreeTimeAndPromisesContract
     {
         foreach (bool free in new[] { true, false }) foreach (int other in new[] { 0, 33, 34, 35, 36, 37, 38, 39 })
         {
-            using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]), Path.Combine(directory, $"way-{free}-{other}.sim"));
+            using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]) { Judgment = "exact" }, Path.Combine(directory, $"way-{free}-{other}.sim"));
             game.DefineNeed(new("fun", 100, 0)); game.DefineResource(new("toy", 100_000));
             foreach (string what in new[] { "play", "sing", "swim" }) game.DefineAction(new(what, 1, "toy", 1, 1, [new("fun", 1)]));
             string[] row = ["home", "m1", "m2", "square"]; foreach (string at in row) game.SupplyTarget(new($"toy-{at}", "toy", 90_000, 1));
@@ -149,7 +149,7 @@ internal static class FreeTimeAndPromisesContract
     {
         foreach (var (start, goes) in new[] { (44, false), (48, false), (50, false), (51, true) })
         {
-            using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]), Path.Combine(directory, $"back-{start}.sim"));
+            using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]) { Judgment = "exact" }, Path.Combine(directory, $"back-{start}.sim"));
             game.DefineNeed(new("fun", 100, 0)); game.DefineResource(new("toy", 100_000)); game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 1)])); game.SupplyTarget(new("game", "toy", 90_000, 1)); game.SupplyTarget(new("ball", "toy", 90_000, 1));
             game.SetupAutonomy(new([new("home", ["mid"], ["game"]), new("mid", ["home", "far"], ["ball"]), new("far", ["mid"], [])], Retention: 5_000));
             int map = 0; foreach (var (from, to, ticks) in new[] { ("home", "mid", 1), ("mid", "home", 9), ("mid", "far", 1), ("far", "mid", 1) }) game.ReviseHabitat(new(++map, "connect", from, to, ticks));
@@ -203,7 +203,7 @@ internal static class FreeTimeAndPromisesContract
     private static (HashSet<string> Kept, int Trips) Life(string directory, int seed, bool free)
     {
         var dice = new Random(seed);
-        using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]), Path.Combine(directory, $"life-{seed}-{free}.sim"));
+        using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]) { Judgment = "exact" }, Path.Combine(directory, $"life-{seed}-{free}.sim"));
         game.DefineNeed(new("fun", 100, 0)); game.DefineResource(new("toy", 1_000_000));
         string[] places = ["home", "p1", "p2", "p3", "p4"]; bool ring = dice.Next(2) == 0;
         int[] lasts = [.. Enumerable.Range(0, 4).Select(_ => dice.Next(1, 6))];

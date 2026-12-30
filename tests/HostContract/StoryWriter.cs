@@ -60,7 +60,9 @@ internal sealed partial class StoryWriter
         Manifest = new(1, world, Provides(modules), modules)
         {
             CheckpointEncoding = encoding,
-            Compaction = encoding == "br2" ? Policy(modules) : null
+            Compaction = encoding == "br2" ? Policy(modules) : null,
+            // In every second one they weigh everything alike.
+            Judgment = seed % 2 == 0 ? null : "exact"
         };
         Ops = [.. specs.Where(s => modules.Contains(s.Id)).SelectMany(s => s.Operations).Where(o => Others.ContainsKey(o) || Methods.ContainsKey(o)).Order(StringComparer.Ordinal)];
         // Most of a story is about one or two modules. If it were about all of them, nobody would ever get around to sending a caravan along a road they built.

@@ -30,6 +30,22 @@ internal static class ContractRunner
                           string.Join(", ", took.OrderByDescending(t => t.Seconds).Take(3).Select(t => $"{t.Name} {t.Seconds:F0} s")) + ".");
     }
 
+    /// <summary>Runs some of them by name, such as while working on one part. Fails if there's no test with that name.</summary>
+    internal static void Only(string[] names)
+    {
+        var tests = Find(typeof(ContractRunner).Assembly.GetTypes().Where(t => t.DeclaringType != typeof(ContractRunnerContract))).Tests;
+        if (names.Except(tests.Select(t => t.Name)).ToArray() is { Length: > 0 } unknown) throw new Exception($"There's no contract test called {string.Join(", ", unknown)}.");
+        var directory = Directory.CreateTempSubdirectory("only");
+        try
+        {
+            foreach (var (name, seconds) in Run([.. tests.Where(t => names.Contains(t.Name))], directory.FullName)) Console.WriteLine($"PASS: {name} in {seconds:F1} s");
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
     /// <summary>The tests among these types in order of name, and what is wrong with classes that look like a test but would never run.</summary>
     internal static (Test[] Tests, string[] Problems) Find(IEnumerable<Type> types)
     {
@@ -61,10 +77,13 @@ internal static class ContractRunner
         {
             var watch = Stopwatch.StartNew();
             try { test.Check(Directory.CreateDirectory(Path.Combine(directory, test.Name)).FullName); }
-            catch (Exception wrong)
+            catch (Exception thrown)
             {
-                failed.Add((test.Name, Why(wrong)));
+                Exception wrong = thrown;
+                while (wrong is TargetInvocationException { InnerException: { } inner }) wrong = inner;
+                // This line comes first, so it's there even if asking for the reason goes wrong.
                 Console.Error.WriteLine($"FAIL {test.Name}: {wrong}");
+                failed.Add((test.Name, Why(wrong)));
             }
             took.Add((test.Name, watch.Elapsed.TotalSeconds));
         }
@@ -114,6 +133,10 @@ internal static class ContractRunnerContract
         }
     }
     private static class Broken { internal static void Check(string directory) => throw new InvalidOperationException("broken on purpose"); }
+    private static class Indirect
+    {
+        internal static void Check(string directory) => typeof(Broken).GetMethod(nameof(Broken.Check), BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [directory]);
+    }
     private static class NoFolder { internal static void Check() { } }
     private static class Unwaited { internal static Task Check(string directory) => Task.CompletedTask; }
     private sealed class NotStatic { internal void Check(string directory) { } }
@@ -139,10 +162,13 @@ internal static class ContractRunnerContract
         string? said = null;
         var error = Console.Error;
         Console.SetError(TextWriter.Null);
-        try { ContractRunner.Run(ContractRunner.Find([typeof(Broken), typeof(Good)]).Tests, directory); }
+        try { ContractRunner.Run(ContractRunner.Find([typeof(Broken), typeof(Good), typeof(Indirect)]).Tests, directory); }
         catch (Exception failure) { said = failure.Message; }
         finally { Console.SetError(error); }
-        Require(said == "1 of 2 contract tests failed: Broken (InvalidOperationException: broken on purpose).", $"The failing test must be named, not: {said ?? "nothing"}.");
+        Require(said == "2 of 3 contract tests failed: Broken (InvalidOperationException: broken on purpose), Indirect (InvalidOperationException: broken on purpose).", $"The failing test must be named, not: {said ?? "nothing"}.");
+        said = null;
+        try { ContractRunner.Only(["NeedDeltasContract", "Nobody"]); } catch (Exception failure) { said = failure.Message; }
+        Require(said == "There's no contract test called Nobody.", $"A wrong name must not look like a test that passed: {said ?? "nothing"}.");
         Require(File.Exists(Path.Combine(directory, "Good", "ran")), "A failing test must not keep the others from running.");
         Console.WriteLine("PASS: ContractRunner (#403) finds every test, reports wrong shapes and names failures.");
     }

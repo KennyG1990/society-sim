@@ -181,7 +181,7 @@ internal static partial class DangerOnTheWayContract
     {
         foreach (string execution in new[] { "sim", "host" }) foreach (string what in new[] { "nothing", "a fire", "a fire at table", "gone", "a storm" })
         {
-            using var game = EngineSession.Connect(new(1, "rain", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"promised-{execution}-{what.Replace(' ', '-')}.sim"));
+            using var game = EngineSession.Connect(new(1, "rain", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" }, Path.Combine(directory, $"promised-{execution}-{what.Replace(' ', '-')}.sim"));
             game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("eat", 1, "bread", 1, what == "a fire at table" ? 8 : 1, [new("food", 60)])); game.SupplyTarget(new("bread", "bread", 900, 1));
             game.SetupAutonomy(new([new("home", ["road"], []), new("road", ["home", "attic"], []), new("attic", ["road"], ["bread"])], Execution: execution, Retention: 5_000));
             int map = 0;
@@ -294,7 +294,8 @@ internal static partial class DangerOnTheWayContract
                     long since = land.Now;
                     for (int k = 0; k < ticks; k++)
                     {
-                        if (land.Now == burns) land.Game.ReportHazard(new("fire", "site", 90, "fire", burns, burns + 5_000, ++fire, "watch", ["barn"]));
+                        // A two-meal Importance=2 ambition reaches 2*100^2 + (10^2 - 5^2) - 113 = 19,962 > fire 90 (18,000) even on unmodified v6; previously #644's boil loop masked it.
+                        if (land.Now == burns) land.Game.ReportHazard(new("fire", "site", what.EndsWith("goal", StringComparison.Ordinal) ? 100 : 90, "fire", burns, burns + 5_000, ++fire, "watch", ["barn"]));
                         int seen = land.Log.Count;
                         long fledFrom = land.Mind.Shelter?.Worth ?? 0;
                         // Once the bread is on fire, she still goes out to play.

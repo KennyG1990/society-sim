@@ -60,7 +60,7 @@ internal static partial class SocialSiteAnnouncementsContract
         Require(caps["siteAnnouncement"].Module == "social" && caps["siteAnnouncement"].Version == 1,
             "Missing siteAnnouncement v1 capability.");
         var plan = ModuleCatalog.Check(new(1, "w-ann-caps", ["actorIds"], ["identity", "social"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new Dictionary<string, int> { ["siteAnnouncement"] = 1 }
         });
         Require(plan.Ready, "Manifest requiring siteAnnouncement v1 should be ready.");
@@ -70,7 +70,7 @@ internal static partial class SocialSiteAnnouncementsContract
     private static void CheckSharedOccurrenceDeduplicationAndWithdrawals(string root)
     {
         string slot = Path.Combine(root, "occ-dedup.sim");
-        var mf = new HostManifest(1, "w-occ-dedup", ["actorIds"], ["identity", "social"]);
+        var mf = new HostManifest(1, "w-occ-dedup", ["actorIds"], ["identity", "social"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(mf, slot))
         {
             Bind(s, "ada", "bob", "carl", "dan");
@@ -127,7 +127,7 @@ internal static partial class SocialSiteAnnouncementsContract
     private static void CheckHearsFirstThenSees(string root)
     {
         string slot = Path.Combine(root, "hear-then-see.sim");
-        var mf = new HostManifest(1, "w-hear-see", ["actorIds"], ["identity", "social"]);
+        var mf = new HostManifest(1, "w-hear-see", ["actorIds"], ["identity", "social"]) { Judgment = "exact" };
         using var s = EngineSession.Connect(mf, slot);
         Bind(s, "ada", "bob");
         Require(s.RecordSocial(new("see-ada", 1, "ada", "see", Subject: "well", Predicate: "water", Value: "clear", Until: 30)
@@ -151,7 +151,7 @@ internal static partial class SocialSiteAnnouncementsContract
             string tag = enc ?? "plain";
             string slot = Path.Combine(root, $"ann-contra-{tag}.sim");
             var mf = new HostManifest(1, $"w-contra-{tag}", ["actorIds", "witnesses"], ["identity", "memory", "social", "retrieval"])
-            {
+            { Judgment = "exact",
                 CheckpointEncoding = enc
             };
             using (var s = EngineSession.Connect(mf, slot))
@@ -218,7 +218,7 @@ internal static partial class SocialSiteAnnouncementsContract
     {
         string slot = Path.Combine(root, "avail-correct.sim");
         var mf = new HostManifest(1, "w-avail-correct", ["actorIds", "opportunities", "actionOutcomes"],
-            ["identity", "behavior", "social"]);
+            ["identity", "behavior", "social"]) { Judgment = "exact" };
         using var s = EngineSession.Connect(mf, slot);
         Bind(s, "worker");
         s.DefineNeed(new("rest", 100, 1));
@@ -245,7 +245,7 @@ internal static partial class SocialSiteAnnouncementsContract
         string slot = Path.Combine(root, "epistemic-ann.sim");
         var mf = new HostManifest(1, "w-epistemic-ann",
             ["actorIds", "witnesses", "accountIds", "openingBalances"],
-            ["identity", "memory", "economy", "social", "institutions", "chronicle", "affect", "coalitions", "retrieval"]);
+            ["identity", "memory", "economy", "social", "institutions", "chronicle", "affect", "coalitions", "retrieval"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(mf, slot))
         {
             Bind(s, "ada", "bob", "bad");
@@ -331,7 +331,7 @@ internal static partial class SocialSiteAnnouncementsContract
         {
             string tag = enc ?? "plain";
             string slot = Path.Combine(root, $"ann-expire-{tag}.sim");
-            var mf = new HostManifest(1, $"w-exp-{tag}", ["actorIds"], ["identity", "social"]) { CheckpointEncoding = enc };
+            var mf = new HostManifest(1, $"w-exp-{tag}", ["actorIds"], ["identity", "social"]) { Judgment = "exact", CheckpointEncoding = enc };
             using (var s = EngineSession.Connect(mf, slot))
             {
                 Bind(s, "ada", "bob");
@@ -356,7 +356,7 @@ internal static partial class SocialSiteAnnouncementsContract
 
         // 4,096 cap rollover across ticks vs same-tick refusal.
         string capSlot = Path.Combine(root, "ann-cap-4096.sim");
-        var capMf = new HostManifest(1, "w-cap-4096", ["actorIds"], ["identity", "social"]);
+        var capMf = new HostManifest(1, "w-cap-4096", ["actorIds"], ["identity", "social"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(capMf, capSlot))
         {
             Bind(s, "ada", "bob");
@@ -387,7 +387,7 @@ internal static partial class SocialSiteAnnouncementsContract
     {
         // A. Behavior-disabled requires explicit presentActors and is atomic on any bad actor.
         string hSlot = Path.Combine(root, "ann-host.sim");
-        var hMf = new HostManifest(1, "w-ann-host", ["actorIds"], ["identity", "social"]);
+        var hMf = new HostManifest(1, "w-ann-host", ["actorIds"], ["identity", "social"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(hMf, hSlot))
         {
             Bind(s, "ada", "bob");
@@ -403,7 +403,7 @@ internal static partial class SocialSiteAnnouncementsContract
         // B. Behavior-enabled auto-presence, walking exclusion, mid-walk + stopJourney arrivals, and retractions.
         string bSlot = Path.Combine(root, "ann-beh.sim");
         var bMf = new HostManifest(1, "w-ann-beh", ["actorIds", "opportunities", "actionOutcomes"],
-            ["identity", "behavior", "social"]);
+            ["identity", "behavior", "social"]) { Judgment = "exact" };
         using var sb = EngineSession.Connect(bMf, bSlot);
         Bind(sb, "atSquare", "walker", "stayer", "late", "stoppedGuy", "playerExternal");
         sb.DefineNeed(new("rest", 100, 1));
@@ -498,7 +498,7 @@ internal static partial class SocialSiteAnnouncementsContract
             {
                 string slot = Path.Combine(root, file);
                 var mf = new HostManifest(1, $"w-leg-{tag}", ["actorIds", "witnesses"], ["identity", "memory", "social", "retrieval"])
-                { CheckpointEncoding = enc };
+                { Judgment = "exact", CheckpointEncoding = enc };
                 using var s = EngineSession.Connect(mf, slot);
                 Bind(s, "ada", "bob");
                 s.RecordSocial(new("s1", 1, "ada", "see", Subject: "mill", Predicate: "status", Value: "open", Until: 20));
@@ -518,7 +518,7 @@ internal static partial class SocialSiteAnnouncementsContract
 
         // Retraction tell relay + returning-holder test in host mode:
         string rSlot = Path.Combine(root, "ret-relay.sim");
-        var rMf = new HostManifest(1, "w-ret-relay", ["actorIds"], ["identity", "social"]);
+        var rMf = new HostManifest(1, "w-ret-relay", ["actorIds"], ["identity", "social"]) { Judgment = "exact" };
         using (var sr = EngineSession.Connect(rMf, rSlot))
         {
             Bind(sr, "ada", "bob", "carl", "lateNeverHeard");
@@ -548,7 +548,7 @@ internal static partial class SocialSiteAnnouncementsContract
 
         // Tamper checks (both social enabled AND disabled!).
         string tSlot = Path.Combine(root, "ann-tamper.sim");
-        var onMf = new HostManifest(1, "w-tamper", ["actorIds"], ["identity", "social"]);
+        var onMf = new HostManifest(1, "w-tamper", ["actorIds"], ["identity", "social"]) { Judgment = "exact" };
         var offMf = new HostManifest(1, "w-tamper", [], []);
         using (var s = EngineSession.Connect(onMf, tSlot))
         {
@@ -594,7 +594,7 @@ internal static partial class SocialSiteAnnouncementsContract
 
         // 7. Finding 5 checks: forged Text on retraction, forged OriginTick predating delivery, duplicate active occurrence in events, and unsorted/duplicate PresentActors.
         string t5Slot = Path.Combine(root, "ann-tamper-5.sim");
-        var t5Mf = new HostManifest(1, "w-tamper-5", ["actorIds"], ["identity", "social"]);
+        var t5Mf = new HostManifest(1, "w-tamper-5", ["actorIds"], ["identity", "social"]) { Judgment = "exact" };
         var offT5Mf = new HostManifest(1, "w-tamper-5", [], []);
         using (var s5 = EngineSession.Connect(t5Mf, t5Slot))
         {
@@ -694,7 +694,7 @@ internal static partial class SocialSiteAnnouncementsContract
     private static void CheckEventIdCollisionAndPresentActorsReplay(string root)
     {
         string slot = Path.Combine(root, "id-pa.sim");
-        var mf = new HostManifest(1, "w-id-pa", ["actorIds"], ["identity", "social"]);
+        var mf = new HostManifest(1, "w-id-pa", ["actorIds"], ["identity", "social"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(mf, slot))
         {
             Bind(s, "ada", "bob", "carl");
@@ -732,7 +732,7 @@ internal static partial class SocialSiteAnnouncementsContract
         // Behavior null vs explicit PresentActors replay contrast.
         string bSlot = Path.Combine(root, "pa-beh.sim");
         var bMf = new HostManifest(1, "w-pa-beh", ["actorIds", "opportunities", "actionOutcomes"],
-            ["identity", "behavior", "social"]);
+            ["identity", "behavior", "social"]) { Judgment = "exact" };
         using var sb = EngineSession.Connect(bMf, bSlot);
         Bind(sb, "ada");
         sb.DefineNeed(new("rest", 100, 0));
@@ -754,7 +754,7 @@ internal static partial class SocialSiteAnnouncementsContract
             string tag = enc ?? "plain";
             string slot = Path.Combine(root, $"net-courier-{tag}.sim");
             var mf = new HostManifest(1, $"w-net-{tag}", ["actorIds", "witnesses"],
-                ["identity", "memory", "social", "network", "retrieval"]) { CheckpointEncoding = enc };
+                ["identity", "memory", "social", "network", "retrieval"]) { Judgment = "exact", CheckpointEncoding = enc };
             using (var s = EngineSession.Connect(mf, slot))
             {
                 s.BindActor(new("h-ada", "ada", "unit", Capabilities: ["witness"]) { DisplayName = "Ada Display" });
@@ -813,7 +813,7 @@ internal static partial class SocialSiteAnnouncementsContract
         // Sustained-occupancy exclusion in auto-presence and explicit presentActors.
         string susSlot = Path.Combine(root, "ann-sustained.sim");
         var susMf = new HostManifest(1, "w-ann-sus", ["actorIds", "opportunities", "actionOutcomes"],
-            ["identity", "behavior", "social"]);
+            ["identity", "behavior", "social"]) { Judgment = "exact" };
         using var ss = EngineSession.Connect(susMf, susSlot);
         Bind(ss, "busy", "free");
         ss.DefineNeed(new("energy", 100, 0));
@@ -845,7 +845,7 @@ internal static partial class SocialSiteAnnouncementsContract
         // 1. Converse relays announcements and skips duplicate active occurrences + Fork isolation.
         string cfSlot = Path.Combine(root, "conv-fork.sim");
         var cfMf = new HostManifest(1, "w-conv-fork", ["actorIds", "opportunities", "actionOutcomes", "witnesses"],
-            ["identity", "memory", "behavior", "social", "retrieval"]);
+            ["identity", "memory", "behavior", "social", "retrieval"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(cfMf, cfSlot))
         {
             s.BindActor(new("h-alice", "alice", "unit", Capabilities: ["witness"]));
@@ -895,7 +895,7 @@ internal static partial class SocialSiteAnnouncementsContract
 
         // FactualReplies (account, spoken, sourced) on Hops == 1 announcement where siteId == actorId ("ada" / "Ada Display"):
         string h1Slot = Path.Combine(root, "h1-ada-factual.sim");
-        var h1Mf = new HostManifest(1, "w-h1-ada", ["actorIds", "witnesses"], ["identity", "memory", "social", "retrieval"]);
+        var h1Mf = new HostManifest(1, "w-h1-ada", ["actorIds", "witnesses"], ["identity", "memory", "social", "retrieval"]) { Judgment = "exact" };
         using (var sh = EngineSession.Connect(h1Mf, h1Slot))
         {
             sh.BindActor(new("h-ada", "ada", "unit", Capabilities: ["witness"]) { DisplayName = "Ada Display" });
@@ -928,7 +928,7 @@ internal static partial class SocialSiteAnnouncementsContract
         // 2. CoalitionsBook.Restore must reject tampered breach citing a retracted announcement (Finding 3).
         string refSlot = Path.Combine(root, "coal-ref.sim");
         string cSlot = Path.Combine(root, "coal-ret.sim");
-        var cMf = new HostManifest(1, "w-coal-ret", ["actorIds"], ["identity", "social", "coalitions"]);
+        var cMf = new HostManifest(1, "w-coal-ret", ["actorIds"], ["identity", "social", "coalitions"]) { Judgment = "exact" };
         var offCMf = new HostManifest(1, "w-coal-ret", [], []);
         JsonNode templateBreach;
         using (var sr = EngineSession.Connect(cMf, refSlot))
@@ -967,9 +967,9 @@ internal static partial class SocialSiteAnnouncementsContract
         // 1. RetireActor guard with parked 0-delivery announcement and active EventId collision.
         string retSlot = Path.Combine(root, "parked-retire.sim");
         var retMf = new HostManifest(1, "w-ret-ann", ["actorIds", "opportunities", "actionOutcomes"],
-            ["identity", "behavior", "social"]);
+            ["identity", "behavior", "social"]) { Judgment = "exact" };
         var parkedRetMf = new HostManifest(1, "w-ret-ann", ["actorIds", "opportunities", "actionOutcomes"],
-            ["identity", "behavior"]);
+            ["identity", "behavior"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(retMf, retSlot))
         {
             s.DefineNeed(new("rest", 100, 0));
@@ -990,9 +990,9 @@ internal static partial class SocialSiteAnnouncementsContract
         // 2. PreviewSettlement and PlanWorkshop clock guards when social is parked at tick 5 with Events.Length == 0.
         string ecSlot = Path.Combine(root, "parked-ec.sim");
         var ecMf = new HostManifest(1, "w-ec-ann", ["actorIds", "accountIds", "openingBalances"],
-            ["identity", "economy", "commerce", "social"]);
+            ["identity", "economy", "commerce", "social"]) { Judgment = "exact" };
         var parkedEcMf = new HostManifest(1, "w-ec-ann", ["actorIds", "accountIds", "openingBalances"],
-            ["identity", "economy", "commerce"]);
+            ["identity", "economy", "commerce"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(ecMf, ecSlot))
         {
             Bind(s, "ada");

@@ -40,7 +40,7 @@ internal static class DiplomacyContract
             ? ["identity", "diplomacy", .. (extraModules ?? [])]
             : ["identity", .. (extraModules ?? [])];
         string[] provides = ["actorIds", .. (extraProvides ?? [])];
-        return new(1, world, provides, enable) { CheckpointEncoding = encoding };
+        return new(1, world, provides, enable) { Judgment = "exact", CheckpointEncoding = encoding };
     }
 
     private static JsonObject ReadCheckpointRoot(string slot)
@@ -169,7 +169,7 @@ internal static class DiplomacyContract
         ];
         Require(spec.Operations!.Order().SequenceEqual(expectedOps), "Unexpected diplomacy operations catalog.");
 
-        var planMissingDep = ModuleCatalog.Check(new(1, "w-dip-nodep", ["actorIds"], ["diplomacy"]));
+        var planMissingDep = ModuleCatalog.Check(new(1, "w-dip-nodep", ["actorIds"], ["diplomacy"]) { Judgment = "exact" });
         Require(!planMissingDep.Ready && planMissingDep.Problems.Any(p => p.Code == "missingModule"),
             "Expected missing dependency rejection without identity.");
 

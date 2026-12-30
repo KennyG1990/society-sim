@@ -107,7 +107,7 @@ def damage(path, slot, competing):
 
 def run(root, good, baseline):
     path = root/(good+".json")
-    path.write_text(json.dumps(dict(version=1, world=good,
+    path.write_text(json.dumps(dict(version=1, judgment="exact", world=good,
         enable=["identity","economy","institutions","social","behavior","memory","retrieval","commerce","workday"],
         provides=["actorIds","accountIds","openingBalances","opportunities","actionOutcomes","witnesses","placeIds","goodIds"])))
     slot = path.with_suffix(".sim")
