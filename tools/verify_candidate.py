@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -20,6 +21,12 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_POLICY = ROOT / "tools" / "verifier-policy.json"
 WORKFLOW_CORE_SHA256 = "6f4f2064f524e55f0c59cfe514fec42ffbee69a41f204b8885dddb33570b6ac4"
 TRUSTED_META_KEYS = ("repository", "sha", "runId", "runAttempt", "workflowRef")
+# As many suites at the same time as there are processors, and at most four. The longest ones start first, so that none of them is left alone at the end.
+SUITES_AT_ONCE = max(1, min(4, os.cpu_count() or 1))
+LONG_SUITES = {
+    "py:check_planner_forks", "py:check_procurement", "py:check_instruction", "py:check_cooperation", "py:check_directions", "py:check_handoff", "py:check_agreements",
+    "py:check_workshops", "py:check_autonomy", "py:check_social", "py:check_skills_crews", "py:check_commitments", "py:check_mandates", "py:check_long_world",
+}
 SENSITIVE_ENV_VARS = {
     "SOCIETYSIM_VERIFIER_KEY",
     "GITHUB_TOKEN",
@@ -424,6 +431,18 @@ def _discover_suite_commands(
     return commands
 
 
+def _suite_batches(
+    suite_commands: list[tuple[str, list[str], str, int | None]],
+) -> list[list[tuple[str, list[str], str, int | None]]]:
+    """One batch per suite, longest first. Suites that build a project of their own against the sources share one batch, so no two builds write to the same folders."""
+    building, single = [], []
+    for suite in suite_commands:
+        script = next(Path(part) for part in suite[1] if part.endswith(".py"))
+        (building if '"build"' in script.read_text(encoding="utf-8") else single).append(suite)
+    single.sort(key=lambda suite: suite[0] not in LONG_SUITES)
+    return [[suite] for suite in single if suite[0] in LONG_SUITES] + ([building] if building else []) + [[suite] for suite in single if suite[0] not in LONG_SUITES]
+
+
 def run_verification(
     *,
     repo_root: Path,
@@ -531,10 +550,20 @@ def run_verification(
         print(f"[{'PASS' if rc == 0 else 'FAIL'}] csharp:HostContract ({elapsed:.2f}s)", flush=True)
         record("csharp:HostContract", rc, elapsed, tail)
 
-        for suite_id, cmd, prior_mode, min_timeout in suite_commands:
-            suite_timeout = max(timeout_seconds, min_timeout) if min_timeout else timeout_seconds
-            rc, elapsed, tail = _run_cmd(cmd, repo_root, suite_timeout, child_env)
-            print(f"[{'PASS' if rc == 0 else 'FAIL'}] {suite_id} ({elapsed:.2f}s, prior={prior_mode})", flush=True)
+        def run_suites(batch: list[tuple[str, list[str], str, int | None]]) -> list[tuple[str, int, float, str]]:
+            done = []
+            for suite_id, cmd, prior_mode, min_timeout in batch:
+                suite_timeout = max(timeout_seconds, min_timeout) if min_timeout else timeout_seconds
+                rc, elapsed, tail = _run_cmd(cmd, repo_root, suite_timeout, child_env)
+                print(f"[{'PASS' if rc == 0 else 'FAIL'}] {suite_id} ({elapsed:.2f}s, prior={prior_mode})", flush=True)
+                done.append((suite_id, rc, elapsed, tail))
+            return done
+
+        # Every suite has its own temporary folder, so several run at the same time. The receipt lists them in the same order as before.
+        with ThreadPoolExecutor(max_workers=SUITES_AT_ONCE) as pool:
+            finished = {suite[0]: suite for batch in pool.map(run_suites, _suite_batches(suite_commands)) for suite in batch}
+        for suite_id, _, prior_mode, _ in suite_commands:
+            _, rc, elapsed, tail = finished[suite_id]
             record(suite_id, rc, elapsed, tail, priorArchiveMode=prior_mode)
 
         smoke_cmd = [sys.executable, "-B", str(repo_root / "tests" / "qualify_endurance.py"), str(active_starter), starter_sha256, "--dotnet", dotnet]
