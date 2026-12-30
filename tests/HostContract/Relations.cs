@@ -23,7 +23,7 @@ internal static class RelationsContract
 
     private static readonly string[] Provides = ["actorIds", "opportunities", "actionOutcomes", "accountIds", "openingBalances"];
     private static EngineSession Open(string slot, string? encoding = null, params string[] more) =>
-        EngineSession.Connect(new(1, "town", Provides, ["identity", "social", .. more]) { CheckpointEncoding = encoding }, slot);
+        EngineSession.Connect(new(1, "town", Provides, ["identity", "social", .. more]) { Judgment = "exact", CheckpointEncoding = encoding }, slot);
 
     /// <summary>People who aren't on the map. The game says when each thing happens.</summary>
     private static EngineSession Town(string slot, string? encoding = null, params string[] more)
@@ -209,6 +209,30 @@ internal static class RelationsContract
         static string All(EngineSession game) => string.Join(" ", new[] { (Ada, Ben), (Ada, Cleo), (Ben, Ada), (Ben, "dan") }.Select(p => $"{p.Item1}-{p.Item2} {Of(game, p.Item1, p.Item2)!.Affinity}"));
     }
 
+    // An evening together or an argument moves the clock on, too. A notice that has come to its end by then doesn't keep the save from opening, and one that hasn't is still there.
+    private static void OldNews(string directory)
+    {
+        foreach (bool argue in new[] { false, true })
+            foreach (var (until, there) in new[] { (9L, false), (10L, false), (11L, true) })
+            {
+                string slot = Path.Combine(directory, $"news-{argue}-{until}.sim");
+                using (var game = Town(slot))
+                {
+                    Require(game.SetRelationRules(new(1) { Together = new(10, 1) }) && game.SetStandoffRules(new(1)) && game.AnnounceSocial(new("shut", 1, "square", "gate", "state", "closed", LearnUntil: until, PresentActors: [])).Applied, "Setup: a notice.");
+                    Require(argue ? game.RecordStandoff(new(Ben, Ada, "won") { Tick = 10 }) : game.RecordTogether(new([Ada, Ben], 10)) == 1, "Setup: something without an event of its own.");
+                    game.Save();
+                }
+                using (Open(slot)) { }
+                Require((SaveEdits.Read(slot)["social"]!["announcements"]?.AsArray().Count ?? 0) == (there ? 1 : 0), $"{(argue ? "An argument" : "An evening")} at 10, and the notice ends at {until}.");
+                // Saves from before this was right still have it. They open, and the next save is without it.
+                if (!there) continue;
+                string old = slot + ".old.sim";
+                File.WriteAllBytes(old, SaveEdits.Edited(File.ReadAllBytes(slot), save => save["social"]!["announcements"]![0]!["learnUntil"] = 9));
+                using (var game = Open(old)) game.Save();
+                Require(SaveEdits.Read(old)["social"]!["announcements"] == null, "What has ended is gone from an old save.");
+            }
+    }
+
     // Back at neutral they start all over again. The ticks before that don't count for what comes after.
     private static void BackToNeutral(string directory)
     {
@@ -316,7 +340,7 @@ internal static class RelationsContract
     /// <summary>Four people in a camp, with dan on a hill two ticks away.</summary>
     private static EngineSession Camp(string slot, out HostManifest manifest, string? encoding = null, string execution = "sim")
     {
-        manifest = new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social", "behavior"]) { CheckpointEncoding = encoding };
+        manifest = new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social", "behavior"]) { Judgment = "exact", CheckpointEncoding = encoding };
         var game = EngineSession.Connect(manifest, slot);
         game.DefineNeed(new("rest", 100, 0)); game.DefineResource(new("bed", 100_000));
         foreach (string place in new[] { "camp", "hill" }) game.SupplyTarget(new("bed-" + place, "bed", 90_000, 1));
@@ -529,7 +553,7 @@ internal static class RelationsContract
     private static void EachWithItsOwnClock(string directory)
     {
         string slot = Path.Combine(directory, "trade.sim");
-        HostManifest manifest = new(1, "town", Provides, ["identity", "social", "economy", "commerce"]);
+        HostManifest manifest = new(1, "town", Provides, ["identity", "social", "economy", "commerce"]) { Judgment = "exact" };
         using (var game = Town(slot, null, "economy", "commerce"))
         {
             Require(game.Trade(new("s1", "stock", Ada, 100, Site: "camp", Good: "corn", Units: 5)) && game.SetRelationRules(new(1) { Fade = 10, Together = new(4, 5) }), "Setup: a trade, and then rules.");
@@ -730,7 +754,7 @@ internal static class RelationsContract
         }
         foreach (var (how, hears) in new[] { ("nothing", false), ("bond", false), ("help", true), ("together", true), ("again", false) })
         {
-            using var game = EngineSession.Connect(new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social", "behavior"]), Path.Combine(directory, $"news-{how}.sim"));
+            using var game = EngineSession.Connect(new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social", "behavior"]) { Judgment = "exact" }, Path.Combine(directory, $"news-{how}.sim"));
             foreach (string who in new[] { Ada, Ben }) { game.BindActor(new(who, who, "person")); game.RecordLifecycle(new($"start-{who}", 0, who, "arrive")); }
             game.DefineNeed(new("rest", 100, 0)); game.SetupAutonomy(new([new("camp", ["hill"], []), new("hill", ["camp"], [])]));
             Require(game.DefineRubric(new("near", 1) { Peers = 1_000 }) && game.SetRelationRules(new(1) { Together = new(40, 1) }) && game.SetCharacter(new(Ben, 1)) && game.ReportHome(new(Ben, 1, 0, "camp")), "Setup: Ben lives in the camp.");
@@ -771,7 +795,7 @@ internal static class RelationsContract
     private static void BrokenSaves(string directory)
     {
         string slot = Path.Combine(directory, "broken.sim");
-        var manifest = new HostManifest(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social"]);
+        var manifest = new HostManifest(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "social"]) { Judgment = "exact" };
         using (var game = Town(slot))
         {
             At(game, 5); Require(game.SetRelationRules(new(1) { Fade = 10, Together = new(4, 5) }), "Setup: rules.");
@@ -793,7 +817,7 @@ internal static class RelationsContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { Fades, LikeCounting, TimeTogetherCounts, ItIsOneNumber, BackToNeutral, WhoSuitsWhom, HowItStarts, Reasons, FriendsComeAbout, AnyStep, HistoryAgain, WithoutRules, WrongCalls, TheyKnowEachOther, EachWithItsOwnClock, WhatTheyThinkThen, OnTheMap, ALie, AnEveningIsMoreThanPoints, WithoutTheMap, BrokenSaves }) scene(directory);
+        foreach (var scene in new[] { Fades, LikeCounting, TimeTogetherCounts, ItIsOneNumber, OldNews, BackToNeutral, WhoSuitsWhom, HowItStarts, Reasons, FriendsComeAbout, AnyStep, HistoryAgain, WithoutRules, WrongCalls, TheyKnowEachOther, EachWithItsOwnClock, WhatTheyThinkThen, OnTheMap, ALie, AnEveningIsMoreThanPoints, WithoutTheMap, BrokenSaves }) scene(directory);
         Console.WriteLine("PASS: #441 relations change with time");
     }
 }

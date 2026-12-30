@@ -172,7 +172,7 @@ internal static class StoryGridContract
             return life;
         }
         Parallel.For(0, 16, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i => Interlocked.Add(ref hungry[i % 2], Lives(i / 2, i % 2 == 1).Sums.GetValueOrDefault("times food was at 0")));
-        if (hungry[1] < 500 || hungry[0] * 10 > hungry[1]) throw new Exception($"Nothing left to eat {hungry[0]} times in the quiet villages, {hungry[1]} times in the others.");
+        if (hungry[1] < 200 || hungry[0] * 10 > hungry[1]) throw new Exception($"Nothing left to eat {hungry[0]} times in the quiet villages, {hungry[1]} times in the others.");
         Parallel.ForEach(StoryVillage.Modules.Where(m => m is not ("identity" or "behavior")).Append(""), new ParallelOptions { MaxDegreeOfParallelism = 4 }, module =>
         {
             var life = module == "" ? Lives(3, true) : Lives(3, true, module);

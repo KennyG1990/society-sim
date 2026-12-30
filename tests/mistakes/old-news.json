@@ -1,0 +1,9 @@
+{
+  "tests": ["RelationsContract"],
+  "mistakes": [
+    {"name": "an evening leaves old notices in", "file": "Hosting/Relations.cs", "old": "        GetsTo(at);", "new": "        Tick = Math.Max(Tick, at);"},
+    {"name": "a standoff leaves old notices in", "file": "Hosting/Standoffs.cs", "old": "        GetsTo(at);", "new": "        Tick = Math.Max(Tick, at);"},
+    {"name": "spoiled saves stay closed", "file": "Hosting/SocialAnnouncements.cs", "old": "Check(ann.LearnUntil > latest);", "new": "Check(ann.LearnUntil > Tick);"},
+    {"name": "spoiled saves keep what has ended", "file": "Hosting/SocialAnnouncements.cs", "old": "        PruneAnnouncements(Tick);\n        // Saves from before #561", "new": "        // Saves from before #561"}
+  ]
+}

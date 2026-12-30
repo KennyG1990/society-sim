@@ -19,7 +19,7 @@ internal static class ExploreInTimeContract
     }
 
     internal static HostManifest Manifest(string? encoding = null) =>
-        new(1, "explore", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
+        new(1, "explore", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact", CheckpointEncoding = encoding };
 
     private static string Place(int i) => $"p{i:D2}";
 

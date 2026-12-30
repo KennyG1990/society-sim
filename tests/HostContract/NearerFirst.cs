@@ -45,7 +45,7 @@ internal static class NearerFirstContract
 
     private static EngineSession Open(string root, string name, bool mood = false) =>
         EngineSession.Connect(new(1, "near", ["actorIds", "opportunities", "actionOutcomes", "witnesses"],
-                ["identity", "memory", "retrieval", "behavior", "deliberation", .. mood ? new[] { "affect" } : []]),
+                ["identity", "memory", "retrieval", "behavior", "deliberation", .. mood ? new[] { "affect" } : []]) { Judgment = "exact" },
             Path.Combine(root, $"near-{name}-{Guid.NewGuid():N}.sim"));
 
     /// <summary>
@@ -326,14 +326,16 @@ internal static class NearerFirstContract
         Map(game, ["field-home", "till-home", "bed-home"], ("there", 1, []));
         Person(game);
         long batch = 0, tick = Seen(game, 1, ref batch), end = tick + 60;
-        game.AddNeed(new("p", "rest", 90));
+        game.AddNeed(new("p", "rest", 74));
         game.AddNeed(new("p", "coin", 0));
-        for (int times = 0; Mind(game).Step == null && tick < end;)
+        // Both can be over by the end of a tick, so it goes by what they did.
+        var did = new List<LifeEvent>();
+        for (int times = 0; did.All(e => e.Step?.ActionId == null) && tick < end;)
         {
             game.SetInclination(new("p", "comfort", -60, ++times, tick, "profile", Until: tick + 3));
-            To(game, ++tick, ref batch);
+            did.AddRange(To(game, ++tick, ref batch));
         }
-        Require(Mind(game).Step?.ActionId == "sell", $"Of two jobs the cheaper one wins, also when the slow one would outlast a dislike: {Mind(game).Step}.");
+        Require(did.FirstOrDefault(e => e.Step?.ActionId != null)?.Step!.ActionId == "sell", $"Of two jobs the cheaper one wins, also when the slow one would outlast a dislike: {string.Join(" ", did.Select(e => $"{e.Kind} {e.Step?.ActionId}@{e.Tick}"))}.");
         cases++;
     }
 
@@ -356,9 +358,9 @@ internal static class NearerFirstContract
         game.AddNeed(new("p", "rest", 100));
         game.AddNeed(new("p", "clean", 0));
         Require(game.SetAmbition(new("p", "rest", 1, from + 10_000)), "Setup: a goal.");
-        long tick = from;
-        while (Mind(game).Step == null && tick < from + 60) To(game, ++tick, ref batch);
+        // They decide right away, so what counts is what's missing now.
         long missing = 200 - Level(game, "rest");
+        To(game, from + 1, ref batch);
         Require(Mind(game).Step?.ActionId == "wash" && Mind(game).Search!.Value == 2 * 3 * (missing * missing - (missing - 70) * (missing - 70)),
             $"With {missing} missing, washing and sleeping are worth what both give back of that, not {Mind(game).Search}, {Mind(game).Step}.");
         cases++;
@@ -369,7 +371,7 @@ internal static class NearerFirstContract
         // The bench gives back rest and joy, but nobody starts there for joy once they have 60. On the way joy would drop below that.
         // They miss joy most, so while the bench doesn't help with it they look at the cave they haven't seen.
         int cave = 0, bench = 0;
-        for (int start = 66; start <= 98; start += 2)
+        for (int start = 50; start <= 82; start += 2)
         {
             using var game = Open(root, "helps");
             game.DefineNeed(new("rest", 100, 0, 1));
@@ -382,10 +384,11 @@ internal static class NearerFirstContract
             Require(game.ReviseHabitat(new(3, "add", "cave")) && game.ReviseHabitat(new(4, "connect", "home", "cave")) && game.ReviseHabitat(new(5, "connect", "cave", "home")), "Setup: a cave.");
             game.AddNeed(new("p", "rest", 50));
             game.AddNeed(new("p", "joy", start));
-            while (Mind(game).Step == null && tick < end) To(game, ++tick, ref batch);
-            int joy = Level(game, "joy");
+            // It's next door, so they can be back by the end of the tick. What counts is where they went first, and how much joy they had then.
+            int joy; LifeEvent? went;
+            do { joy = Level(game, "joy"); went = To(game, ++tick, ref batch).Find(e => e.Step?.Destination != null); } while (went == null && tick < end);
             bool looks = joy is >= 60 and < 75;
-            Require(Mind(game).Step?.Destination == (looks ? "cave" : "there"), $"With {joy} joy they {(looks ? "don't count on the bench for it" : "go to the bench")}: {Mind(game).Step}.");
+            Require(went?.Step!.Destination == (looks ? "cave" : "there"), $"With {joy} joy they {(looks ? "don't count on the bench for it" : "go to the bench")}: {went}.");
             if (looks) cave++; else bench++;
             cases++;
         }

@@ -205,7 +205,7 @@ if __name__=="__main__":
         coop.site=site
         coop.mixed=False
         cfg=root/"groups.json"
-        cfg.write_text(json.dumps(dict(version=1,world="five",enable=["identity","social","economy","institutions"],
+        cfg.write_text(json.dumps(dict(version=1,judgment="exact",world="five",enable=["identity","social","economy","institutions"],
             provides=["actorIds","accountIds","openingBalances"])))
         auto=root/"aid.json"
         auto.write_text(json.dumps(coop.MANIFEST))

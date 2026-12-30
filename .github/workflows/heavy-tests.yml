@@ -1,0 +1,96 @@
+name: Heavy tests
+
+# What takes too long for one computer, spread over many: planted mistakes and random stories. Started by hand, for any branch.
+on:
+  workflow_dispatch:
+    inputs:
+      mistakes:
+        description: "A list in tests/mistakes, such as need-levels. Empty for none"
+        type: string
+        default: ""
+      stories:
+        description: "Random stories, such as 5000-9000. Empty for none"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  parts:
+    runs-on: ubuntu-latest
+    outputs:
+      mistakes: ${{ steps.split.outputs.mistakes }}
+      stories: ${{ steps.split.outputs.stories }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: split
+        env:
+          MISTAKES: ${{ inputs.mistakes }}
+          STORIES: ${{ inputs.stories }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re
+          name, stories = os.environ["MISTAKES"], os.environ["STORIES"]
+          assert name or stories, "Name a list of mistakes, some stories, or both."
+          parts = []
+          if name:
+              assert re.fullmatch(r"[a-z0-9-]+", name), "Only the name, such as need-levels."
+              many = len(json.load(open(f"tests/mistakes/{name}.json", encoding="utf-8"))["mistakes"])
+              count = max(1, min(12, -(-many // 6)))
+              parts = [f"{i}/{count}" for i in range(1, count + 1)]
+          print("mistakes=" + json.dumps(parts))
+          ranges = []
+          if stories:
+              found = re.fullmatch(r"(\d+)-(\d+)", stories)
+              assert found and int(found[1]) < int(found[2]), "Stories go from a number to a higher one, such as 5000-9000."
+              start, end = int(found[1]), int(found[2])
+              step = max(1, -(-(end - start) // 8))
+              ranges = [f"{a}-{min(a + step, end)}" for a in range(start, end, step)]
+          print("stories=" + json.dumps(ranges))
+          PY
+
+  mistakes:
+    needs: parts
+    if: needs.parts.outputs.mistakes != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.parts.outputs.mistakes) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Plant mistakes
+        env:
+          MISTAKES: ${{ inputs.mistakes }}
+          PART: ${{ matrix.part }}
+        run: |
+          set -o pipefail
+          python3 tools/plant_mistakes.py "tests/mistakes/$MISTAKES.json" --part "$PART" --at-once 2 2>&1 | tee result.txt
+      - name: Show the result
+        if: always()
+        run: |
+          if [ -f result.txt ]; then { echo '```'; cat result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; fi
+
+  stories:
+    needs: parts
+    if: needs.parts.outputs.stories != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        stories: ${{ fromJSON(needs.parts.outputs.stories) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Tell the stories
+        env:
+          STORIES: ${{ matrix.stories }}
+        run: dotnet run --project tests/HostContract -c Release -- stories

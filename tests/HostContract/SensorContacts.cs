@@ -41,7 +41,7 @@ internal static class SensorContactsContract
             ? ["identity", "sensors", .. (extraModules ?? [])]
             : ["identity", .. (extraModules ?? [])];
         string[] provides = ["actorIds", .. (extraProvides ?? [])];
-        return new(1, world, provides, enable) { CheckpointEncoding = encoding };
+        return new(1, world, provides, enable) { Judgment = "exact", CheckpointEncoding = encoding };
     }
 
     private static JsonObject ReadCheckpointRoot(string slot)

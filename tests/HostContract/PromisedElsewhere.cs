@@ -16,7 +16,7 @@ internal static partial class PromisedOnceContract
         internal Land(string directory, int meal, string places, string roads, int cost = 0, int breadCost = 0, bool host = false, int stew = 50, int bread = 30, int fun = 0, int nap = 1)
         {
             this.host = host;
-            Game = EngineSession.Connect(new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]), Path.Combine(directory, $"land-{Guid.NewGuid():N}.sim"));
+            Game = EngineSession.Connect(new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]) { Judgment = "exact" }, Path.Combine(directory, $"land-{Guid.NewGuid():N}.sim"));
             // Nothing helps fame.
             foreach (string need in new[] { "food", "pay", "fun", "rest", "fame" }) Game.DefineNeed(new(need, 100, 0));
             foreach (string what in new[] { "stew", "bread", "roast", "shift", "toy", "bed" }) Game.DefineResource(new(what, 1_000));

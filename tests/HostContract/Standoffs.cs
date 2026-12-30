@@ -26,7 +26,7 @@ internal static class StandoffsContract
     /// <summary>Four people who aren't on a map. The game says when each thing happens.</summary>
     private static EngineSession Town(string slot, string? encoding = null, params string[] more)
     {
-        var game = EngineSession.Connect(new(1, "town", Provides, ["identity", "social", .. more]) { CheckpointEncoding = encoding }, slot);
+        var game = EngineSession.Connect(new(1, "town", Provides, ["identity", "social", .. more]) { Judgment = "exact", CheckpointEncoding = encoding }, slot);
         foreach (string who in new[] { Ada, Ben, Cleo, Dan }) game.BindActor(new(who, who, "person"));
         return game;
     }
@@ -65,7 +65,7 @@ internal static class StandoffsContract
             Require(game.RecordStandoff(new(Cleo, Ada, "won")) && Way(game, Cleo, Ada)!.Way == 100 && Boldness(game, Cleo) == 20 && game.RecordStandoff(new(Cleo, Ada, "won")) && Boldness(game, Cleo) == 30, $"The new steps: {Text(game.StandoffStatus(new(Cleo)))}");
             game.Save();
         }
-        using var again = EngineSession.Connect(new(1, "town", Provides, ["identity", "social"]), slot);
+        using var again = EngineSession.Connect(new(1, "town", Provides, ["identity", "social"]) { Judgment = "exact" }, slot);
         Require(Way(again, Ben, Ada) is { Way: -21, Times: 3 } && Boldness(again, Ben) == 40 && again.StandoffStatus(new(Ada)).Tick == 3, "Opened again, it's the same.");
     }
 
@@ -128,7 +128,7 @@ internal static class StandoffsContract
             Require(game.RecordStandoff(new(Ben, Ada, "lost")) && Way(game, Ben, Ada)!.Way == 0 && Boldness(game, Ben) == 0, $"Neutral: {Text(game.StandoffStatus(new(Ben)))}");
             game.Save();
         }
-        using (var again = EngineSession.Connect(new(1, "town", Provides, ["identity", "social"]), slot)) Require(Way(again, Ben, Ada) is { Way: 0, Times: 2 }, "It opens.");
+        using (var again = EngineSession.Connect(new(1, "town", Provides, ["identity", "social"]) { Judgment = "exact" }, slot)) Require(Way(again, Ben, Ada) is { Way: 0, Times: 2 }, "It opens.");
         // By far the latest tick that another module takes.
         using var late = Town(Path.Combine(directory, "far.sim"), null, "economy", "commerce");
         Require(late.SetStandoffRules(new(1) { Fade = 1_000_000_000 }) && late.RecordStandoff(new(Ben, Ada, "won")) && late.Trade(new("s1", "stock", Ada, 1L << 62, Site: "camp", Good: "corn", Units: 5)), "Setup: a trade at the end of time.");
@@ -161,7 +161,7 @@ internal static class StandoffsContract
         game.BindActor(new("aaa", "aaa", "person")); game.Save();
         string All(EngineSession g) => string.Join(" ", many.Skip(1).Select(o => Text(g.WeighStandoff(new(many[0], [new(o, 5), new("aaa")])))));
         string kept = All(game); game.Dispose();
-        using var again = EngineSession.Connect(new(1, "town", Provides, ["identity", "social"]), slot);
+        using var again = EngineSession.Connect(new(1, "town", Provides, ["identity", "social"]) { Judgment = "exact" }, slot);
         Require(All(again) == kept, "Opened again, they decide differently.");
     }
 
@@ -205,7 +205,7 @@ internal static class StandoffsContract
     /// <summary>A camp where people have a character, and two places next to it.</summary>
     private static EngineSession Camp(string slot, out HostManifest manifest, int people, string? nerve = "bold", string? encoding = null, StandoffRules? rules = null)
     {
-        manifest = new(1, "camp", Provides, ["identity", "social", "behavior"]) { CheckpointEncoding = encoding };
+        manifest = new(1, "camp", Provides, ["identity", "social", "behavior"]) { Judgment = "exact", CheckpointEncoding = encoding };
         var game = EngineSession.Connect(manifest, slot);
         game.DefineNeed(new("calm", 100, 0));
         game.SetupAutonomy(new([new("camp", [], [])]));
@@ -298,7 +298,7 @@ internal static class StandoffsContract
     /// <summary>Two fires, one step from Ada's home. Ben sits at one of them, and Cleo at the other one. Only Ada goes around. She has something to do at both first, so she knows them.</summary>
     private static EngineSession Fires(string slot, string ben, bool first, int? weight, int visits, int gather, int wash, string? encoding = null, bool rules = true, params string[] more)
     {
-        var game = EngineSession.Connect(new(1, "camp", Provides, ["identity", "social", "behavior", .. more]) { CheckpointEncoding = encoding }, slot);
+        var game = EngineSession.Connect(new(1, "camp", Provides, ["identity", "social", "behavior", .. more]) { Judgment = "exact", CheckpointEncoding = encoding }, slot);
         game.DefineNeed(new("calm", 100, 0)); game.DefineResource(new("water", 1_000_000));
         game.DefineAction(new("wash", 1, "water", 1, 2, [new("calm", 1)]) { Discretionary = true }); game.DefineAction(new("fetch", 1, "water", 1, 3, [new("calm", 1)]));
         foreach (string fire in new[] { "east", "west" }) game.SupplyTarget(new($"well-{fire}", "water", 900_000, 1));
@@ -392,7 +392,7 @@ internal static class StandoffsContract
     /// <summary>One fire close to where they live, and another one further away. Five go to a fire in their free time. Ben sits at the one close by.</summary>
     private static EngineSession Hearth(string slot, int? weight, string? encoding = null, bool fresh = true, string boss = Ben, int crowd = 0)
     {
-        var game = EngineSession.Connect(new(1, "camp", Provides, ["identity", "social", "behavior"]) { CheckpointEncoding = encoding }, slot);
+        var game = EngineSession.Connect(new(1, "camp", Provides, ["identity", "social", "behavior"]) { Judgment = "exact", CheckpointEncoding = encoding }, slot);
         if (!fresh) return game;
         game.DefineNeed(new("calm", 100, 0)); game.DefineResource(new("wall", 1_000_000)); game.DefineAction(new("guard", 1, "wall", 1, 9_000, [new("calm", 1)])); game.SupplyTarget(new("gate", "wall", 900_000, 1));
         game.DefineResource(new("wood", 1_000_000)); game.DefineAction(new("fetch", 1, "wood", 1, 3, [new("calm", 1)])); game.SupplyTarget(new("logs", "wood", 900_000, 1));
@@ -489,7 +489,7 @@ internal static class StandoffsContract
         const int Retention = 60;
         foreach (int? fade in new int?[] { null, 1 })
         {
-            using var game = EngineSession.Connect(new(1, "camp", Provides, ["identity", "social", "behavior"]), Path.Combine(directory, $"long-{fade}.sim"));
+            using var game = EngineSession.Connect(new(1, "camp", Provides, ["identity", "social", "behavior"]) { Judgment = "exact" }, Path.Combine(directory, $"long-{fade}.sim"));
             game.DefineNeed(new("fun", 100, 0)); game.DefineResource(new("toy", 1_000_000)); game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 1)])); game.SupplyTarget(new("ball", "toy", 900_000, 1));
             game.SetupAutonomy(new([new("home", ["square"], []), new("square", ["home"], ["ball"])], Retention: Retention));
             string[] crowd = [.. Enumerable.Range(0, 20).Select(i => $"n{i:00}")];
@@ -525,7 +525,7 @@ internal static class StandoffsContract
         foreach (string way in new[] { "on", "off", "saved" })
         {
             bool off = way != "on"; string slot = Path.Combine(directory, $"dies-{way}.sim");
-            HostManifest all = new(1, "camp", Provides, ["identity", "social", "behavior"]), less = all with { Enable = ["identity", "behavior"] };
+            HostManifest all = new(1, "camp", Provides, ["identity", "social", "behavior"]) { Judgment = "exact" }, less = all with { Enable = ["identity", "behavior"] };
             using (var game = Hearth(slot, 200))
             {
                 game.AdvanceAutonomy(new(5, 512, 1) { SessionId = game.ReadExecution(new()).SessionId });
@@ -669,7 +669,7 @@ internal static class StandoffsContract
         using (var game = Town(town, null, "network")) { Require(game.SetStandoffRules(new(1)) && game.RecordStandoff(new(Ben, Ada, "won") { Tick = 80 }), "Setup: a fight."); game.Save(); }
         foreach (string[] on in new[] { new[] { "identity", "social", "network" }, ["identity", "network"] })
         {
-            using var game = EngineSession.Connect(new(1, "town", Provides, on), town);
+            using var game = EngineSession.Connect(new(1, "town", Provides, on) { Judgment = "exact" }, town);
             Require(Refused(() => game.DefineSettlement(new("early", 20, "alpha"))) != "nothing" && game.DefineSettlement(new("late", 80, "alpha")), $"Nothing new at tick 20, with {string.Join(", ", on)}.");
         }
         using (var game = Town(Path.Combine(directory, "fork.sim")))
@@ -682,7 +682,7 @@ internal static class StandoffsContract
         }
         foreach (bool fight in new[] { false, true })
         {
-            using var game = EngineSession.Connect(new(1, "town", Provides, ["identity", "social", "behavior"]), Path.Combine(directory, $"news-{fight}.sim"));
+            using var game = EngineSession.Connect(new(1, "town", Provides, ["identity", "social", "behavior"]) { Judgment = "exact" }, Path.Combine(directory, $"news-{fight}.sim"));
             foreach (string who in new[] { Ada, Ben }) { game.BindActor(new(who, who, "person")); game.RecordLifecycle(new($"start-{who}", 0, who, "arrive")); }
             game.DefineNeed(new("rest", 100, 0)); game.SetupAutonomy(new([new("camp", ["hill"], []), new("hill", ["camp"], [])]));
             Require(game.DefineRubric(new("near", 1) { Peers = 1_000 }) && game.SetStandoffRules(new(1)) && game.SetCharacter(new(Ben, 1)) && game.ReportHome(new(Ben, 1, 0, "camp")) && game.RecordSocial(new("know", 0, Ada, "bond", Ben) { Affinity = 50 }) && game.ReportHome(new(Ben, 2, 0, "hill")), "Setup: he moves to the hill, and Ada doesn't know.");
@@ -694,7 +694,7 @@ internal static class StandoffsContract
     private static void BrokenSaves(string directory)
     {
         string slot = Path.Combine(directory, "broken.sim");
-        var manifest = new HostManifest(1, "town", Provides, ["identity", "social"]);
+        var manifest = new HostManifest(1, "town", Provides, ["identity", "social"]) { Judgment = "exact" };
         using (var game = Town(slot))
         {
             game.BindActor(new("eve", "eve", "person"));

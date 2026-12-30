@@ -34,7 +34,7 @@ internal static class InclinationsContract
                     ? ["identity", "behavior", "skills", "affect", "social", "memory", "network"]
                     : ["identity", "behavior", "skills", "affect", "social", "network"])
                 : ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             CheckpointEncoding = encoding
         };
 

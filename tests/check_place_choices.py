@@ -19,7 +19,7 @@ def check_example(root, client, guide):
     config = root / "example.json"
     config.write_text(json.dumps({"version": 1, "world": "example", "provides": ["actorIds", "opportunities", "actionOutcomes"],
                                   "enable": ["identity", "behavior", "social"]}))
-    [lines, _, _], [answers, _, [enough]] = blocks(guide, "jsonl"), blocks(guide, "json")
+    [lines, *_], [answers, _, [enough]] = blocks(guide, "jsonl"), blocks(guide, "json")
     with client(config, root / "example.sim") as game:
         given = [(line["op"], game.call(line["op"], **line["data"])) for line in lines]
         assert [reply for op, reply in given if op == "choosePlace"] == answers, given
@@ -36,7 +36,7 @@ def check_relations(root, client, guide):
     """The examples about how places relate: what can be seen and heard from where, and two people who choose by it."""
     config = root / "relations.json"
     config.write_text(json.dumps({"version": 1, "world": "relations", "provides": ["actorIds", "opportunities", "actionOutcomes"], "enable": ["identity", "behavior"]}))
-    [_, relate, rubrics], [_, [option], _] = blocks(guide, "jsonl"), blocks(guide, "json")
+    [_, relate, rubrics, *_], [_, [option], _] = blocks(guide, "jsonl"), blocks(guide, "json")
     for _ in range(2):
         with client(config, root / "relations.sim") as game:
             if not game.call("behaviorStatus")["actors"]:

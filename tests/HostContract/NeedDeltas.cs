@@ -22,7 +22,7 @@ internal static class NeedDeltasContract
             1,
             "v4-need-deltas",
             ["actorIds", "opportunities", "actionOutcomes"],
-            ["identity", "behavior", "network"]);
+            ["identity", "behavior", "network"]) { Judgment = "exact" };
 
         using (var session = EngineSession.Connect(manifest, slot))
         {
@@ -142,7 +142,7 @@ internal static class NeedDeltasContract
             "v4-nd-auto",
             ["actorIds", "opportunities", "actionOutcomes"],
             ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             CheckpointEncoding = "br2",
             Compaction = new(16, 16, 16) { RetainNeedDeltas = 10 }
         };
@@ -266,7 +266,7 @@ internal static class NeedDeltasContract
 
         // 3. sim-mode negative-effect drain recovery (HIGH 1) & tightened sleep wake (LOW 2)
         string simSlot = Path.Combine(directory, "need-deltas-sim.sim");
-        var simManifest = new HostManifest(1, "v4-nd-sim", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+        var simManifest = new HostManifest(1, "v4-nd-sim", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" };
         using (var sim = EngineSession.Connect(simManifest, simSlot))
         {
             sim.BindActor(new("hk-s1", "s1", "worker", [], [], [], []));

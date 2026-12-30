@@ -33,7 +33,7 @@ public sealed record SeenPlace(string SiteId, long Tick)
 
 internal sealed partial class Behavior
 {
-    internal const int MaxSeenPlaces = 256, MaxVain = 1_000_000, MaxBreaks = 30;
+    internal const int MaxSeenPlaces = 256, MaxVain = 1_000_000, MaxBreaks = 30, BiteShare = 3;
 
     // Where they look for the sake of a need. First where they haven't been since they started looking, and near places first. Then the one with the most time since they were
     // there for each tick of the way. So everywhere they can get to has its turn, however large the map is and however soon they forget what they've seen (#559).
@@ -64,7 +64,7 @@ internal sealed partial class Behavior
         {
             if (Array.Find(actor.Levels, l => l.NeedId == s.NeedId) is not { } need) continue;
             int level = Level(need, tick);
-            bool enough = level * 100L >= (long)needs[s.NeedId].Capacity * mind.Profile.Threshold && level >= WatchBelow(mind, s.NeedId, tick), helped = level > s.Level && FoundHere(mind, s.NeedId);
+            bool enough = level * 100L >= (long)needs[s.NeedId].Capacity * Bothers(mind.Profile, s.NeedId) && level >= WatchBelow(mind, s.NeedId, tick), helped = level > s.Level && FoundHere(mind, s.NeedId);
             if (helped && enough || s.Enough is long since && tick - since >= World.Retention) continue;
             found |= helped;
             left.Add(s with { Level = level, Enough = enough ? s.Enough ?? tick : null });

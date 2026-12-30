@@ -45,7 +45,7 @@ internal static class DiscretionaryContract
     private static HostManifest FullManifest(string world, string? encoding = null, CompactionPolicy? compaction = null) =>
         new(1, world, ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
             ["identity", "behavior", "social", "coalitions", "affect", "memory"])
-        {
+        { Judgment = "exact",
             CheckpointEncoding = encoding,
             Compaction = compaction,
             RequiresCapabilities = new() { ["discretionaryIntents"] = 1 }
@@ -58,7 +58,7 @@ internal static class DiscretionaryContract
         Require(caps.TryGetValue("discretionaryIntents", out var discCap) && discCap.Module == "behavior" && discCap.Version == 1,
             "Missing discretionaryIntents capability in ModuleCatalog.");
 
-        var minManifest = new HostManifest(1, "v4-s5-parity", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+        var minManifest = new HostManifest(1, "v4-s5-parity", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" };
         string optA = Path.Combine(directory, "v4s5-opt-a.sim");
         string optB = Path.Combine(directory, "v4s5-opt-b.sim");
         using (var s = EngineSession.Connect(minManifest, optA))
@@ -391,7 +391,7 @@ internal static class DiscretionaryContract
         string mixedSlot = Path.Combine(directory, "v4s5-mixed.sim");
         var hostManifest = new HostManifest(1, "v4-s5-mixed", ["actorIds", "opportunities", "actionOutcomes"],
             ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new() { ["discretionaryIntents"] = 1 }
         };
         using (var s = EngineSession.Connect(hostManifest, mixedSlot))

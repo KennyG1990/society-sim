@@ -16,7 +16,7 @@ def social(g, eid, who, kind, tick=0, **fields):
 def cfg(root, name, modules, extra_provides=(), encoding=None):
     path = root / (name + ".json")
     manifest = dict(
-        version=1,
+        version=1,judgment="exact",
         world=name,
         enable=["identity", "social", *modules],
         provides=["actorIds", *extra_provides],

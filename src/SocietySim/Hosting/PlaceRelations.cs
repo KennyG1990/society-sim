@@ -190,12 +190,9 @@ internal sealed partial class Behavior
         (int Value, string? Other) most = (0, null);
         foreach (var r in place.Relations ?? [])
             if (r.Relation == asked.Relation && r.Incoming == asked.Incoming && (r.Value > most.Value || r.Value == most.Value && string.CompareOrdinal(r.Other, most.Other) < 0) &&
-                (asked.SiteId == null || r.Other == asked.SiteId) && (asked.Kind == null || around.Kinds(r.Other)?.Contains(asked.Kind, StringComparer.Ordinal) == true) &&
-                (asked.Peers != true || around.Homes.Contains(r.Other)))
+                (asked.SiteId == null || r.Other == asked.SiteId) && (asked.Kind == null || around.Is(r.Other, asked.Kind)) &&
+                (asked.Peers != true || around.Home(r.Other)))
                 most = (r.Value, r.Other);
         return most;
     }
-
-    /// <summary>What the actor knows about the places around: which kinds they are, and which are homes of people they like.</summary>
-    private sealed record Surroundings(Func<string, string[]?> Kinds, HashSet<string> Homes);
 }

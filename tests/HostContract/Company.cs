@@ -29,7 +29,7 @@ internal static class CompanyContract
         internal Village(string slot, int? likes = 60, int? likedBack = 0, int? weight = 100, int thirst = 2, int hunger = 0, int dwell = 2, int drink = 3, bool lake = false, int visits = 0, string execution = "sim", int? adaWaits = null, string? encoding = null, bool cleo = false, params string[] more)
         {
             this.cleo = cleo; this.execution = execution;
-            Manifest = new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social", .. more]) { CheckpointEncoding = encoding };
+            Manifest = new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social", .. more]) { Judgment = "exact", CheckpointEncoding = encoding };
             Game = EngineSession.Connect(Manifest, slot);
             Game.DefineNeed(new("water", 100, thirst)); Game.DefineNeed(new("food", 100, hunger)); Game.DefineNeed(new("fun", 100, 0));
             foreach (string what in new[] { "water", "bread" }) Game.DefineResource(new(what, 100_000));
@@ -317,7 +317,7 @@ internal static class CompanyContract
             foreach (int seed in new[] { 1, 2, 3 })
             {
                 var dice = new Random(seed);
-                using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]), Path.Combine(directory, $"pairs-{name}-{weight}-{seed}.sim"));
+                using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]) { Judgment = "exact" }, Path.Combine(directory, $"pairs-{name}-{weight}-{seed}.sim"));
                 (string Need, string Act, string What, string At, int Gives, int Takes)[] ways = [("water", "drink", "spring", "well", 60, 3), ("food", "eat", "corn", "field", 70, 4), ("rest", "nap", "bed", "home", 80, 12)];
                 foreach (var w in ways) { game.DefineNeed(new(w.Need, 200 * room, 1)); game.DefineResource(new(w.What, 1_000_000)); game.DefineAction(new(w.Act, 1, w.What, 1, w.Takes, [new(w.Need, w.Gives * room)])); game.SupplyTarget(new($"{w.What}-1", w.What, 900_000, 1)); }
                 game.SetupAutonomy(new([.. new[] { "home", "well", "field" }.Select(at => new Site(at, at == "home" ? ["field", "well"] : ["home"], [.. ways.Where(w => w.At == at).Select(w => $"{w.What}-1")]))], Retention: 5_000));
@@ -363,7 +363,7 @@ internal static class CompanyContract
         internal Town(string slot, (string A, string B, int Ticks)[] roads, bool host = false, int plays = 1, params string[] more)
         {
             (this.slot, this.host) = (slot, host);
-            manifest = new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social", .. more]);
+            manifest = new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social", .. more]) { Judgment = "exact" };
             Game = EngineSession.Connect(manifest, slot);
             Game.DefineNeed(new("fun", 100, 0)); Game.DefineNeed(new("water", 100, 1)); Game.DefineResource(new("toy", 100_000)); Game.DefineAction(new("play", 1, "toy", 1, plays, [new("fun", 1)]));
             string[] places = [.. roads.SelectMany(r => new[] { r.A, r.B }).Distinct().Order(StringComparer.Ordinal)];
@@ -578,7 +578,7 @@ internal static class CompanyContract
         for (int seed = 0; seed < 200; seed++)
         {
             var dice = new Random(seed); int many = dice.Next(3, 13); double share = dice.Next(1, 4) / (double)many;
-            using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]), Path.Combine(directory, $"wait-{seed}.sim"));
+            using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]) { Judgment = "exact" }, Path.Combine(directory, $"wait-{seed}.sim"));
             game.DefineNeed(new("fun", 100, 0)); game.SetupAutonomy(new([new("home", ["yard"], []), new("yard", ["home"], [])], Retention: 5_000));
             string[] who = [.. Enumerable.Range(0, many).Select(i => $"p{dice.Next(1_000):000}-{i}").Order(StringComparer.Ordinal)];
             var alone = who.Where(_ => dice.Next(6) == 0).ToHashSet(StringComparer.Ordinal); var likes = who.ToDictionary(a => a, a => who.Where(b => a != b && dice.NextDouble() < share).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
@@ -613,7 +613,7 @@ internal static class CompanyContract
     // Whom somebody likes is kept for a tick. It has to be right again as soon as something happens between two people, when they've spent time together, when liking fades, and when a group turns against somebody.
     private static void WhomTheyLike(string directory)
     {
-        using var game = EngineSession.Connect(new(1, "camp", ["actorIds"], ["identity", "social"]), Path.Combine(directory, "whom.sim"));
+        using var game = EngineSession.Connect(new(1, "camp", ["actorIds"], ["identity", "social"]) { Judgment = "exact" }, Path.Combine(directory, "whom.sim"));
         foreach (string who in new[] { "ada", "ben", "cleo", "dora" }) game.BindActor(new(who, who, "person"));
         var social = (Social)typeof(EngineSession).GetField("social", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(game)!;
         void Liked(string by, long at, string whom) => Require(string.Join(" ", social.LikedBy(by, at)) == whom, $"{by} likes {string.Join(" ", social.LikedBy(by, at))} at {at}, not {whom}");
@@ -659,7 +659,7 @@ internal static class CompanyContract
     {
         foreach (bool there in new[] { false, true }) foreach (bool leaves in new[] { false, true }) foreach (int? along in new int?[] { null, 100 }) foreach (var (tess, pia) in new[] { ("tess", "pia"), ("pia", "tess") })
         {
-            using var game = EngineSession.Connect(new(1, "pit", ["actorIds", "opportunities", "actionOutcomes", "witnesses"], ["identity", "behavior", "social", "memory"]), Path.Combine(directory, $"learn-{there}-{leaves}-{along}-{tess}.sim"));
+            using var game = EngineSession.Connect(new(1, "pit", ["actorIds", "opportunities", "actionOutcomes", "witnesses"], ["identity", "behavior", "social", "memory"]) { Judgment = "exact" }, Path.Combine(directory, $"learn-{there}-{leaves}-{along}-{tess}.sim"));
             game.DefineNeed(new("use", 100, 0)); game.DefineResource(new("clay", 100_000)); game.DefineResource(new("toy", 100_000)); game.DefineAction(new("dig", 1, "clay", 1, 1, [new("use", 1)])); game.DefineAction(new("play", 1, "toy", 1, 1, [new("use", 1)]));
             game.SupplyTarget(new("pit", "clay", 90_000, 1)); game.SupplyTarget(new("toy", "toy", 90_000, 1));
             game.SetupAutonomy(new([new("home", ["yard"], []), new("yard", ["home"], ["pit", "toy"])], [new TrialLaw("clay", 37, 1)], Retention: 5_000)); game.ReviseHabitat(new(1, "connect", "home", "yard", 30)); game.ReviseHabitat(new(2, "connect", "yard", "home", 30));
@@ -681,7 +681,7 @@ internal static class CompanyContract
     {
         foreach (string what in new[] { "promise", "need" }) foreach (int? along in new int?[] { null, 100 }) foreach (bool reopen in new[] { false, true }) foreach (var (first, other) in new[] { ("ada", "zoe"), ("zoe", "ada") })
         {
-            string slot = Path.Combine(directory, $"after-{what}-{along}-{reopen}-{first}.sim"); var manifest = new HostManifest(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]); var game = EngineSession.Connect(manifest, slot);
+            string slot = Path.Combine(directory, $"after-{what}-{along}-{reopen}-{first}.sim"); var manifest = new HostManifest(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]) { Judgment = "exact" }; var game = EngineSession.Connect(manifest, slot);
             game.DefineNeed(new("water", 100, 0)); game.DefineResource(new("cup", 1_000)); game.DefineAction(new("drink", 1, "cup", 1, 1, [new("water", 20)])); game.SupplyTarget(new("last", "cup", 1, 1)); game.SetupAutonomy(new([new("home", [], ["last"])]));
             foreach (string who in new[] { other, first }) { game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "water", 100)); game.EnrollActor(new(who, "home", Importance: who == first ? 50 : 0) { Discretionary = who == first ? Town.Free(along: along) : null }); }
             void Give() { foreach (string who in new[] { other, first }) if (what == "need") game.ReportNeedDelta(new("town", "thirst-" + who, who, "water", -80, 0, "test", "test")); else game.SetCommitment(new(who, "sip", "guild", 1, "drink", 0, 3, 50, "last")); }
@@ -708,7 +708,7 @@ internal static class CompanyContract
         };
         foreach (var (what, host, before, then) in all) foreach (bool reopen in new[] { false, true })
         {
-            string slot = Path.Combine(directory, $"happens-{what.Replace(' ', '-')}-{reopen}.sim"); var manifest = new HostManifest(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social", "regions"]); var game = EngineSession.Connect(manifest, slot);
+            string slot = Path.Combine(directory, $"happens-{what.Replace(' ', '-')}-{reopen}.sim"); var manifest = new HostManifest(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social", "regions"]) { Judgment = "exact" }; var game = EngineSession.Connect(manifest, slot);
             game.DefineNeed(new("fun", 100, 0)); game.DefineResource(new("toy", 1_000)); game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 1)])); game.SupplyTarget(new("toy", "toy", 1, 1)); game.SetupAutonomy(new([new("home", ["yard"], ["toy"]), new("yard", ["home"], [])], Execution: host ? "host" : "sim"));
             foreach (string who in new[] { "ada", "zoe" }) { game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "fun", 100)); game.EnrollActor(new(who, "home", Importance: who == "ada" ? 50 : 0) { Discretionary = who == "ada" ? Town.Free(along: 100) : null }); }
             before?.Invoke(game); long now = 0; int batch = 0; Mind Ada() => game.ReadAutonomy(new("ada")).Actor!; for (; now < 60 && Ada() is not { Priority: < 0, Turns: > 0 }; ) if (game.AdvanceAutonomy(new(now, 1, ++batch)).CaughtUp) now++;
@@ -902,7 +902,7 @@ internal static class CompanyContract
     private static (string All, int Kept, int Empty, int Along) Life(string slot, int seed, bool company, int step = 50, int budget = 512, string? encoding = null, bool reopen = false)
     {
         var dice = new Random(seed);
-        HostManifest manifest = new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]) { CheckpointEncoding = encoding };
+        HostManifest manifest = new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]) { Judgment = "exact", CheckpointEncoding = encoding };
         var game = EngineSession.Connect(manifest, slot);
         string[] places = ["home", "well", "field", "hill"], people = [.. Enumerable.Range(0, dice.Next(4, 8)).Select(i => $"p{i}")];
         (string Need, string Act, string What, string At, int Fades, int Gives, int Takes)[] ways = [("water", "drink", "spring", "well", 2, 300, 2), ("food", "eat", "corn", "field", 1, 300, 3), ("rest", "nap", "bed", "home", 1, 350, 9), ("calm", "guard", "post", "hill", 0, 1, dice.Next(1, 6))];

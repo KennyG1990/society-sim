@@ -28,7 +28,7 @@ def _cfg(
     compaction: dict | None = None,
 ) -> tuple[Path, Path]:
     cfg_path = root / f"{name}.json"
-    manifest: dict = {"version": 1, "world": name, "provides": provides, "enable": enable}
+    manifest: dict = {"version": 1, "judgment": "exact", "world": name, "provides": provides, "enable": enable}
     if encoding:
         manifest["checkpointEncoding"] = encoding
     if compaction:
@@ -306,7 +306,7 @@ def test_counterfactual_forks_and_budgets(root: Path, GameConnection) -> None:
             denied(g, "forkCall", forkId=ro["forkId"], op="transfer",
                    data={"eventId": "ro-tx", "from": "b", "to": "a", "amount": 1})
             denied(g, "forkCall", forkId=ro["forkId"], op="configure",
-                   data={"version": 1, "world": f"fk-{label}", "enable": ["economy"], "provides": ["accountIds", "openingBalances"]})
+                   data={"version": 1, "judgment": "exact", "world": f"fk-{label}", "enable": ["economy"], "provides": ["accountIds", "openingBalances"]})
 
             tb = g.call("forkSession", maxTickAdvance=5)
             # Idempotent advanceAutonomy replay in a fork does not double-spend operation budget:

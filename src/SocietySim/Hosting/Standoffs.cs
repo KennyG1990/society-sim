@@ -193,7 +193,8 @@ internal sealed partial class Social
                 Learn(who, up, -Full, watch, at, false);
                 Learn(who, down, Full, watch * 2 / 5, at, false);
             }
-        Tick = lastStandoff = Math.Max(Tick, at);
+        GetsTo(at);
+        lastStandoff = Tick;
     }
 
     // Whoever has left or died doesn't come back.

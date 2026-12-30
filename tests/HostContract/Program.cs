@@ -31,6 +31,18 @@ if (args is ["stories"])
     RandomStoriesContract.Check(Path.GetTempPath());
     return;
 }
+if (args is ["villages"])
+{
+    PlacePlansContract.Show();
+    return;
+}
+
+// Only the contract tests with these names.
+if (args is ["only", .. { Length: > 0 } names])
+{
+    ContractRunner.Only(names);
+    return;
+}
 
 var directory = Directory.CreateTempSubdirectory();
 try

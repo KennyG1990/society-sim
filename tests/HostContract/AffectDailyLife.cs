@@ -41,7 +41,7 @@ internal static class AffectDailyLifeContract
             : ["identity", .. (extraModules ?? [])];
         string[] provides = ["actorIds", .. (extraProvides ?? [])];
         return new(1, world, provides, enable)
-        {
+        { Judgment = "exact",
             CheckpointEncoding = encoding,
             Compaction = compaction
         };
