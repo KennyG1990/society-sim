@@ -213,14 +213,14 @@ internal sealed partial class Behavior
             (best, walk) = (first.Plan, first.Walk);
         }
         // Every way to do it that's of use to them and worth its danger. The one they like best comes first.
-        IEnumerable<Start> Alone(Option option)
+        IEnumerable<Start> Alone(Option option, bool checkDanger = true)
         {
             foreach (var way in Ways(option.Route, mind.Place, known, mind.Profile.ActorId, hazardActive))
             {
                 long arrival = tick + way.Distance;
                 if (arrival + option.Rule.Duration > MaxTick) continue;
                 long gain = Expected(mind, option, Score(actor, option.Rule, arrival, way.Distance, option.FamilyOverride));
-                if (gain <= 0 || hazardActive && !HazardAllows(way, gain, hereHazardScore) || !Keeps(option, way)) continue;
+                if (gain <= 0 || checkDanger && hazardActive && !HazardAllows(way, gain, hereHazardScore) || !Keeps(option, way)) continue;
                 yield return new(By(option, way), null, arrival, gain, way.Distance);
             }
         }
@@ -243,8 +243,8 @@ internal sealed partial class Behavior
             {
                 if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
                     first.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))) continue;
-                // If the second one is worth it to them right away with what they have, they don't need the first. Otherwise they'd prepare for it again and again (#612).
-                if (!alone.TryGetValue(second, out bool can)) alone.Add(second, can = Alone(second).Any());
+                // If the second one is worth it to them right away with what they have, even leaving danger aside, they don't need the first (#612, #644).
+                if (!alone.TryGetValue(second, out bool can)) alone.Add(second, can = Alone(second, checkDanger: false).Any());
                 if (can) continue;
                 onward ??= Routes(first.Route.Place, known,mind.Profile.ActorId).ToDictionary(p => p.Place);
                 if (onward.TryGetValue(second.Route.Place, out var next)) Consider(Both(first, second, next));
