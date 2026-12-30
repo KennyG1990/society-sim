@@ -8,7 +8,7 @@ internal static class FindingOutContract
 {
     internal static void Check(string directory)
     {
-        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, TiredAndHungry, NothingToNotice, FullOfItDoesntCount, OnlyForWhatBothers, FireWhileTheyreWeak, AShareBeforeAPromise, WhatTheyPromise, WhatTheyreOffered, WhatAnOrderTakes, RedWasGood, OnlyACopy, TooWeakAndInterrupted, LikingWhatALookPromises, DoesNothing, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, TiredAndHungry, NothingToNotice, FullOfItDoesntCount, ABrownBedAndABrownThorn, OnlyForWhatBothers, FireWhileTheyreWeak, AShareBeforeAPromise, WhatTheyPromise, WhatTheyreOffered, WhatAnOrderTakes, RedWasGood, OnlyACopy, TooWeakAndInterrupted, LikingWhatALookPromises, DoesNothing, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
             () => SameLife(directory), () => WithoutIt(directory), () => BrokenSaves(directory));
         Console.WriteLine("PASS: #770 whoever learns finds out what things do for them");
     }
@@ -290,7 +290,6 @@ internal static class FindingOutContract
         }
     }
 
-    // An offer doesn't tell them what it's good for.
     // They're too weak for what they've begun, and don't know that. When a fire breaks out they stop at the next tick, however big the game's steps are.
     private static void FireWhileTheyreWeak()
     {
@@ -323,6 +322,7 @@ internal static class FindingOutContract
         Require(begins.Count > 1, "Setup: importance matters. " + string.Join(", ", begins));
     }
 
+    // An offer doesn't tell them what it's good for.
     private static void WhatTheyreOffered()
     {
         foreach (string how in new[] { "right", "duty", "work" })
@@ -339,7 +339,6 @@ internal static class FindingOutContract
         }
     }
 
-    // The order takes more strength than they have, although they aren't tired enough to rest for their own sake. They try whether the bed helps.
     // They've eaten yellow things while they were rested, so they couldn't notice whether yellow is good against being tired. When they are, they'd as soon try another yellow thing as a blue one.
     private static void FullOfItDoesntCount()
     {
@@ -362,6 +361,18 @@ internal static class FindingOutContract
         }
     }
 
+    // They've been on the bed when they weren't tired, and they've been hurt by a thorn that's as brown. Now they've nothing to eat, and they're too weak to dig for something. The bed looks bad for food, but they still hope that it's good for their strength.
+    private static void ABrownBedAndABrownThorn()
+    {
+        for (int i = 0; i < 20; i++)
+        {
+            string me = "wing" + i; using var game = Meadow([new("bed", ["brown"], new NeedEffect("strength", 40)), new("thorn", ["brown"], Food(-25)), new("dig", ["green"], Food(60), new("strength", -30))], who: me, food: 100, threshold: 60); int at = 0;
+            foreach (string id in new[] { "bed", "thorn", "dig" }) { game.SetCommitment(new(me, "try-" + id, "guild", 1, id, at, at + 3, 90)); Play(game, at += 4); } Require(Knows(game, "bed", me) is { Effects: [], AtLeast: [.., "strength"] } && Knows(game, "thorn", me) != null && Knows(game, "dig", me) != null, "Setup: " + Text(Knows(game, "bed", me)));
+            foreach (var (need, left) in new[] { ("food", 0), ("strength", 20) }) game.ReportNeedDelta(new("meadow", "bad-" + need, me, need, left - Level(game, need, me), at, "game", "a bad day")); var log = Play(game, 600); Require(log.Any(e => e.Kind == "completed" && e.Step!.ActionId == "dig" && e.Tick > 500), $"Creature {i}: {string.Join(" ", Did(log, me))}");
+        }
+    }
+
+    // The order takes more strength than they have, although they aren't tired enough to rest for their own sake. They try whether the bed helps.
     private static void WhatAnOrderTakes()
     {
         foreach (bool learns in new[] { false, true })

@@ -76,8 +76,9 @@ internal sealed partial class Behavior
             hopes.Add(new(level.NeedId, hope > 0 ? hope : sum >= 0 ? 1 : Math.Min(hope, -1)));
         }
         // With something at 0, they try even what looks bad, and no longer care what else it could cost them. Whatever looks better comes first.
-        if (hopes.Exists(h => h.Delta < 0) && Score(actor, rule with { Effects = [.. hopes] }, tick, 0) <= 0 && hopes.Where(h => Level(actor.Levels.First(l => l.NeedId == h.NeedId), tick) == 0).ToArray() is { Length: > 0 } urgent)
-            return [.. urgent.Select(h => h with { Delta = 1 })];
+        bool NothingLeft(NeedEffect hope) => Level(actor.Levels.First(l => l.NeedId == hope.NeedId), tick) == 0;
+        if (hopes.Exists(h => h.Delta < 0) && hopes.Exists(NothingLeft) && Score(actor, rule with { Effects = [.. hopes] }, tick, 0) <= 0)
+            return [.. hopes.Where(h => h.Delta > 0 || NothingLeft(h)).Select(h => h with { Delta = Math.Max(1, h.Delta) })];
         return [.. hopes];
     }
 

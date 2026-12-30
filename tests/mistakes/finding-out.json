@@ -309,6 +309,12 @@
    "file": "Hosting/Commitments.cs",
    "old": "var rule=AsPromised(m,actor,actions[g.Rule.ActionId]);\n                    if (start>tick",
    "new": "var rule=actions[g.Rule.ActionId];\n                    if (start>tick"
+  },
+  {
+   "name": "with nothing left they forget what else it's good for",
+   "file": "Hosting/Beliefs.cs",
+   "old": "hopes.Where(h => h.Delta > 0 || NothingLeft(h))",
+   "new": "hopes.Where(NothingLeft)"
   }
  ]
 }
