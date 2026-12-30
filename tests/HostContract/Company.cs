@@ -9,7 +9,7 @@ internal static class CompanyContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { ToTheWell, WithWhom, HowLongTheyWait, TheHungryOne, NotSoHungry, TooLate, Cooldown, NoLongerFriends, HowMuchItCounts, BackInTime, FarAway, FromAVisit, SlowCompany, OnlyOneMayPass, AnyStep, WhateverTheirNames, FirstOneThenTheOther, WhatTheyWanted, WhileTheyreBusy, WhereTheyDontGo, TheirTurn, TheLastOne, FriendsGoFirst, WhomTheyLike, WhatTheyHear, WhatTheyLearn, SomethingToDoAfterAll, WhateverHappens, WhoGoesFirst, WhenTheHostLeaves, WhenSheHasToGo, WhileVisiting, LeavingEarly, WhoLikesWhom, OnTheWayToAGathering, InTheSameTick, SwitchedOff, ManyAtOnce, FriendsAndStrangers, Lives, BrokenSaves }) scene(directory);
+        foreach (var scene in new[] { ToTheWell, WithWhom, HowLongTheyWait, TheHungryOne, NotSoHungry, TooLate, Cooldown, NoLongerFriends, HowMuchItCounts, BackInTime, FarAway, FromAVisit, SlowCompany, OnlyOneMayPass, AnyStep, WhateverTheirNames, FirstOneThenTheOther, WhatTheyWanted, WhileTheyreBusy, WhereTheyDontGo, TheirTurn, TheLastOne, FriendsGoFirst, WhoTheyWaitFor, WhomTheyLike, WhatTheyHear, WhatTheyLearn, SomethingToDoAfterAll, WhateverHappens, WhoGoesFirst, WhenTheHostLeaves, WhenSheHasToGo, WhileVisiting, LeavingEarly, WhoLikesWhom, OnTheWayToAGathering, InTheSameTick, SwitchedOff, ManyAtOnce, FriendsAndStrangers, Lives, BrokenSaves }) scene(directory);
         Console.WriteLine("PASS: #668 going along with somebody they like");
     }
 
@@ -571,6 +571,45 @@ internal static class CompanyContract
             }
     }
 
+    // Somebody lets those they like go first, the most important one before the others, and so on. In a ring in which everybody waits for each other, the most important one goes first. This goes through random crowds and says each time who has to be next.
+    private static void WhoTheyWaitFor(string directory)
+    {
+        int asked = 0, few = 0, rings = 0;
+        for (int seed = 0; seed < 200; seed++)
+        {
+            var dice = new Random(seed); int many = dice.Next(3, 13); double share = dice.Next(1, 4) / (double)many;
+            using var game = EngineSession.Connect(new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]), Path.Combine(directory, $"wait-{seed}.sim"));
+            game.DefineNeed(new("fun", 100, 0)); game.SetupAutonomy(new([new("home", ["yard"], []), new("yard", ["home"], [])], Retention: 5_000));
+            string[] who = [.. Enumerable.Range(0, many).Select(i => $"p{dice.Next(1_000):000}-{i}").Order(StringComparer.Ordinal)];
+            var alone = who.Where(_ => dice.Next(6) == 0).ToHashSet(StringComparer.Ordinal); var likes = who.ToDictionary(a => a, a => who.Where(b => a != b && dice.NextDouble() < share).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+            foreach (string p in who) { game.BindActor(new(p, p, "person")); game.AddNeed(new(p, "fun", 100)); game.EnrollActor(new(p, dice.Next(8) == 0 ? "yard" : "home", Importance: dice.Next(3) * 20) { Discretionary = new(true, SocialWeight: 1, GatheringWeight: 0, SelfMaintenanceWeight: 0, DwellTicks: dice.Next(1, 4)) { CompanyWeight = alone.Contains(p) ? null : 100 } }); }
+            foreach (string a in who) foreach (string b in likes[a]) game.RecordSocial(new($"{a}-{b}", 0, a, "bond", b) { Affinity = 60 });
+            for (int i = 1, now = 0; now < 12; i++)
+            {
+                var minds = who.Select(p => game.ReadAutonomy(new(p)).Actor!).Where(m => !m.Waiting).ToArray();
+                var first = minds.OrderBy(m => m.Due).ThenBy(m => m.Step != null ? 0 : m.Priority < 0 ? 2 : 1).ThenByDescending(m => m.Priority).ThenBy(m => m.Profile.ActorId, StringComparer.Ordinal).First();
+                string? next = null;
+                if (first.Step == null && first.Priority < 0 && first.Due == now)
+                {
+                    string[] here = [.. minds.Where(m => m.Step == null && m.Priority < 0 && m.Due == now && m.Place == first.Place).OrderByDescending(m => m.Priority).ThenBy(m => m.Profile.ActorId, StringComparer.Ordinal).Select(m => m.Profile.ActorId)];
+                    string[] For(string p) => alone.Contains(p) ? [] : [.. here.Where(likes[p].Contains)];
+                    HashSet<string> All(string p) { var all = new HashSet<string>(StringComparer.Ordinal) { p }; var ask = new Stack<string>(all); while (ask.TryPop(out var at)) foreach (string f in For(at)) if (all.Add(f)) ask.Push(f); return all; }
+                    var been = new HashSet<string>(StringComparer.Ordinal);
+                    string? Go(string p)
+                    {
+                        been.Add(p); foreach (string f in For(p)) if (!been.Contains(f) && Go(f) is { } found) return found;
+                        var ring = All(p); return ring.All(o => All(o).Contains(p)) ? here.First(ring.Contains) : null;
+                    }
+                    next = Go(first.Profile.ActorId); asked++; if (For(first.Profile.ActorId).Length is > 0 and < 3 && here.Length > 5) few++; if (All(next!).Count > 1) rings++;
+                }
+                var turns = minds.ToDictionary(m => m.Profile.ActorId, m => m.Turns, StringComparer.Ordinal); bool done = game.AdvanceAutonomy(new(now, 1, i)).CaughtUp;
+                string went = string.Join(" ", who.Where(p => turns.TryGetValue(p, out var before) && game.ReadAutonomy(new(p)).Actor!.Turns != before));
+                Require(next == null || went == next, $"Crowd {seed}, tick {now}: {first.Profile.ActorId} is asked, {next} has to be next, and it's {went}."); if (done) now++;
+            }
+        }
+        Require(asked > 1_000 && few > 100 && rings > 100, $"Setup: {asked} times somebody was asked, {few} times with few friends in a crowd, and {rings} times there was a ring.");
+    }
+
     // Whom somebody likes is kept for a tick. It has to be right again as soon as something happens between two people, when they've spent time together, when liking fades, and when a group turns against somebody.
     private static void WhomTheyLike(string directory)
     {
@@ -662,6 +701,8 @@ internal static class CompanyContract
             ("fire", false, null, (g, now) => g.ReportHazard(new("fire", "site", 30, "fire", now, 1, "watch", ["home"]))),
             ("fire on the way", false, g => g.SetCommitment(new("ada", "later", "guild", 1, "play", 90, 99, 50)), (g, now) => g.ReportHazard(new("fire", "site", 30, "fire", now, 1, "watch", ["yard"]))),
             ("region", false, g => g.DefineRegion(new("def", 0, "land", SiteIds: ["home"])), (g, now) => g.SetRegionPolicy(new("shut", now, "land", GateTransit: true, AllowNeutralAccess: false, AllowedAffiliations: ["crown"]))),
+            ("direction", false, g => g.SetCommitment(new("ada", "later", "guild", 1, "play", 90, 99, 50, "toy")), (g, now) => g.ReportDirection(new("ada", "later", 1, 1, now, 99, "yard", "toy", "scout", "observed"))),
+            ("loan", true, null, (g, now) => Require(g.BorrowAsset(new("ball", "tool", "zoe", "zoe", "ada", "home", "lent", now, "home", "good", now + 20, [new("home")], ["zoe"])), "Setup: she borrows it.")),
             ("order", true, g => { g.DefineProcedure(new("filling", 1, [new("fill", "empty", "full", 2)])); g.ReportFacility(new("ada", "home", "guild", 1, 0, true, true, [])); }, (g, now) => g.OpenOrder(new("jug", "ada", "jug", 1, "empty", "filling", 1, "full", "home", "guild", 900, Importance: 30))),
             ("ticket", true, g => { g.DefineProcedure(new("filling", 1, [new("fill", "empty", "full", 2)])); g.ReportFacility(new("ada", "home", "guild", 1, 0, true, true, [])); }, (g, now) => g.PostShortageOrder(new("ticket", "jug", "jug", 1, "empty", "filling", 1, "full", "home", "guild", 60, Importance: 60, ShortageTargetId: "toy", ShortageThreshold: 5)))
         };
