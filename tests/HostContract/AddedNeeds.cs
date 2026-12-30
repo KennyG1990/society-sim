@@ -14,10 +14,10 @@ internal static class AddedNeedsContract
             var (first, log) = Life(level, decay, step); Require(first == eats, $"Level {level}, {decay} less per tick, steps of {step}: they eat at {first} instead of {eats}. {log}");
         }
         foreach (int step in new[] { 1, 7 }) { var (first, log) = Life(20, 0, step, free: true); Require(first == 12, $"Free time, steps of {step}: they eat at {first}. {log}"); }
-        SomebodyWhosBusy(); BeforeTheyLiveThere(); Reopened(directory);
+        TogetherWithSomebody(); SomebodyWhosBusy(); BeforeTheyLiveThere(); Reopened(directory);
     }
 
-    private static EngineSession Village(bool free = false, string? slot = null)
+    private static EngineSession Village(string? slot = null)
     {
         var game = EngineSession.Connect(new(1, "added", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), slot); game.DefineNeed(new("joy", 100, 0)); game.DefineResource(new("soup", 1_000)); game.DefineResource(new("song", 1_000));
         return game;
@@ -40,6 +40,17 @@ internal static class AddedNeedsContract
     {
         using var game = Village(); Settle(game, decay, free); To(game, 10, step); Require(game.AddNeed(new("ada", "food", level)), "It's new."); Require(!game.AddNeed(new("ada", "food", level)), "It isn't new any more.");
         var log = To(game, 130, step); return (log.FirstOrDefault(e => e.Kind == "completed" && e.Step?.ActionId == "eat")?.Tick ?? -1, string.Join(" ", log.Select(e => $"{e.Kind}@{e.Tick}")));
+    }
+
+    // Two people spend their free time together, for as long as nothing else comes up. Then one of them gets a need that isn't bad yet but falls fast. They leave in time for it, in short steps and in one long one.
+    private static void TogetherWithSomebody()
+    {
+        long At(int step)
+        {
+            using var game = Village(); Settle(game, 5, free: true); game.BindActor(new("bob", "bob", "person")); game.AddNeed(new("bob", "joy", 100)); game.EnrollActor(new("bob", "home", 40) { Discretionary = new(true, DwellTicks: 30) });
+            To(game, 5, 1); game.AddNeed(new("ada", "food", 60)); return To(game, 65, step).First(e => e.ActorId == "ada" && e.Kind == "completed" && e.Step?.ActionId == "eat").Tick;
+        }
+        long shortly = At(1), atOnce = At(60); Require(shortly == atOnce && shortly <= 12, $"In short steps they eat at {shortly}, in a long one at {atOnce}.");
     }
 
     // In the middle of an action nothing is added. On the way it is, and they get where they were going first.
