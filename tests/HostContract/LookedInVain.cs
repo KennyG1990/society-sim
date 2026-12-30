@@ -31,6 +31,8 @@ internal static class LookedInVainContract
         Crumbs();
         NobodysAgreement();
         OneBiteOnTheWay();
+        WhatTheyCameFor();
+        CloseBy();
         NotWhatNeverWorked();
         OneUndoesTheOther();
         BeforeTheBedCloses();
@@ -426,6 +428,30 @@ internal static class LookedInVainContract
     }
 
     private static int Did(IEnumerable<LifeEvent> log, string what) => log.Count(e => e.Kind == "completed" && e.Step!.ActionId == what);
+
+    // There's only a little food at home, and they'd love to play, but nobody has a toy. They come home to eat, and then they do eat before they go looking again, even if it takes longer than the way to the next place.
+    private static void WhatTheyCameFor()
+    {
+        foreach (int takes in new[] { 1, 3, 9 }) foreach (int keeps in new[] { 5, 1_000 })
+        {
+            using var game = EngineSession.Connect(World()); game.DefineNeed(new("food", 10, 2)); game.DefineNeed(new("fun", 100, 2));
+            foreach (var (does, long_, what, gives) in new[] { ("eat", takes, "food", 4), ("play", 2, "fun", 16) }) { game.DefineResource(new(does, 1_000)); game.DefineAction(new(does, 1, does, 1, long_, [new(what, gives)])); }
+            game.SupplyTarget(new("eat", "eat", 900, 1)); game.SetupAutonomy(new([new("home", ["street"], ["eat"]), new("street", [], []), new("yard", ["street"], [])], Retention: keeps)); game.ReviseHabitat(new(1, "connect", "street", "yard")); game.ReviseHabitat(new(2, "connect", "street", "home", 4));
+            game.BindActor(new(Who, Who, "person")); foreach (string need in new[] { "food", "fun" }) game.AddNeed(new(Who, need, 0)); game.EnrollActor(new(Who, "home"));
+            var log = Play(game, 400); Require(Did(log, "eat") >= 20, $"A meal takes {takes}, they remember for {keeps}: {Did(log, "eat")} meals. {string.Join(" ", log.Take(16).Select(e => $"{e.Tick}{e.Kind}:{e.Step?.ActionId}{e.Step?.NextAction}>{e.Step?.Destination}"))}");
+        }
+    }
+
+    // It's the same if the next place is close. They come for the meal, get thirsty or bored, and the next place they could look at is one step away.
+    private static void CloseBy()
+    {
+        foreach (int takes in new[] { 3, 5 })
+        {
+            using var game = Row(7, 200, "sim", [("food", 0, 2, 1), ("water", 20, 5, 1), ("fun", 50, 2, 1)], ("drink", "water", 1, 1, 15), ("eat", "food", 3, takes, 15));
+            game.DefineResource(new("toy", 1)); game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 20)])); game.EnrollActor(new(Who, "p6")); var log = Play(game, 1_500);
+            Require(Did(log, "eat") > 100, $"A meal takes {takes}: they came for it {log.Count(e => e.Kind == "arrived" && e.Step is { Destination: "p3", NextAction: "eat" })} times and ate {Did(log, "eat")} times.");
+        }
+    }
 
     // The bread at home has never worked for them. They don't stop for it before they go to the well.
     private static void NotWhatNeverWorked()
