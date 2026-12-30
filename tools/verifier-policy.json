@@ -84,6 +84,7 @@
     "py:check_passive_changes",
     "py:check_persistent_world_resilience",
     "py:check_place_choices",
+    "py:check_place_plans",
     "py:check_planner_forks",
     "py:check_portability",
     "py:check_preferences",

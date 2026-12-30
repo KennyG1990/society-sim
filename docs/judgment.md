@@ -14,7 +14,7 @@ Check `judgmentVersion: 1` on `behavior`. New worlds work like this from the sta
 - **They stay with what they've set off for,** as long as it's still about as good as anything else.
 - **What works becomes a habit.** Each success makes the same thing worth more to them next time. So people who begin differently go on differently.
 
-It's the same for what they need, for what they do in their free time, and for `chooseAction`.
+It's the same for what they need, for what they do in their free time, and for `chooseAction`. When they [plan a village](place-plans.md#it-looks-like-people-built-it), some things go a few steps from where the best plan has them, to where somebody likes it.
 
 ## Where everybody still does the same
 

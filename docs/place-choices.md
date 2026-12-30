@@ -62,6 +62,8 @@ An option can have `relations` too. With `"incoming":true`, one goes from the ot
 {"optionId":"lot-b","relations":[{"relation":"noise","other":"forge","value":700,"incoming":true}]}
 ```
 
+And `ways` say how many ticks it is from the option to another one, or to a site. A way takes as long in both directions. From there on, people know the rest themselves: if the lot is 2 ticks from the camp and they remember that it's 4 from the camp to the well, the well is 6 away. An option has up to 64 ways.
+
 ## The rubric
 
 `defineRubric` says what counts. A new version replaces the old one.
@@ -71,7 +73,8 @@ An option can have `relations` too. With `"incoming":true`, one goes from the ot
 | `limits` | `min`, `max` or both for an attribute. They are the same for everybody. A place whose attribute the person doesn't know fails. |
 | `weights` | `points` for each unit of an attribute. An unknown attribute counts nothing. |
 | `relations` | What counts about how a place relates to others, see below. |
-| `distance` | Points for each tick on the way, usually below zero. |
+| `ways` | What counts about how far it is from a place to others, see below. |
+| `distance` | Points for each tick on the way from where they are now, usually below zero. |
 | `peers` | Points for somebody at the place whose affinity is 100. Below zero, affinity works the other way round. |
 | `kinds` | Points for a kind of place that the person likes with 100. |
 | `chance` | How far a person's own chance can move a place up or down. |
@@ -95,6 +98,16 @@ Of all those places, the one with the highest value counts. So somebody who want
 {"id":5,"op":"defineRubric","data":{"rubricId":"watch","version":1,"relations":[{"relation":"sees","siteId":"road","points":3,"min":300}]}}
 ```
 
+**Ways** say how far it may be from the place to others, and what each tick is worth. Each needs one of `siteId`, `kind` or `peers`, which mean the same as above, and `points` for one tick, or a `min` or `max` from 0 to 1,000 ticks. `leanings` work here too. The nearest place counts, and a place is never its own neighbour: somebody who wants a well nearby looks for another one, even if the place is a well itself.
+
+People go by the roads that they remember, in the direction away from the place. They never go over a border that's closed to them, or over a place that they know is gone. The ways that you give with an option always count. If they don't know a way, or don't know any such place, it counts as 1,000 ticks. This one wants to live close to a well and to friends, and not right at a smelly pit:
+
+```jsonl
+{"id":6,"op":"defineRubric","data":{"rubricId":"near","version":1,"ways":[{"kind":"well","points":-10,"max":20},{"peers":true,"points":-2},{"kind":"smelly","min":5}]}}
+```
+
+Check `placePlanVersion: 1` on `behavior` for ways, and for [planning several places together](place-plans.md).
+
 **Peers** live where `reportHome` says, or else where they were enrolled. The affinity comes from the [relationships](social.md) that the engine keeps. Nobody follows somebody they believe to have died or left, and that goes for the `peers` of an option, too.
 
 **News** about where somebody lives travels with people. Whoever is with a person or at their home sees them move, die or leave. Nobody sees what happens to a person who is on the way, except at their home. Everybody else goes by what they heard last, until one of these happens:
@@ -107,7 +120,7 @@ Apart from that, whoever is asleep or on the way hears nothing until they wake u
 
 Everybody knows where people were enrolled. Somebody who gets to know a person only from afar, for example because they expose a lie of theirs, knows no more than that. If that person wasn't on the map yet, they know of no home.
 
-All this goes on as long as `social` and `behavior` are on and a rubric has `peers`, also in one of its relations. What happens at other times, everybody knows at once, except for those who hadn't heard of something earlier. A save has one entry for each pair of a person and somebody they know but haven't heard the latest about.
+All this goes on as long as `social` and `behavior` are on and a rubric has `peers`, also in one of its relations or ways. What happens at other times, everybody knows at once, except for those who hadn't heard of something earlier. A save has one entry for each pair of a person and somebody they know but haven't heard the latest about.
 
 **Chance** depends on the world, the person, the rubric and the place. It stays the same however often somebody asks.
 
@@ -142,9 +155,9 @@ People think of near places first. With `chance`, everybody gets a slightly diff
 | `choice`, `score` | Left out if there's no place. Then `blocker` says why: `unknown` (they know none) or `limits` (none fits). |
 | `known`, `allowed`, `looked` | How many places the person knows and can reach, how many are within the limits, and how many they compared. |
 | `mark` | What this person asked of a place. Only with `enough`. |
-| `reasons` | Up to three things that speak most for the choice, compared with the average of the places they looked at. If they looked at only one, it's what speaks most for that place itself. That somebody they don't like lives elsewhere can be one. Chance is never one. A relation is `relationTo` or `relationFrom`. `other` says with which place, unless what speaks for the choice is that it has no such relation. If several places count, it's the one that counts most in the same direction as all of them together. |
+| `reasons` | Up to three things that speak most for the choice, compared with the average of the places they looked at. If they looked at only one, it's what speaks most for that place itself. That somebody they don't like lives elsewhere can be one. Chance is never one. A relation is `relationTo` or `relationFrom`. A way is `waySite`, `wayKind` or `wayPeers`. `other` says with which place, unless what speaks for the choice is that nothing of it counts there. If several places count, it's the one that counts most in the same direction as all of them together. |
 | `places` | With `"explain":true`, every place that they looked at with all its parts. |
 
 If two places score the same, the lower ID wins.
 
-The [limits](limits.md) are 256 rubrics, 32 attributes and 128 relations per site, and 64 likings per person. An answer looks at up to 256 options.
+The [limits](limits.md) are 256 rubrics, 32 attributes and 128 relations per site, and 64 likings per person. An answer looks at up to 256 options. A rubric has up to 32 relations and 32 ways.
