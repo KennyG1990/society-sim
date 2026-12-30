@@ -8,7 +8,7 @@ internal static class FindingOutContract
 {
     internal static void Check(string directory)
     {
-        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
             () => SameLife(directory), () => WithoutIt(directory), () => BrokenSaves(directory));
         Console.WriteLine("PASS: #770 whoever learns finds out what things do for them");
     }
@@ -97,6 +97,19 @@ internal static class FindingOutContract
         Require(at[2] >= 0 && (at[0] > at[2] || at[1] > at[2] || (at[3] < 0 || at[3] > at[2]) && (at[4] < 0 || at[4] > at[2])), string.Join(" ", did));
     }
 
+    // What one does with a thing counts as much as what it looks like. Something else that one picks hurt, so they'd sooner lick than pick.
+    private static void GoesByKind()
+    {
+        int seen = 0;
+        for (int i = 0; i < 80; i++)
+        {
+            string me = "wing" + i; using var game = Meadow([new("dew", null, Food(30)) { Units = 1, Family = "drink" }, new("nettle", null, Food(-20)) { Units = 1, Family = "pick" }, new("fern", null) { Family = "pick" }, new("salt", null) { Family = "lick" }], who: me);
+            string[] did = Did(Play(game, 80), me); int[] at = [.. new[] { "dew", "nettle", "fern", "salt" }.Select(d => Array.IndexOf(did, d))]; if (at[0] < 0 || at[1] < 0 || at.Skip(2).Any(a => a >= 0 && a < Math.Max(at[0], at[1]))) continue;
+            seen++; Require(at[3] > 0 && (at[2] < 0 || at[3] < at[2]), $"Creature {i}: {string.Join(" ", did)}");
+        }
+        Require(seen > 8, $"Only {seen} of 80 know the dew and the nettle first.");
+    }
+
     // Everything they've tried did nothing or hurt. They become careful, but with nothing left they try what they don't know. Nobody starves next to something good only because they once had bad luck.
     private static void NeverGivesUp()
     {
@@ -121,6 +134,12 @@ internal static class FindingOutContract
                 Require(did[0] is "lily" or "sun" && !did.Contains("coal") && did[^1] == "bark", $"Creature {i}, look: {look}: {string.Join(" ", did)}"); second += did[1] is "lily" or "sun" ? 1 : 0;
             }
         Require(second == 60, $"One yellow thing that does nothing isn't enough to give up on the color: {second} of 60.");
+        // It counts in full, whatever else the thing looks like.
+        for (int i = 0; i < 30; i++)
+        {
+            string me = "wing" + i; using var game = Meadow([new("rose", ["yellow", "round", "soft"]), new("bark", ["brown"])], who: me, food: 30, likes: [("yellow", 60), ("brown", 30)]); string[] did = Did(Play(game, 10), me);
+            Require(did is ["rose", ..], $"Creature {i}: {string.Join(" ", did)}");
+        }
         // If it's the only thing there is, they get over it, but not before they have to.
         using var lonely = Meadow([new("coal", ["black"], Food(50))], likes: [("black", -100)]); var log = Play(lonely, 60); Require(log.First(e => e.Step?.ActionId == "coal").Tick >= 39 && Did(log) is ["coal", ..], "Only with nothing left.");
     }
@@ -158,6 +177,14 @@ internal static class FindingOutContract
             game.ReportNeedDelta(new("meadow", "slept", "wing", "strength", 90, 4, "game", "a good night")); To(60);
             Require(Level(game, "strength") is 0 or 30 or 60 && Text(Knows(game, "dig")).EndsWith("strength -30", StringComparison.Ordinal), $"By {by}: {Level(game, "strength")} left, {Text(Knows(game, "dig"))}");
         }
+        // They know what it costs them. Something else tires them out while they're at it, so this time they only feel what was left. That doesn't make them forget.
+        using (var game = Meadow([new("dig", null, Food(50), new("strength", -30)) { Takes = 10 }], food: 20))
+        {
+            Play(game, 11); Require(Text(Knows(game, "dig")) == "1: food 50 strength -30", $"Setup: {Text(Knows(game, "dig"))}"); long now = 11;
+            while (game.ReadAutonomy(new("wing")).Actor!.Step?.ActionId != "dig") Play(game, ++now);
+            game.ReportNeedDelta(new("meadow", "noise", "wing", "strength", -55, now, "game", "a fright")); Play(game, now + 12);
+            Require(Level(game, "strength") == 0 && Text(Knows(game, "dig")) == "2: food 50 strength -30", $"{Level(game, "strength")} left, {Text(Knows(game, "dig"))}");
+        }
         // Whoever knows what it costs doesn't even begin, as always.
         using var knows = Meadow([new("dig", null, Food(50), new("strength", -30))], food: 20, learns: null); knows.ReportNeedDelta(new("meadow", "tired", "wing", "strength", -90, 0, "game", "a long day"));
         Require(Did(Play(knows, 40)).Length == 0 && Level(knows, "strength") == 10, "They know that they can't.");
@@ -179,6 +206,22 @@ internal static class FindingOutContract
         Require(Text(Knows(game, "graze")) == "1: food 60 strength -20" && Level(game, "strength") == 92, $"{Text(Knows(game, "graze"))}, {Level(game, "strength")}");
         Require(game.ContinueActivity(new("wing", step.Token, "resume")), "Setup: it's quiet again."); Play(game, 12);
         Require(Text(Knows(game, "graze")) == "2: food 60 strength -20" && Level(game, "strength") == 80, $"{Text(Knows(game, "graze"))}, {Level(game, "strength")}");
+    }
+
+    // Whoever has found out what a work does sees the rest of it for what it is. Little is left to graze, so they take a berry first.
+    private static void TheRestOfIt()
+    {
+        int seen = 0;
+        for (int i = 0; i < 12; i++)
+        {
+            // They know the berry and the grass, and then berries grow again.
+            string me = "wing" + i; using var game = Meadow([new("graze", null, Food(60)) { Takes = 10, Parts = true }, new("berry", null, Food(30)) { Units = 1 }], who: me); long now = 20; if (Did(Play(game, now), me) is not ["berry", "graze"]) continue;
+            void Down(int level) => game.ReportNeedDelta(new("meadow", "hungry" + now, me, "food", level - Level(game, "food", me), now, "game", "hungry"));
+            game.SupplyTarget(new("t-berry", "berry", 900, 2)); Down(5); Play(game, ++now); if (game.ReadAutonomy(new(me)).Actor!.Step is not { ActionId: "graze" } step) continue;
+            Play(game, now += 8); Require(game.InterruptActivity(new(me, step.Token, 9, "noise", "sim")), "Setup: a noise."); Down(20); Require(game.ContinueActivity(new(me, step.Token, "resume")), "Setup: it's quiet again.");
+            string[] did = Did(Play(game, now + 12), me); seen++; Require(did is ["berry", ..], $"Creature {i}: {string.Join(" ", did)}");
+        }
+        Require(seen > 5, $"Only {seen} of 12 graze again.");
     }
 
     // If nothing helps, they try everything once, look everywhere and then leave it. They can't know whether there's something else, so it makes no difference if there is.
@@ -249,6 +292,21 @@ internal static class FindingOutContract
             using var game = Meadow([new("hum", null, Food(1)) { Fun = true }], food: 100, learns: learns, free: new(true, SelfMaintenanceWeight: 60)); string[] did = Did(Play(game, 20));
             Require(did.Length > 0, $"Learns: {learns}. They do something with their time."); if (learns) Require(Text(Knows(game, "hum")).EndsWith("food 1", StringComparison.Ordinal), Text(Knows(game, "hum")));
         }
+    }
+
+    // It takes more out of them than they have. Whoever knows that leaves it, right here or somewhere else. Whoever doesn't know tries it once.
+    private static void TooTiredToDance()
+    {
+        foreach (bool learns in new[] { true, false })
+            foreach (bool away in new[] { false, true })
+            {
+                // If it's away, they walk past it when they look for something to eat.
+                using var game = EngineSession.Connect(World()); game.DefineNeed(new("food", 100, 0)); game.DefineNeed(new("strength", 100, 0)); game.DefineResource(new("floor", 1_000)); game.DefineAction(new("dance", 1, "floor", 1, 1, [new("strength", -30)]) { Discretionary = true }); game.SupplyTarget(new("floor", "floor", 900, 1));
+                game.DefineResource(new("bread", 1_000)); game.DefineAction(new("eat", 1, "bread", 1, 1, [Food(90)])); game.SupplyTarget(new("bread", "bread", 900, 1));
+                game.SetupAutonomy(new([new("here", ["yard"], []), new("yard", ["field", "here"], away ? ["floor"] : []), new("field", ["yard"], away ? ["bread"] : ["bread", "floor"])], Retention: 5_000)); game.ReviseHabitat(new(1, "connect", "here", "yard", 4)); game.ReviseHabitat(new(2, "connect", "field", "yard", 4));
+                Join(game, "wing", food: 2, threshold: 5, learns: learns, free: new(true, SelfMaintenanceWeight: 60)); game.ReportNeedDelta(new("meadow", "tired", "wing", "strength", -90, 0, "game", "a long day")); string[] did = Did(Play(game, 300));
+                Require(did.Count(d => d == "dance") == (learns ? 1 : 0) && did[0] == "eat", $"Learns: {learns}, away: {away}. {string.Join(" ", did)}"); if (learns) Require(Text(Knows(game, "dance")) == "1: strength -10", Text(Knows(game, "dance")));
+            }
     }
 
     // If the game changes what an action does, they find that out anew.

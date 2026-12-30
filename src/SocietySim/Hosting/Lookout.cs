@@ -99,13 +99,13 @@ internal sealed partial class Behavior
     // But as long as they've nothing left of something else and remember where there's help, a drink in between is no reason to put that off even longer (#650).
     private Lookout Afresh(Lookout looks, Mind mind, Participant actor, NeedEffect[]? gets = null) => looks with
     {
-        Vain = Array.Exists(actor.Levels, l => Level(l, tick) == 0 && gets?.Any(e => e.NeedId == l.NeedId && e.Delta > 0) != true && RemembersHelp(mind, l.NeedId)) ? looks.Vain : null,
+        Vain = Array.Exists(actor.Levels, l => Level(l, tick) == 0 && gets?.Any(e => e.NeedId == l.NeedId && e.Delta > 0) != true && RemembersHelp(mind, actor, l.NeedId)) ? looks.Vain : null,
         Breaks = Math.Min(MaxBreaks, (looks.Breaks ?? 0) + 1)
     };
 
-    private bool RemembersHelp(Mind mind, string need)
+    private bool RemembersHelp(Mind mind, Participant actor, string need)
     {
-        var helps = actions.Values.Where(r => r.Discretionary != true && r.AgreementOnly != true && r.Effects.Any(e => e.NeedId == need && e.Delta > 0)).ToArray();
+        var helps = actions.Values.Where(r => r.Discretionary != true && r.AgreementOnly != true && AsTheySeeIt(mind, actor, r).Effects.Any(e => e.NeedId == need && e.Delta > 0)).ToArray();
         return Array.Exists(mind.Sightings, s => Array.Exists(s.Targets, t => Array.Exists(helps, r => r.ResourceId == t.ResourceId && r.Units <= t.Available && !NeverWorked(mind, r, t))));
     }
 

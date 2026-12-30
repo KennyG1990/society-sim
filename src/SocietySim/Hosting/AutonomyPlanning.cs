@@ -307,7 +307,7 @@ internal sealed partial class Behavior
         (Plan? Best, Plan? Now) After(Plan? all, Plan? now)
         {
             if (bite == null || hereHazardScore > 0 || now == null || now.First.Route.Distance < BiteShare * bite.First.Rule.Duration) return (all, now);
-            var gives = now.FollowUp is { } next ? now.First.Rule.Effects.Concat(actions[next].Effects) : now.First.Rule.Effects;
+            var gives = now.FollowUp is { } next ? now.First.Rule.Effects.Concat(AsTheySeeIt(mind, actor, actions[next]).Effects) : now.First.Rule.Effects;
             if (!bite.First.Rule.Effects.Any(e => e.Delta > 0 && Level(actor.Levels.First(l => l.NeedId == e.NeedId), tick) == 0 && !gives.Any(g => g.NeedId == e.NeedId && g.Delta > 0))) return (all, now);
             var first = Instead(bite.Plan, now);
             return (ReferenceEquals(all, now) ? first : all, first);

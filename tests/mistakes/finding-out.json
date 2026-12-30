@@ -1,37 +1,212 @@
 {
-  "tests": ["FindingOutContract", "GardensContract"],
-  "mistakes": [
-    {"name": "the planner sees what things really do", "file": "Hosting/AutonomyPlanning.cs", "old": "                    rule = AsTheySeeIt(mind, actor, rule);", "new": ""},
-    {"name": "they know whether anything helps at all", "file": "Hosting/AutonomyPlanning.cs", "old": "        if (mind.Profile.Learns == true) return true;\n", "new": ""},
-    {"name": "the second step is known", "file": "Hosting/AutonomyPlanning.cs", "old": "foreach (var e in AsTheySeeIt(mind, actor, followRule).Effects)", "new": "foreach (var e in followRule.Effects)"},
-    {"name": "free time is known", "file": "Hosting/Discretionary.cs", "old": "                    if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;\n                    rule = AsTheySeeIt(mind, actor, rule);", "new": "                    if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;"},
-    {"name": "free time already begun is known", "file": "Hosting/Discretionary.cs", "old": "return null;\n        rule = AsTheySeeIt(mind, actor, rule);", "new": "return null;"},
-    {"name": "the rest of a work counts as all of it", "file": "Hosting/Beliefs.cs", "old": "rule.Duration == whole ? found.Effects", "new": "rule.Duration >= 0 ? found.Effects"},
-    {"name": "they hope without being bothered", "file": "Hosting/Beliefs.cs", "old": "            if (Level(level, tick) * 100L >= capacity * (long)Bothers(mind.Profile, level.NeedId)) continue;\n", "new": ""},
-    {"name": "no hope for what's new", "file": "Hosting/Beliefs.cs", "old": "internal const int Hope = 10;", "new": "internal const int Hope = 0;"},
-    {"name": "too much hope for what's new", "file": "Hosting/Beliefs.cs", "old": "internal const int Hope = 10;", "new": "internal const int Hope = 60;"},
-    {"name": "looks don't matter", "file": "Hosting/Beliefs.cs", "old": "        foreach (string look in resources[rule.ResourceId].Looks ?? []) yield return look;\n", "new": ""},
-    {"name": "the kind of activity doesn't matter", "file": "Hosting/Beliefs.cs", "old": "        if (rule.Family != null) yield return rule.Family;\n", "new": ""},
-    {"name": "likings don't matter while they hope", "file": "Hosting/Beliefs.cs", "old": " + likes.Length * Affinity(actor.ActorId, like)", "new": ""},
-    {"name": "a liking is thinned out by other looks", "file": "Hosting/Beliefs.cs", "old": "likes.Length * Affinity(", "new": "Affinity("},
-    {"name": "what they've tried doesn't change what they hope for", "file": "Hosting/Beliefs.cs", "old": "if (like == null || Like(", "new": "if (like != null && like.Length == 0 || false && Like("},
-    {"name": "they give up after bad luck", "file": "Hosting/Beliefs.cs", "old": "sum >= 0 || Level(level, tick) == 0 ? 1", "new": "sum >= 0 ? 1"},
-    {"name": "nothing makes them careful", "file": "Hosting/Beliefs.cs", "old": "sum >= 0 || Level(level, tick) == 0 ? 1 : Math.Min(hope, -1)", "new": "1"},
-    {"name": "they don't remember anything", "file": "Hosting/Beliefs.cs", "old": "        if (mind.Profile.Learns != true) return mind;\n", "new": "        if (mind.Profile.Learns != null || rule != null) return mind;\n"},
-    {"name": "nearly full, they forget how good it was", "file": "Hosting/Beliefs.cs", "old": "            if (now == needs[effect.NeedId].Capacity) delta = Math.Max(delta, known);\n            else if", "new": "            if"},
-    {"name": "nearly empty, they forget how bad it was", "file": "Hosting/Beliefs.cs", "old": "            else if (now == 0) delta = Math.Min(delta, known);\n", "new": ""},
-    {"name": "a part of the work feels like all of it", "file": "Hosting/Beliefs.cs", "old": " * rule.Duration / ticks);", "new": ");"},
-    {"name": "they keep everything in mind", "file": "Hosting/Beliefs.cs", "old": ".TakeLast(MostFindings - 1)", "new": ""},
-    {"name": "they don't count how often", "file": "Hosting/Beliefs.cs", "old": "(old?.Times ?? 0) + 1L", "new": "1L"},
-    {"name": "a new version is known", "file": "Hosting/Beliefs.cs", "old": "f.ActionId == action && f.Version == version", "new": "f.ActionId == action"},
-    {"name": "too weak, they don't even try", "file": "Hosting/AutonomyLearning.cs", "old": "mind.Profile.Learns != true && activeRule", "new": "activeRule"},
-    {"name": "a game's yes is refused if they're too weak", "file": "Hosting/Behavior.cs", "old": "outcome.ClampNeedUnderflow == true || Learns(outcome.ActorId)", "new": "outcome.ClampNeedUnderflow == true"},
-    {"name": "an interruption teaches nothing", "file": "Hosting/ActivityProgress.cs", "old": "        if (delta > 0) m=FindOut(m,rule,delta,actor.Levels,levels);\n", "new": ""},
-    {"name": "looks never count for those who know", "file": "Hosting/Inclinations.cs", "old": "if (!anyLooks || ", "new": "if (anyLooks || "},
-    {"name": "a disliked look counts like a liked one", "file": "Hosting/Inclinations.cs", "old": "FamilyPreferenceBps(actorId, look, atTick) - 10_000;", "new": "Math.Abs(FamilyPreferenceBps(actorId, look, atTick) - 10_000);"},
-    {"name": "false is saved", "file": "Hosting/Beliefs.cs", "old": "return profile.Learns == false ? profile with { Learns = null } : profile;", "new": "return profile;"},
-    {"name": "looks in the order they came", "file": "Hosting/Beliefs.cs", "old": "return [.. looks.Order(StringComparer.Ordinal)];", "new": "return [.. looks];"},
-    {"name": "findings of the future", "file": "Hosting/Beliefs.cs", "old": "f.At >= 0 && f.At <= tick", "new": "f.At >= 0"},
-    {"name": "findings in any order", "file": "Hosting/Beliefs.cs", "old": "all.Zip(all.Skip(1)).All(p => p.First.At <= p.Second.At) && ", "new": ""}
-  ]
+ "tests": [
+  "FindingOutContract",
+  "GardensContract"
+ ],
+ "mistakes": [
+  {
+   "name": "the planner sees what things really do",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "                    rule = AsTheySeeIt(mind, actor, rule);",
+   "new": ""
+  },
+  {
+   "name": "they know whether anything helps at all",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "        if (mind.Profile.Learns == true) return true;\n",
+   "new": ""
+  },
+  {
+   "name": "the second step is known",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "foreach (var e in AsTheySeeIt(mind, actor, followRule).Effects)",
+   "new": "foreach (var e in followRule.Effects)"
+  },
+  {
+   "name": "free time is known",
+   "file": "Hosting/Discretionary.cs",
+   "old": "                    if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;\n                    rule = AsTheySeeIt(mind, actor, rule);",
+   "new": "                    if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;"
+  },
+  {
+   "name": "free time already begun is known",
+   "file": "Hosting/Discretionary.cs",
+   "old": "return null;\n        rule = AsTheySeeIt(mind, actor, rule);",
+   "new": "return null;"
+  },
+  {
+   "name": "the rest of a work counts as all of it",
+   "file": "Hosting/Beliefs.cs",
+   "old": "rule.Duration == whole ? found.Effects",
+   "new": "rule.Duration >= 0 ? found.Effects"
+  },
+  {
+   "name": "they hope without being bothered",
+   "file": "Hosting/Beliefs.cs",
+   "old": "            if (Level(level, tick) * 100L >= capacity * (long)Bothers(mind.Profile, level.NeedId)) continue;\n",
+   "new": ""
+  },
+  {
+   "name": "no hope for what's new",
+   "file": "Hosting/Beliefs.cs",
+   "old": "internal const int Hope = 10;",
+   "new": "internal const int Hope = 0;"
+  },
+  {
+   "name": "too much hope for what's new",
+   "file": "Hosting/Beliefs.cs",
+   "old": "internal const int Hope = 10;",
+   "new": "internal const int Hope = 60;"
+  },
+  {
+   "name": "looks don't matter",
+   "file": "Hosting/Beliefs.cs",
+   "old": "        foreach (string look in resources[rule.ResourceId].Looks ?? []) yield return look;\n",
+   "new": ""
+  },
+  {
+   "name": "the kind of activity doesn't matter",
+   "file": "Hosting/Beliefs.cs",
+   "old": "        if (rule.Family != null) yield return rule.Family;\n",
+   "new": ""
+  },
+  {
+   "name": "likings don't matter while they hope",
+   "file": "Hosting/Beliefs.cs",
+   "old": " + likes.Length * Affinity(actor.ActorId, like)",
+   "new": ""
+  },
+  {
+   "name": "a liking is thinned out by other looks",
+   "file": "Hosting/Beliefs.cs",
+   "old": "likes.Length * Affinity(",
+   "new": "Affinity("
+  },
+  {
+   "name": "what they've tried doesn't change what they hope for",
+   "file": "Hosting/Beliefs.cs",
+   "old": "if (like == null || Like(",
+   "new": "if (like != null && like.Length == 0 || false && Like("
+  },
+  {
+   "name": "they give up after bad luck",
+   "file": "Hosting/Beliefs.cs",
+   "old": "sum >= 0 || Level(level, tick) == 0 ? 1",
+   "new": "sum >= 0 ? 1"
+  },
+  {
+   "name": "nothing makes them careful",
+   "file": "Hosting/Beliefs.cs",
+   "old": "sum >= 0 || Level(level, tick) == 0 ? 1 : Math.Min(hope, -1)",
+   "new": "1"
+  },
+  {
+   "name": "they don't remember anything",
+   "file": "Hosting/Beliefs.cs",
+   "old": "        if (mind.Profile.Learns != true) return mind;\n",
+   "new": "        if (mind.Profile.Learns != null || rule != null) return mind;\n"
+  },
+  {
+   "name": "nearly full, they forget how good it was",
+   "file": "Hosting/Beliefs.cs",
+   "old": "            if (now == needs[effect.NeedId].Capacity) delta = Math.Max(delta, known);\n            else if",
+   "new": "            if"
+  },
+  {
+   "name": "nearly empty, they forget how bad it was",
+   "file": "Hosting/Beliefs.cs",
+   "old": "            else if (now == 0) delta = Math.Min(delta, known);\n",
+   "new": ""
+  },
+  {
+   "name": "a part of the work feels like all of it",
+   "file": "Hosting/Beliefs.cs",
+   "old": " * rule.Duration / ticks);",
+   "new": ");"
+  },
+  {
+   "name": "they keep everything in mind",
+   "file": "Hosting/Beliefs.cs",
+   "old": ".TakeLast(MostFindings - 1)",
+   "new": ""
+  },
+  {
+   "name": "they don't count how often",
+   "file": "Hosting/Beliefs.cs",
+   "old": "(old?.Times ?? 0) + 1L",
+   "new": "1L"
+  },
+  {
+   "name": "a new version is known",
+   "file": "Hosting/Beliefs.cs",
+   "old": "f.ActionId == action && f.Version == version",
+   "new": "f.ActionId == action"
+  },
+  {
+   "name": "too weak, they don't even try",
+   "file": "Hosting/AutonomyLearning.cs",
+   "old": "mind.Profile.Learns != true && activeRule",
+   "new": "activeRule"
+  },
+  {
+   "name": "a game's yes is refused if they're too weak",
+   "file": "Hosting/Behavior.cs",
+   "old": "outcome.ClampNeedUnderflow == true || Learns(outcome.ActorId)",
+   "new": "outcome.ClampNeedUnderflow == true"
+  },
+  {
+   "name": "an interruption teaches nothing",
+   "file": "Hosting/ActivityProgress.cs",
+   "old": "        if (delta > 0) m=FindOut(m,rule,delta,actor.Levels,levels);\n",
+   "new": ""
+  },
+  {
+   "name": "looks never count for those who know",
+   "file": "Hosting/Inclinations.cs",
+   "old": "if (!anyLooks || ",
+   "new": "if (anyLooks || "
+  },
+  {
+   "name": "a disliked look counts like a liked one",
+   "file": "Hosting/Inclinations.cs",
+   "old": "FamilyPreferenceBps(actorId, look, atTick) - 10_000;",
+   "new": "Math.Abs(FamilyPreferenceBps(actorId, look, atTick) - 10_000);"
+  },
+  {
+   "name": "false is saved",
+   "file": "Hosting/Beliefs.cs",
+   "old": "return profile.Learns == false ? profile with { Learns = null } : profile;",
+   "new": "return profile;"
+  },
+  {
+   "name": "looks in the order they came",
+   "file": "Hosting/Beliefs.cs",
+   "old": "return [.. looks.Order(StringComparer.Ordinal)];",
+   "new": "return [.. looks];"
+  },
+  {
+   "name": "findings of the future",
+   "file": "Hosting/Beliefs.cs",
+   "old": "f.At >= 0 && f.At <= tick",
+   "new": "f.At >= 0"
+  },
+  {
+   "name": "findings in any order",
+   "file": "Hosting/Beliefs.cs",
+   "old": "all.Zip(all.Skip(1)).All(p => p.First.At <= p.Second.At) && ",
+   "new": ""
+  },
+  {
+   "name": "what a bite in passing is for is known",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "Concat(AsTheySeeIt(mind, actor, actions[next]).Effects)",
+   "new": "Concat(actions[next].Effects)"
+  },
+  {
+   "name": "whether there's help is known",
+   "file": "Hosting/Lookout.cs",
+   "old": "AsTheySeeIt(mind, actor, r).Effects.Any(",
+   "new": "r.Effects.Any("
+  }
+ ]
 }
