@@ -1,0 +1,19 @@
+{
+ "tests": [
+  "NeedDeltasContract"
+ ],
+ "mistakes": [
+  {
+   "name": "nobody gets hungry",
+   "file": "Hosting/Behavior.cs",
+   "old": "        if (decay <= 0) return state.Level;\n        Int128 drop",
+   "new": "        if (decay >= 0) return state.Level;\n        Int128 drop"
+  },
+  {
+   "name": "hunger comes twice as fast",
+   "file": "Hosting/Behavior.cs",
+   "old": "Int128 drop = (Int128)(at - state.At) * decay;",
+   "new": "Int128 drop = (Int128)(at - state.At) * decay * 2;"
+  }
+ ]
+}
