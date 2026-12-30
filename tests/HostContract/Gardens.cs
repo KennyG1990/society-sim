@@ -2,45 +2,74 @@
 using System.Text.Json;
 using SocietySim.Hosting;
 
-/// <summary>A butterfly that nobody has told what food is.</summary>
+/// <summary>A hundred butterflies in a hundred gardens. Nobody has told them what food is, and in each garden it's something else (docs/finding-out.md).</summary>
 internal static class GardensContract
 {
-    internal static void Check(string directory) => Hundred();
+    private static readonly string[] Colors = ["red", "blue", "white", "yellow", "grey", "green"], Shapes = ["cup", "ball", "flat", "spike"];
 
     private static void Require(bool ok, string why)
     {
         if (!ok) throw new Exception(why);
     }
 
-    private static readonly int Refill = int.Parse(Environment.GetEnvironmentVariable("REFILL") ?? "60");
-    private static readonly string[] Colours = ["red", "blue", "white", "yellow", "grey", "green"], Shapes = ["cup", "ball", "flat", "spike"];
-
-    internal static void Hundred()
+    internal static void Check(string directory)
     {
-        int lived = 0, tried = 0; var gardens = new List<object>(); int many = int.Parse(Environment.GetEnvironmentVariable("GARDENS") ?? "100");
-        for (int seed = 0; seed < many; seed++)
+        var all = Fly(true, 100, 0); var knowing = Fly(false, 100, 0); var there = all.Where(g => g.There).ToArray(); int lived = there.Count(g => g.Died == 0), lives = knowing.Count(g => g.There && g.Died == 0);
+        // Nearly as many as of those that know everything from the start.
+        Require(lived >= there.Length * 9 / 10 && lives - lived <= 8, $"{lived} of {there.Length} find something to live on. Of those who know it all, it's {lives}.");
+        Require(all.Where(g => !g.There).All(g => g.Died > 0), "Where there's nothing to eat, nobody lives.");
+        int[] wrong = [.. there.Where(g => g.Died == 0).Select(g => g.Tastes.TakeWhile(t => t.Gives <= 0).Count()).Order()]; Require(wrong[wrong.Length / 2] is >= 2 and <= 6 && wrong[^1] is >= 6 and <= 11 && wrong[0] == 0, $"Wrong tries before the first good one: {string.Join(" ", wrong)}");
+        // What did nothing or hurt, they never do twice. And in each garden they live on what's good there, be it a stone.
+        foreach (var g in all) Require(g.Tastes.Where(t => t.Gives <= 0).GroupBy(t => t.Kind).All(k => k.Count() == 1), $"Garden {g.Seed}: {string.Join(" ", g.Tastes.Select(t => $"{t.Kind}:{t.Gives}"))}");
+        foreach (string color in Colors) Require(there.Any(g => g.Good == color && g.Died == 0 && g.Tastes.TakeLast(5).All(t => t.Color == color)), $"Nobody lives on what's {color}.");
+        Require(knowing.All(g => g.Tastes.All(t => t.Gives > 0)), "Whoever knows it all never tastes anything else.");
+        Console.WriteLine($"PASS: #770 {lived} of {there.Length} butterflies find out what they live on, after {wrong[wrong.Length / 2]} wrong tries in the middle and {wrong[^1]} at most");
+    }
+
+    /// <summary>For pictures: GARDENS is how many, REFILL after how many ticks a flower has something again (0 for always), KNOWS=1 for creatures that know everything, and OUT is the file.</summary>
+    internal static void Show()
+    {
+        static int Number(string name, int other) => int.TryParse(Environment.GetEnvironmentVariable(name), out int n) ? n : other;
+        var all = Fly(Number("KNOWS", 0) == 0, Number("GARDENS", 100), Number("REFILL", 0));
+        foreach (var g in all) Console.WriteLine($"{g.Seed}: good is {g.Good}{(g.There ? "" : " (none here)")}, {(g.Died == 0 ? "lives" : "dies at " + g.Died)}: {string.Join(" ", g.Tastes.Take(24).Select(t => t.Color + (t.Gives > 0 ? "+" : t.Gives < 0 ? "-" : "")))}");
+        Console.WriteLine($"{all.Count(g => g.Died == 0)} of {all.Length} live."); if (Environment.GetEnvironmentVariable("OUT") is { } file) File.WriteAllText(file, JsonSerializer.Serialize(all));
+    }
+
+    internal sealed record Taste(long Tick, string Spot, int Kind, string Color, int Gives);
+    internal sealed record Spot(int X, int Y, int Kind, string Color, int Gives);
+    internal sealed record Garden(int Seed, string Good, bool There, long Died, Spot[] Spots, Taste[] Tastes);
+
+    private static Garden[] Fly(bool learns, int many, int refill)
+    {
+        var all = new Garden[many]; Parallel.For(0, many, new ParallelOptions { MaxDegreeOfParallelism = 2 }, seed => all[seed] = One(seed, learns, refill)); return all;
+    }
+
+    private static Garden One(int seed, bool learns, int refill)
+    {
+        const string Me = "wing"; var dice = new Random(seed); using var game = EngineSession.Connect(new(1, "garden" + seed, ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])); game.DefineNeed(new("food", 100, 1));
+        // Twelve kinds of things, each with a color and a shape. In each garden everything of one color is good, and one of the kinds hurts.
+        string good = Colors[dice.Next(6)]; int bad = dice.Next(12); var kinds = Enumerable.Range(0, 12).Select(i => (Id: "k" + i, Color: Colors[i % 6], Shape: Shapes[dice.Next(4)], Gives: i == bad ? -20 : Colors[i % 6] == good ? 45 : 0)).ToArray();
+        foreach (var k in kinds) { game.DefineResource(new(k.Id, 1_000_000) { Looks = [k.Color, k.Shape] }); game.DefineAction(new("taste-" + k.Id, 1, k.Id, 1, 1, k.Gives == 0 ? [] : [new("food", k.Gives)])); }
+        // Thirty spots, each with one thing. From each one flies to the five nearest.
+        var at = Enumerable.Range(0, 30).Select(_ => (X: dice.Next(100), Y: dice.Next(100), Kind: dice.Next(12))).Select(s => new Spot(s.X, s.Y, s.Kind, kinds[s.Kind].Color, kinds[s.Kind].Gives)).ToArray();
+        long Far(int a, int b) => (long)(at[a].X - at[b].X) * (at[a].X - at[b].X) + (long)(at[a].Y - at[b].Y) * (at[a].Y - at[b].Y);
+        for (int i = 0; i < 30; i++) game.SupplyTarget(new("t" + i, kinds[at[i].Kind].Id, refill > 0 && at[i].Gives > 0 ? 1 : 900_000, 1));
+        var near = Enumerable.Range(0, 30).Select(i => Enumerable.Range(0, 30).Where(o => o != i).OrderBy(o => Far(i, o)).Take(5).ToHashSet()).ToArray(); for (int i = 0; i < 30; i++) foreach (int o in near[i]) near[o].Add(i);
+        game.SetupAutonomy(new([.. Enumerable.Range(0, 30).Select(i => new Site("s" + i, [.. near[i].Order().Select(o => "s" + o)], ["t" + i]))], Retention: 5_000)); int map = 0;
+        for (int i = 0; i < 30; i++) foreach (int o in near[i].Order()) game.ReviseHabitat(new(++map, "connect", "s" + i, "s" + o, 1 + (int)(Math.Sqrt(Far(i, o)) / 8)));
+        game.BindActor(new(Me, Me, "creature")); game.AddNeed(new(Me, "food", 80)); game.EnrollActor(new(Me, "s0", 70) { Learns = learns });
+
+        var again = new SortedDictionary<long, int>(); var revision = Enumerable.Repeat(1, 30).ToArray(); var tastes = new List<Taste>(); long batch = 0, died = 0; int empty = 0;
+        for (long t = 1; t <= 600 && died == 0; t++)
         {
-            var dice = new Random(seed); using var game = EngineSession.Connect(new(1, "garden" + seed, ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])); string me = "wing"; game.DefineNeed(new("food", 100, 1));
-            // Twelve kinds of things, each with a colour and a shape. In each garden something else is good: everything of one colour, and one of the kinds hurts.
-            string good = Colours[dice.Next(6)]; int bad = dice.Next(12); var kinds = Enumerable.Range(0, 12).Select(i => (Id: "k" + i, Colour: Colours[i % 6], Shape: Shapes[dice.Next(4)], Gives: i == bad ? -20 : Colours[i % 6] == good ? 45 : 0)).ToArray();
-            foreach (var k in kinds) { game.DefineResource(new(k.Id, 1_000_000) { Looks = [k.Colour, k.Shape] }); game.DefineAction(new("taste-" + k.Id, 1, k.Id, 1, 1, k.Gives == 0 ? [] : [new("food", k.Gives)])); }
-            // Thirty spots. From each one flies to the five nearest.
-            var at = Enumerable.Range(0, 30).Select(_ => (X: dice.Next(100), Y: dice.Next(100), Kind: dice.Next(12))).ToArray(); double Far(int a, int b) => Math.Sqrt(Math.Pow(at[a].X - at[b].X, 2) + Math.Pow(at[a].Y - at[b].Y, 2));
-            for (int i = 0; i < 30; i++) game.SupplyTarget(new("t" + i, kinds[at[i].Kind].Id, kinds[at[i].Kind].Gives > 0 ? 1 : 900_000, 1)); var again = new SortedDictionary<long, int>(); var revision = new int[30];
-            var near = Enumerable.Range(0, 30).Select(i => Enumerable.Range(0, 30).Where(o => o != i).OrderBy(o => Far(i, o)).Take(5).ToHashSet()).ToArray(); for (int i = 0; i < 30; i++) foreach (int o in near[i]) near[o].Add(i);
-            game.SetupAutonomy(new([.. Enumerable.Range(0, 30).Select(i => new Site("s" + i, [.. near[i].Order().Select(o => "s" + o)], ["t" + i]))], Retention: 5_000)); int map = 0; for (int i = 0; i < 30; i++) foreach (int o in near[i]) game.ReviseHabitat(new(++map, "connect", "s" + i, "s" + o, Math.Max(1, (int)(Far(i, o) / 8))));
-            game.BindActor(new(me, me, "creature")); game.AddNeed(new(me, "food", 80)); game.EnrollActor(new(me, "s0", 70) { Learns = Environment.GetEnvironmentVariable("KNOWS") == null ? true : null });
-            long batch = 0; int empty = 0; var ate = new List<object>(); long died = 0;
-            for (long t = 1; t <= 600 && died == 0; t++)
+            for (bool caught = false; !caught;)
             {
-                bool caught; do { var r = game.AdvanceAutonomy(new(t, 256, ++batch)); foreach (var e in r.Events) if (e.Kind == "completed") { int spot = int.Parse(e.Step!.TargetId![1..]), k = at[spot].Kind; if (kinds[k].Gives > 0) { revision[spot] = Math.Max(1, revision[spot]); again[t + Refill] = spot; } ate.Add(new { t, spot = e.SiteId, kind = k, colour = kinds[k].Colour, gives = kinds[k].Gives }); } caught = r.CaughtUp; } while (!caught);
-                foreach (var (when, spot) in again.TakeWhile(x => x.Key <= t).ToArray()) { again.Remove(when); game.SupplyTarget(new("t" + spot, kinds[at[spot].Kind].Id, 1, revision[spot] += 1)); }
-                empty = game.ReadBehavior(new(me)).Levels!.Single().Level == 0 ? empty + 1 : 0; if (empty > 60) died = t;
+                var r = game.AdvanceAutonomy(new(t, 256, ++batch)); caught = r.CaughtUp;
+                foreach (var e in r.Events.Where(e => e.Kind == "completed")) { int spot = int.Parse(e.Step!.TargetId![1..]); tastes.Add(new(t, e.SiteId, at[spot].Kind, at[spot].Color, at[spot].Gives)); if (refill > 0 && at[spot].Gives > 0) again[t + refill] = spot; }
             }
-            bool there = at.Any(a => kinds[a.Kind].Gives > 0); lived += died == 0 ? 1 : 0; tried += ate.Count;
-            gardens.Add(new { seed, good, there, died, spots = at.Select(a => new { a.X, a.Y, kind = a.Kind, colour = kinds[a.Kind].Colour, gives = kinds[a.Kind].Gives }), ate });
-            Console.WriteLine($"{seed}: good is {good}{(there ? "" : " (none here)")}, {(died == 0 ? "lives" : "dies at " + died)}: {string.Join(" ", ate.Take(24).Select(a => JsonSerializer.SerializeToElement(a)).Select(a => a.GetProperty("colour").GetString() + (a.GetProperty("gives").GetInt32() is > 0 ? "+" : a.GetProperty("gives").GetInt32() < 0 ? "-" : "")))}");
+            foreach (var (when, spot) in again.TakeWhile(x => x.Key <= t).ToArray()) { again.Remove(when); game.SupplyTarget(new("t" + spot, kinds[at[spot].Kind].Id, 1, ++revision[spot])); }
+            empty = game.ReadBehavior(new(Me)).Levels!.Single().Level == 0 ? empty + 1 : 0; if (empty > 60) died = t;
         }
-        Console.WriteLine($"{lived} of {many} live."); if (Environment.GetEnvironmentVariable("OUT") is { } file) File.WriteAllText(file, JsonSerializer.Serialize(gardens));
+        return new(seed, good, at.Any(s => s.Gives > 0), died, at, [.. tastes]);
     }
 }

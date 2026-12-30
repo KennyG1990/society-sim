@@ -50,6 +50,7 @@
     "py:check_external_help",
     "py:check_external_offers",
     "py:check_factual_replies",
+    "py:check_finding_out",
     "py:check_firms_leases",
     "py:check_funded_civic_ballots",
     "py:check_gossip_contests_packets",

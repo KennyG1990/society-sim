@@ -1,0 +1,331 @@
+#nullable enable
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using SocietySim.Hosting;
+
+/// <summary>Whoever learns only knows what they can do. What it does for them, they have to find out (docs/finding-out.md).</summary>
+internal static class FindingOutContract
+{
+    internal static void Check(string directory)
+    {
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
+            () => SameLife(directory), () => WithoutIt(directory), () => BrokenSaves(directory));
+        Console.WriteLine("PASS: #770 whoever learns finds out what things do for them");
+    }
+
+    private static void Require(bool ok, string why)
+    {
+        if (!ok) throw new Exception(why);
+    }
+
+    private sealed record Thing(string Id, string[]? Looks, params NeedEffect[] Does)
+    {
+        internal int Units { get; init; } = 900_000;
+        internal int Takes { get; init; } = 1;
+        internal bool Parts { get; init; }
+        internal bool Fun { get; init; }
+        internal string? Family { get; init; }
+    }
+
+    private static NeedEffect Food(int points) => new("food", points);
+    private static HostManifest World(string name = "meadow", string? encoding = null) => new(1, name, ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
+
+    /// <summary>Everything is right where they are. Food falls by 1 a tick, strength doesn't change by itself.</summary>
+    private static EngineSession Meadow(Thing[] things, string who = "wing", int food = 40, int threshold = 75, bool? learns = true, (string What, int How)[]? likes = null, HostManifest? world = null, string? slot = null, string execution = "sim", DiscretionaryPolicy? free = null)
+    {
+        var game = EngineSession.Connect(world ?? World(), slot); game.DefineNeed(new("food", 100, 1)); game.DefineNeed(new("strength", 100, 0));
+        foreach (var t in things)
+        {
+            game.DefineResource(new(t.Id, 1_000_000) { Looks = t.Looks }); game.SupplyTarget(new("t-" + t.Id, t.Id, t.Units, 1));
+            game.DefineAction(new(t.Id, 1, t.Id, t.Parts ? t.Takes : 1, t.Takes, t.Does) { Divisible = t.Parts ? true : null, Discretionary = t.Fun ? true : null, Family = t.Family });
+        }
+        game.SetupAutonomy(new([new("here", [], [.. things.Select(t => "t-" + t.Id)])], Execution: execution, Retention: 5_000)); Join(game, who, food, threshold, learns, likes, free);
+        return game;
+    }
+
+    private static void Join(EngineSession game, string who, int food = 40, int threshold = 75, bool? learns = true, (string What, int How)[]? likes = null, DiscretionaryPolicy? free = null)
+    {
+        game.BindActor(new(who, who, "creature")); game.AddNeed(new(who, "food", food)); game.AddNeed(new(who, "strength", 100));
+        game.EnrollActor(new(who, "here", threshold) { Learns = learns, Discretionary = free }); foreach (var (what, how) in likes ?? []) Like(game, who, what, how);
+    }
+
+    private static void Like(EngineSession game, string who, string what, int how, int revision = 1) => Require(game.SetInclination(new(who, what, how, revision, game.ReadAutonomy(new()).Tick, "game")), "Setup: a liking.");
+
+    private static List<LifeEvent> Play(EngineSession game, long until, int step = 1, int budget = 256)
+    {
+        var all = new List<LifeEvent>(); long batch = game.ReadAutonomy(new()).Batch, now = game.ReadAutonomy(new()).Tick;
+        while (now < until) { now = Math.Min(until, now + step); bool caught; do { var r = game.AdvanceAutonomy(new(now, budget, ++batch)); all.AddRange(r.Events); caught = r.CaughtUp; } while (!caught); }
+        return all;
+    }
+
+    private static string[] Did(IEnumerable<LifeEvent> log, string who = "wing") => [.. log.Where(e => e.ActorId == who && e.Kind == "completed").Select(e => e.Step!.ActionId!)];
+    private static FoundOut? Knows(EngineSession game, string action, string who = "wing") => game.ReadAutonomy(new(who)).Actor!.Findings?.SingleOrDefault(f => f.ActionId == action);
+    private static string Text(FoundOut? f) => f == null ? "nothing" : $"{f.Times}: " + string.Join(" ", f.Effects.Select(e => $"{e.NeedId} {e.Delta}"));
+    private static int Level(EngineSession game, string need, string who = "wing") => game.ReadBehavior(new(who)).Levels!.Single(l => l.NeedId == need).Level;
+
+    // They try what's there until something helps. From then on they stay with that. What did nothing or hurt, they never do twice.
+    private static void TriesAndRemembers()
+    {
+        var firsts = new HashSet<string>(); int tries = 0;
+        for (int i = 0; i < 30; i++)
+        {
+            using var game = Meadow([new("stone", null), new("leaf", null), new("flower", null, Food(40)), new("thorn", null, Food(-15))], who: "wing" + i); string[] did = Did(Play(game, 300), "wing" + i);
+            int found = Array.IndexOf(did, "flower"); firsts.Add(did[0]); tries += found;
+            Require(found is >= 0 and <= 3 && did[found..].All(d => d == "flower") && did[..found].Distinct().Count() == found && did.Length > found + 4, $"Creature {i}: {string.Join(" ", did)}");
+            Require(Text(Knows(game, "flower", "wing" + i)) == $"{did.Length - found}: food 40", Text(Knows(game, "flower", "wing" + i)));
+            foreach (string other in did[..found]) Require(Text(Knows(game, other, "wing" + i)) == (other == "thorn" ? "1: food -15" : "1: "), $"{other}: {Text(Knows(game, other, "wing" + i))}");
+        }
+        Require(firsts.Count == 4 && tries is > 20 and < 70, $"They begin with {string.Join(", ", firsts)}, and try {tries} wrong things in all.");
+    }
+
+    // After something red did them good, they try the other red thing next. After something green hurt, the other green one comes last.
+    private static void GoesByLooks()
+    {
+        int good = 0, bad = 0;
+        for (int i = 0; i < 80; i++)
+        {
+            string me = "wing" + i;
+            using (var game = Meadow([new("poppy", ["red", "cup"], Food(30)) { Units = 1 }, new("rose", ["red", "ball"]), new("bell", ["blue", "flat"])], who: me))
+                if (Did(Play(game, 60), me) is ["poppy", var next, ..]) { good++; Require(next == "rose", $"Creature {i} takes {next} after the poppy."); }
+            using (var game = Meadow([new("nettle", ["green", "cup"], Food(-10)) { Units = 1 }, new("fern", ["green", "ball"]), new("moss", ["grey", "flat"])], who: me))
+                if (Did(Play(game, 60), me) is ["nettle", var next, ..]) { bad++; Require(next == "moss", $"Creature {i} takes {next} after the nettle."); }
+        }
+        Require(good > 10 && bad > 10, $"Too few began there: {good}, {bad}.");
+        // One look can speak for it and the other against it.
+        using var both = Meadow([new("a", ["red"], Food(30)) { Units = 1 }, new("b", ["cup"], Food(-20)) { Units = 1 }, new("red-cup", ["red", "cup"]), new("red-ball", ["red", "ball"]), new("blue-cup", ["blue", "cup"])]);
+        string[] did = Did(Play(both, 80)); int[] at = [.. new[] { "a", "b", "red-ball", "red-cup", "blue-cup" }.Select(d => Array.IndexOf(did, d))];
+        Require(at[2] >= 0 && (at[0] > at[2] || at[1] > at[2] || (at[3] < 0 || at[3] > at[2]) && (at[4] < 0 || at[4] > at[2])), string.Join(" ", did));
+    }
+
+    // Everything they've tried did nothing or hurt. They become careful, but with nothing left they try what they don't know. Nobody starves next to something good only because they once had bad luck.
+    private static void NeverGivesUp()
+    {
+        int late = 0;
+        for (int i = 0; i < 40; i++)
+        {
+            string me = "wing" + i; using var game = Meadow([new("thorn", null, Food(-15)), new("nettle", null, Food(-10)), new("sting", null, Food(-12)), new("stone", null), new("flower", null, Food(40))], who: me); var log = Play(game, 100); string[] did = Did(log, me);
+            Require(did[^1] == "flower" && did.Distinct().Count(d => d != "flower") == did.Count(d => d != "flower"), $"Creature {i}: {string.Join(" ", did)}"); late += log.First(e => e.Step?.ActionId == "flower").Tick > 10 ? 1 : 0;
+        }
+        Require(late > 5, $"Only {late} of 40 become careful.");
+    }
+
+    // What the game says they like is where they begin. What they find out counts more and more. It's the same for a look and for a kind of activity.
+    private static void Likings()
+    {
+        int second = 0;
+        foreach (bool look in new[] { true, false })
+            for (int i = 0; i < 30; i++)
+            {
+                Thing Of(string id, string what, params NeedEffect[] does) => new(id, look ? [what] : null, does) { Family = look ? null : what };
+                string me = "wing" + i; using var game = Meadow([Of("lily", "yellow"), Of("sun", "yellow"), Of("bark", "brown", Food(30)), Of("coal", "black", Food(50)), Of("rock", "grey")], who: me, likes: [("yellow", 60), ("black", -60)]); string[] did = Did(Play(game, 200), me);
+                Require(did[0] is "lily" or "sun" && !did.Contains("coal") && did[^1] == "bark", $"Creature {i}, look: {look}: {string.Join(" ", did)}"); second += did[1] is "lily" or "sun" ? 1 : 0;
+            }
+        Require(second == 60, $"One yellow thing that does nothing isn't enough to give up on the color: {second} of 60.");
+        // If it's the only thing there is, they get over it, but not before they have to.
+        using var lonely = Meadow([new("coal", ["black"], Food(50))], likes: [("black", -100)]); var log = Play(lonely, 60); Require(log.First(e => e.Step?.ActionId == "coal").Tick >= 39 && Did(log) is ["coal", ..], "Only with nothing left.");
+    }
+
+    // Whoever knows what things do has likings, too. Of two things that feed them alike they take the one that they like, until they like something else.
+    private static void LikingWhatTheyKnow()
+    {
+        Thing[] things = [new("lemon", ["yellow", "round"], Food(30)), new("plum", ["blue", "round"], Food(30))]; string[] who = [.. Enumerable.Range(0, 20).Select(i => "eater" + i)];
+        foreach (bool likes in new[] { false, true })
+        {
+            using var game = Meadow(things, learns: null); foreach (string w in who) Join(game, w, learns: null, likes: likes ? [("yellow", 60), ("blue", -60)] : null); var log = Play(game, 100); int lemons = who.Count(w => Did(log, w)[0] == "lemon");
+            Require(likes ? lemons == 20 : lemons is > 2 and < 18, $"Likes yellow: {likes}. {lemons} of 20 take the lemon."); if (!likes) continue;
+            foreach (string w in who) { Like(game, w, "yellow", -100, 2); Like(game, w, "blue", 100, 2); }
+            log = Play(game, 200); Require(who.All(w => Did(log, w).Skip(1).All(d => d == "plum")), "They've changed their minds.");
+        }
+        // It never matters more than eating: somebody who hates yellow eats a lemon if there's nothing else.
+        using var hungry = Meadow([things[0]], learns: null, likes: [("yellow", -100), ("round", -100)]); Require(Did(Play(hungry, 60)).Length > 0, "They eat what there is.");
+    }
+
+    // Nobody warns them. If they're too weak for what it does to them, they have nothing left. They only feel as much as they had, and learn the rest the next time.
+    private static void TooWeakForIt()
+    {
+        foreach (string by in new[] { "sim", "host" })
+        {
+            using var game = Meadow([new("dig", null, Food(50), new("strength", -30))], food: 20, execution: by); game.ReportNeedDelta(new("meadow", "tired", "wing", "strength", -90, 0, "game", "a long day"));
+            void To(long until)
+            {
+                if (by == "sim") { Play(game, until); return; }
+                for (long t = game.ReadAutonomy(new()).Tick + 1; t <= until; t++)
+                {
+                    Play(game, t); if (game.ReadAutonomy(new("wing")).Actor is { Waiting: true, Step: { } step }) game.RespondAutonomy(new("wing", step.Token, true));
+                }
+            }
+            To(4); Require(Level(game, "strength") == 0 && Text(Knows(game, "dig")) == "1: food 50 strength -10", $"By {by}: {Level(game, "strength")} left, {Text(Knows(game, "dig"))}");
+            game.ReportNeedDelta(new("meadow", "slept", "wing", "strength", 90, 4, "game", "a good night")); To(60);
+            Require(Level(game, "strength") is 0 or 30 or 60 && Text(Knows(game, "dig")).EndsWith("strength -30", StringComparison.Ordinal), $"By {by}: {Level(game, "strength")} left, {Text(Knows(game, "dig"))}");
+        }
+        // Whoever knows what it costs doesn't even begin, as always.
+        using var knows = Meadow([new("dig", null, Food(50), new("strength", -30))], food: 20, learns: null); knows.ReportNeedDelta(new("meadow", "tired", "wing", "strength", -90, 0, "game", "a long day"));
+        Require(Did(Play(knows, 40)).Length == 0 && Level(knows, "strength") == 10, "They know that they can't.");
+    }
+
+    // Whoever is nearly full can't tell how good it would have been. They don't forget what they once felt either.
+    private static void NearlyFull()
+    {
+        using var game = Meadow([new("flower", null, Food(40))], food: 91, threshold: 100); Play(game, 3); Require(Text(Knows(game, "flower")).EndsWith("food 10", StringComparison.Ordinal), Text(Knows(game, "flower")));
+        game.ReportNeedDelta(new("meadow", "storm", "wing", "food", -60, 3, "game", "a storm")); Play(game, 6); Require(Text(Knows(game, "flower")).EndsWith("food 40", StringComparison.Ordinal), Text(Knows(game, "flower")));
+        Play(game, 60); Require(Level(game, "food") > 90 && Knows(game, "flower") is { Times: > 5 } f && f.Effects.Single().Delta == 40, Text(Knows(game, "flower")));
+    }
+
+    // They can tell from a part of the work what all of it does, and what the rest of it will do.
+    private static void PartOfIt()
+    {
+        using var game = Meadow([new("graze", null, Food(60), new("strength", -20)) { Takes = 10, Parts = true }]); Play(game, 4); var step = game.ReadAutonomy(new("wing")).Actor!.Step!;
+        Require(step.ActionId == "graze" && game.InterruptActivity(new("wing", step.Token, 4, "noise", "sim")), "Setup: a noise.");
+        Require(Text(Knows(game, "graze")) == "1: food 60 strength -20" && Level(game, "strength") == 92, $"{Text(Knows(game, "graze"))}, {Level(game, "strength")}");
+        Require(game.ContinueActivity(new("wing", step.Token, "resume")), "Setup: it's quiet again."); Play(game, 12);
+        Require(Text(Knows(game, "graze")) == "2: food 60 strength -20" && Level(game, "strength") == 80, $"{Text(Knows(game, "graze"))}, {Level(game, "strength")}");
+    }
+
+    // If nothing helps, they try everything once, look everywhere and then leave it. They can't know whether there's something else, so it makes no difference if there is.
+    private static void NothingHelps()
+    {
+        string? before = null;
+        foreach (bool more in new[] { false, true })
+        {
+            using var game = EngineSession.Connect(World()); game.DefineNeed(new("food", 100, 1)); game.DefineNeed(new("strength", 100, 0)); string[] things = ["stone", "leaf", "bark"];
+            foreach (string t in more ? [.. things, "honey"] : things) { game.DefineResource(new(t, 1_000)); game.DefineAction(new(t, 1, t, 1, 1, t == "honey" ? [Food(50)] : [])); }
+            for (int i = 0; i < 6; i++) game.SupplyTarget(new("t" + i, things[i % 3], 900, 1));
+            string[] sites = ["here", "s1", "s2", "s3", "s4", "s5"]; game.SetupAutonomy(new([.. sites.Select((s, i) => new Site(s, [.. sites.Where(o => o != s)], ["t" + i]))], Retention: 5_000)); Join(game, "wing");
+            var log = Play(game, 300); string[] did = Did(log); string all = string.Join(" ", log.Select(e => $"{e.Tick}{e.Kind}{e.SiteId}"));
+            Require(did.Order(StringComparer.Ordinal).SequenceEqual(["bark", "leaf", "stone"]), string.Join(" ", did)); Require(log.Where(e => e.Kind == "arrived").Select(e => e.SiteId).Distinct().Count() == 6 && log.Where(e => e.Kind == "arrived").Max(e => e.Tick) < 60, all); Require((before ??= all) == all, $"They know that there's honey.\n{before}\n{all}");
+        }
+    }
+
+    // The same place, the same hunger. They don't all do the same thing at the same moment, and don't all find it at once.
+    private static void ThirtyAlike()
+    {
+        using var game = Meadow([.. Enumerable.Range(0, 8).Select(i => new Thing("k" + i, null, i == 5 ? [Food(40)] : []))]); string[] who = [.. Enumerable.Range(0, 30).Select(i => "moth" + i)]; foreach (string w in who) Join(game, w);
+        var log = Play(game, 80); int firsts = who.Select(w => Did(log, w)[0]).Distinct().Count(), tries = who.Select(w => Array.IndexOf(Did(log, w), "k5")).Distinct().Count();
+        Require(who.All(w => Did(log, w).Contains("k5")) && firsts >= 6 && tries >= 5, $"{firsts} first tries, {tries} different numbers of tries.");
+    }
+
+    // The heart of it. Two worlds differ only in what one thing really does. Until somebody has done that, everything happens in exactly the same way in both.
+    private static void NobodyTells()
+    {
+        int alike = 0, apart = 0;
+        for (int seed = 0; seed < 300; seed++)
+        {
+            string[] a = Life(seed, null, out string odd), b = Life(seed, odd, out _); int split = Enumerable.Range(0, Math.Min(a.Length, b.Length)).FirstOrDefault(i => a[i] != b[i], -1);
+            if (split < 0) { Require(a.Length == b.Length, $"World {seed}: one of them goes on longer."); alike++; continue; }
+            apart++; Require(a[..split].Any(l => l.Contains("completed " + odd, StringComparison.Ordinal)), $"World {seed}: nobody has done {odd} yet, and still they know something about it.\n  {a[split]}\n  {b[split]}");
+        }
+        Require(apart > 100 && alike > 5, $"{apart} worlds went apart, {alike} didn't.");
+
+        static string[] Life(int seed, string? changed, out string odd)
+        {
+            var dice = new Random(seed); using var game = EngineSession.Connect(World("life" + seed) with { Enable = seed % 2 == 0 ? ["identity", "behavior"] : ["identity", "behavior", "deliberation"] }); string[] needs = ["food", "strength", "fun"], looks = ["red", "blue", "cup", "ball"];
+            foreach (string n in needs) game.DefineNeed(new(n, 100, dice.Next(3))); string[] kinds = [.. Enumerable.Range(0, 6).Select(i => "k" + i)]; odd = kinds[dice.Next(6)];
+            foreach (string k in kinds)
+            {
+                NeedEffect[] Does() => [.. needs.Where(_ => dice.Next(3) == 0).Select(n => new NeedEffect(n, dice.Next(3) == 0 ? -dice.Next(1, 40) : dice.Next(1, 60)))];
+                NeedEffect[] one = Does(), other = [new("food", dice.Next(20, 90))]; int takes = dice.Next(1, 5), cost = dice.Next(5); bool fun = dice.Next(4) == 0;
+                game.DefineResource(new(k, 1_000) { Looks = dice.Next(3) == 0 ? null : [looks[dice.Next(2)], looks[2 + dice.Next(2)]] });
+                game.DefineAction(new(k, 1, k, 1, takes, k == changed ? other : one, Cost: cost) { Discretionary = fun ? true : null });
+            }
+            string[] sites = ["here", "s1", "s2", "s3"]; int map = 0; var there = sites.Select(s => Enumerable.Range(0, dice.Next(1, 4)).Select(i => (Id: $"{s}-{i}", Kind: kinds[dice.Next(6)])).ToArray()).ToArray();
+            foreach (var (id, kind) in there.SelectMany(t => t)) game.SupplyTarget(new(id, kind, dice.Next(1, 30), 1));
+            game.SetupAutonomy(new([.. sites.Select((s, i) => new Site(s, [.. sites.Where(o => o != s)], [.. there[i].Select(t => t.Id)]))], Retention: 1_000)); foreach (string s in sites) foreach (string o in sites) if (s != o) game.ReviseHabitat(new(++map, "connect", s, o, dice.Next(1, 9)));
+            foreach (string w in new[] { "ada", "ben" })
+            {
+                game.BindActor(new(w, w, "creature")); foreach (string n in needs) game.AddNeed(new(w, n, dice.Next(100)));
+                game.EnrollActor(new(w, "here", dice.Next(50, 100)) { Learns = true, Discretionary = dice.Next(2) == 0 ? new(true) : null });
+                if (dice.Next(2) == 0) Like(game, w, "red", dice.Next(-60, 90));
+            }
+            if (seed % 3 == 0) game.ReportHazard(new("fire", "site", dice.Next(20, 90), "fire", 0, 120, 1, "watch", ["s2"]));
+            return [.. Play(game, 150).Select(e => $"{e.Tick} {e.ActorId} {e.Kind} {e.Step?.ActionId} {e.SiteId} {e.Step?.Destination} {e.Step?.TargetId}")];
+        }
+    }
+
+    // What's for their free time isn't known either. That's no reason not to do it, and they notice what it does.
+    private static void InFreeTime()
+    {
+        foreach (bool learns in new[] { true, false })
+        {
+            using var game = Meadow([new("hum", null, Food(1)) { Fun = true }], food: 100, learns: learns, free: new(true, SelfMaintenanceWeight: 60)); string[] did = Did(Play(game, 20));
+            Require(did.Length > 0, $"Learns: {learns}. They do something with their time."); if (learns) Require(Text(Knows(game, "hum")).EndsWith("food 1", StringComparison.Ordinal), Text(Knows(game, "hum")));
+        }
+    }
+
+    // If the game changes what an action does, they find that out anew.
+    private static void NewVersion()
+    {
+        using var game = Meadow([new("well", null, Food(40)), new("moss", null, Food(10))]); Play(game, 60); Require(Knows(game, "well") is { Version: 1 }, "Setup: they know the well.");
+        game.DefineAction(new("well", 2, "well", 1, 1, [Food(-10)])); var log = Did(Play(game, 200)); Require(log.Count(d => d == "well") <= 1 && log[^1] == "moss", string.Join(" ", log));
+        var known = game.ReadAutonomy(new("wing")).Actor!.Findings!.Where(f => f.ActionId == "well").Select(f => $"{f.Version}: {f.Effects.Single().Delta}").ToArray(); Require(known.SequenceEqual(["1: 40", "2: -10"]) || known.SequenceEqual(["1: 40"]), string.Join(", ", known));
+    }
+
+    // They keep 64 things in mind and forget what they haven't done for longest.
+    private static void Forgets()
+    {
+        using var game = Meadow([.. Enumerable.Range(0, 70).Select(i => new Thing($"k{i:00}", null))], food: 100, threshold: 100); string[] did = Did(Play(game, 200)); var known = game.ReadAutonomy(new("wing")).Actor!.Findings!;
+        Require(did.Length > 70 && known.Length == 64 && known.Select(f => f.ActionId).SequenceEqual(did[^64..]), $"{did.Length} done, {known.Length} known.");
+    }
+
+    // The same creature lives the same life in steps of any size, on any budget, and when it's saved and opened in between.
+    private static void SameLife(string directory)
+    {
+        Thing[] things = [new("stone", ["grey"]), new("lily", ["yellow", "cup"], Food(25)) { Units = 3 }, new("sun", ["yellow", "flat"], Food(45), new("strength", -7)), new("thorn", ["green", "cup"], Food(-15)), new("graze", ["green"], Food(20)) { Takes = 4, Parts = true }];
+        string? told = null;
+        foreach (var (step, budget, encoding, again) in new (int, int, string?, bool)[] { (1, 256, null, false), (7, 256, null, false), (200, 1, null, false), (1, 256, null, true), (3, 2, "br1", true), (5, 256, "br2", true) })
+        {
+            string slot = Path.Combine(directory, $"life-{step}-{budget}-{encoding}-{again}.sim"); var world = World(encoding: encoding); var log = new List<LifeEvent>(); var game = Meadow(things, likes: [("green", 30)], world: world, slot: slot);
+            for (long t = 0; t < 200; t += again ? step : 200)
+            {
+                log.AddRange(Play(game, Math.Min(200, again ? t + step : 200), step, budget));
+                if (again) { game.Save(); game.Dispose(); game = EngineSession.Connect(world, slot); }
+            }
+            string text = JsonSerializer.Serialize(log.Select(e => (e.Tick, e.Kind, e.Step?.ActionId).ToString())) + JsonSerializer.Serialize(game.ReadAutonomy(new("wing")).Actor!.Findings); game.Dispose();
+            Require((told ??= text) == text, $"Steps of {step}, budget {budget}, {encoding ?? "plain"}, opened again: {again}\n{told}\n{text}");
+        }
+        Require(told!.Contains("\"Times\":", StringComparison.Ordinal), told);
+    }
+
+    // Whoever doesn't learn knows everything from the start, and their save says nothing about it.
+    private static void WithoutIt(string directory)
+    {
+        string? before = null;
+        foreach (bool? learns in new bool?[] { null, false })
+        {
+            string slot = Path.Combine(directory, $"knows-{learns}.sim"); using (var game = Meadow([new("stone", null), new("flower", [], Food(40)), new("thorn", null, Food(-15))], learns: learns, slot: slot))
+            {
+                Require(Did(Play(game, 100)) is { Length: > 1 } did && did.All(d => d == "flower"), "They go straight for the flower."); game.Save();
+            }
+            string save = SaveEdits.Read(slot).ToJsonString(); foreach (string word in new[] { "learns", "findings", "looks\":[" }) Require(!save.Contains(word, StringComparison.Ordinal), $"The save says {word}.");
+            Require((before ??= save) == save, "False is the same as left out.");
+        }
+    }
+
+    private static void WrongCalls()
+    {
+        static void Refused(Action call, string why)
+        {
+            try { call(); } catch (Exception e) when (e is ArgumentException or InvalidOperationException) { Require(e.Message.Contains(why, StringComparison.Ordinal), $"'{e.Message}' doesn't say '{why}'."); return; }
+            throw new Exception($"Not refused: {why}");
+        }
+        using var game = Meadow([new("rose", ["red", "cup"], Food(40))]);
+        Require(!game.EnrollActor(new("wing", "here", 75) { Learns = true }), "The same again."); Refused(() => game.EnrollActor(new("wing", "here", 75)), "Conflicting");
+        // The order of looks doesn't matter. Anything else is another thing.
+        Require(!game.DefineResource(new("rose", 1_000_000) { Looks = ["cup", "red"] }), "The same again."); Refused(() => game.DefineResource(new("rose", 1_000_000) { Looks = ["cup"] }), "Conflicting"); Refused(() => game.DefineResource(new("rose", 1_000_000)), "Conflicting");
+        Refused(() => game.DefineResource(new("many", 5) { Looks = [.. Enumerable.Range(0, 9).Select(i => "l" + i)] }), "up to 8 looks"); Require(game.DefineResource(new("many", 5) { Looks = [.. Enumerable.Range(0, 8).Select(i => "l" + i)] }), "Eight are fine.");
+        Refused(() => game.DefineResource(new("two", 5) { Looks = ["red", "red"] }), "there twice"); Refused(() => game.DefineResource(new("none", 5) { Looks = [""] }), "looks");
+    }
+
+    private static void BrokenSaves(string directory)
+    {
+        string slot = Path.Combine(directory, "broken.sim"); var world = World();
+        using (var game = Meadow([new("stone", ["grey"]), new("sun", ["yellow"], Food(45), new("strength", -7))], likes: [("grey", 50)], world: world, slot: slot)) { Play(game, 60); Require(Knows(game, "stone") != null && Knows(game, "sun") is { Times: > 1 }, "Setup: they know both."); game.Save(); }
+        static JsonNode Mind(JsonObject save) => save["behavior"]!["autonomy"]!["minds"]![0]!; static JsonNode Sun(JsonObject save) => Mind(save)["findings"]!.AsArray().Single(f => (string)f!["actionId"]! == "sun")!;
+        void Refuse(Action<JsonObject> edit, string why = "Invalid saved findings.") => SaveEdits.Refuse(world, slot, why, edit);
+        Refuse(x => Sun(x)["actionId"] = "moon"); Refuse(x => Sun(x)["version"] = 2); Refuse(x => Sun(x)["version"] = 0); Refuse(x => Sun(x)["times"] = 0); Refuse(x => Sun(x)["at"] = 61); Refuse(x => Sun(x)["at"] = -1); Refuse(x => Sun(x)["effects"]![0]!["needId"] = "sleep");
+        Refuse(x => Sun(x)["effects"]![0]!["delta"] = 0); Refuse(x => Sun(x)["effects"]![0]!["delta"] = 10_001); Refuse(x => Sun(x)["effects"]!.AsArray().Add(Sun(x)["effects"]![0]!.DeepClone())); Refuse(x => Mind(x)["findings"] = new JsonArray());
+        Refuse(x => Mind(x)["findings"]!.AsArray().Add(Sun(x).DeepClone())); Refuse(x => { var all = Mind(x)["findings"]!.AsArray(); var first = all[0]!; all.RemoveAt(0); all.Add(first); }); Refuse(x => { var p = Mind(x)["profile"]!.AsObject(); p.Remove("learns"); });
+        Refuse(x => Mind(x)["profile"]!["learns"] = false, "Invalid way of learning.");
+        // What's possible opens, and they go on by what it says.
+        SaveEdits.Open(world, slot, x => Sun(x)["effects"]![0]!["delta"] = -45, game => Require(!Did(Play(game, 200)).Contains("sun"), "They go by what they believe, not by what's true."));
+    }
+}

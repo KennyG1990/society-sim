@@ -1,22 +1,17 @@
 namespace SocietySim.Hosting;
 
-/// <summary>What a creature is born with. A look draws it, or puts it off.</summary>
-/// <param name="Hope">How many percent of the need it hopes for from what looks like that, from -100 to 100.</param>
-/// <param name="NeedId">For which need. Left out, it's for all of them.</param>
-public sealed record Instinct(string Look, int Hope, string? NeedId = null);
-
 /// <summary>What somebody has found out about an action by doing it.</summary>
 /// <param name="Effects">What it did for them. Empty if they felt nothing.</param>
 /// <param name="Times">How often they've done it.</param>
 /// <param name="At">When they did it last.</param>
 public sealed record FoundOut(string ActionId, int Version, NeedEffect[] Effects, int Times, long At);
 
-// Whoever is enrolled with learns knows what they can do, but not what it does for them. They find out by trying. Until then they hope, by what looks like things that did them good or harm before.
+// Whoever is enrolled with learns knows what they can do, but not what it does for them. They find out by trying. Until then they hope, by what they like and by how similar things went. That's a different matter from Experience, which only says how often something worked.
 // Everything that plans goes by what they believe. Only what happens in the end goes by the rule of the game.
 internal sealed partial class Behavior
 {
-    internal const int MostFindings = 64, MostLooks = 8, MostInstincts = 32;
-    // How many percent of a need somebody hopes for from a thing that's like nothing they know.
+    internal const int MostFindings = 64, MostLooks = 8;
+    // How many percent of a need somebody hopes for from a thing that's like nothing they know, on top of how much they like what it's like.
     internal const int Hope = 10;
 
     private static FoundOut? Found(Mind mind, string action, int version) => mind.Findings?.FirstOrDefault(f => f.ActionId == action && f.Version == version);
@@ -31,27 +26,35 @@ internal sealed partial class Behavior
         return rule with { Effects = rule.Duration == whole ? found.Effects : [.. found.Effects.Select(e => e with { Delta = (int)((long)e.Delta * rule.Duration / whole) }).Where(e => e.Delta != 0)] };
     }
 
-    // Only what bothers them makes them hope. For each look of the thing they go by everything that looks like that: what it did for this need, on average, and the hope they began with counts once.
+    // What a thing and what one does with it are like. It's the same for liking something and for expecting something of it.
+    private IEnumerable<string> Like(ActionRule rule)
+    {
+        foreach (string look in resources[rule.ResourceId].Looks ?? []) yield return look;
+        if (rule.Family != null) yield return rule.Family;
+    }
+
+    // Only what bothers them makes them hope. For each thing that it's like, they go by everything else that's like that: what it did for this need, on average, and what they'd hope for without knowing anything counts once. What they like about it counts in full, however much else there is to it.
     private NeedEffect[] Hopes(Mind mind, Participant actor, ActionRule rule)
     {
-        string?[] looks = resources[rule.ResourceId].Looks ?? [null];
+        string?[] likes = [.. Like(rule).Distinct(StringComparer.Ordinal)];
+        if (likes.Length == 0) likes = [null];
         var hopes = new List<NeedEffect>();
         foreach (var level in actor.Levels)
         {
             int capacity = needs[level.NeedId].Capacity;
             if (Level(level, tick) * 100L >= capacity * (long)Bothers(mind.Profile, level.NeedId)) continue;
             long sum = 0;
-            foreach (string? look in looks)
+            foreach (string? like in likes)
             {
-                var born = mind.Profile.Instincts?.Where(i => i.Look == look && (i.NeedId ?? level.NeedId) == level.NeedId).MaxBy(i => i.NeedId != null);
-                long felt = (long)capacity * (born?.Hope ?? Hope), times = 1;
+                long felt = (long)capacity * (Hope + likes.Length * Affinity(actor.ActorId, like)), times = 1;
                 foreach (var f in mind.Findings ?? [])
-                    if (look == null || resources[actions[f.ActionId].ResourceId].Looks?.Contains(look, StringComparer.Ordinal) == true)
+                    if (like == null || Like(actions[f.ActionId]).Contains(like, StringComparer.Ordinal))
                         (felt, times) = (felt + 100L * (f.Effects.FirstOrDefault(e => e.NeedId == level.NeedId)?.Delta ?? 0), times + 1);
                 sum += felt / times;
             }
-            // As long as nothing speaks against it, there's always a little hope.
-            hopes.Add(new(level.NeedId, sum / looks.Length / 100 is var hope && hope != 0 ? (int)hope : sum < 0 ? -1 : 1));
+            // As long as nothing speaks against it, there's always a little hope. With nothing left, they try even what looks bad.
+            int hope = (int)Math.Clamp(sum / likes.Length / 100, -capacity, capacity);
+            hopes.Add(new(level.NeedId, hope > 0 ? hope : sum >= 0 || Level(level, tick) == 0 ? 1 : Math.Min(hope, -1)));
         }
         return [.. hopes];
     }
@@ -73,29 +76,10 @@ internal sealed partial class Behavior
         return mind with { Findings = [.. (mind.Findings ?? []).Where(f => f != old).TakeLast(MostFindings - 1), new(rule.ActionId, rule.Version, [.. felt], (int)Math.Min(MaxLevel, (old?.Times ?? 0) + 1L), tick)] };
     }
 
-    /// <summary>Whether they'd look for it at all: there's something they could still try, or they've felt that it helps.</summary>
-    private bool CouldHelp(Mind mind, ActionRule rule, string need) => Found(mind, rule.ActionId, rule.Version)?.Effects.Any(e => e.NeedId == need && e.Delta > 0) != false;
-
     private static Enrollment NormalizeLearning(Enrollment profile, bool restoring)
     {
-        const string Wrong = "Invalid way of learning.";
-        if (restoring) Require(profile.Learns != false && profile.Instincts is null or { Length: > 0 }, Wrong);
-        var instincts = profile.Instincts is { Length: > 0 } given ? given : null;
-        Require(instincts == null || profile.Learns == true, "Instincts are for those who find out by themselves what helps them. Set learns.");
-        if (instincts != null)
-        {
-            Require(instincts.Length <= MostInstincts && instincts.All(i => i is { Hope: >= -100 and <= 100 }), $"Give up to {MostInstincts} instincts, each with a hope from -100 to 100.");
-            foreach (var i in instincts)
-            {
-                ModuleCatalog.CheckId(i.Look, "look");
-                if (i.NeedId != null) ModuleCatalog.CheckId(i.NeedId, "needId");
-            }
-            Require(instincts.DistinctBy(i => (i.Look, i.NeedId)).Count() == instincts.Length, "An instinct is there twice.");
-            var sorted = instincts.OrderBy(i => i.Look, StringComparer.Ordinal).ThenBy(i => i.NeedId, StringComparer.Ordinal).ToArray();
-            if (restoring) Require(sorted.SequenceEqual(instincts), Wrong);
-            instincts = sorted;
-        }
-        return profile with { Learns = profile.Learns == true ? true : null, Instincts = instincts };
+        Require(!restoring || profile.Learns != false, "Invalid way of learning.");
+        return profile.Learns == false ? profile with { Learns = null } : profile;
     }
 
     private static string[]? NormalizeLooks(string[]? looks)

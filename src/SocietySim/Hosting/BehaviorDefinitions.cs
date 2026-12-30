@@ -4,7 +4,7 @@ namespace SocietySim.Hosting;
 public sealed record NeedRule(string NeedId, int Capacity, int Decay, int Weight = 1);
 public sealed record ResourceRule(string ResourceId, int Capacity)
 {
-    /// <summary>What it looks like, such as red or round. Whoever has to find out what's good for them goes by that.</summary>
+    /// <summary>What it looks like, such as red or round. People can like a look, and whoever has to find out what's good for them goes by it.</summary>
     public string[]? Looks { get; init; }
     public bool Equals(ResourceRule? other) => other != null && ResourceId == other.ResourceId && Capacity == other.Capacity && (Looks ?? []).SequenceEqual(other.Looks ?? []);
     public override int GetHashCode() => HashCode.Combine(ResourceId, Capacity, Looks?.Length);
@@ -65,6 +65,7 @@ internal sealed partial class Behavior
     private const int MaxRules = 1024, MaxLevel = 10000, MaxCost = 1000000;
     private readonly Dictionary<string, NeedRule> needs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ResourceRule> resources = new(StringComparer.Ordinal);
+    private bool anyLooks;
     private readonly Dictionary<string, ActionRule> actions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<ActionRule>> byResource = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> activeRules = new(StringComparer.Ordinal);
@@ -87,7 +88,10 @@ internal sealed partial class Behavior
         ArgumentNullException.ThrowIfNull(rule);
         ModuleCatalog.CheckId(rule.ResourceId, "resourceId");
         Require(rule.Capacity is > 0 and <= 1000000, "Invalid resource capacity.");
-        return Register(resources, rule.ResourceId, rule with { Looks = NormalizeLooks(rule.Looks) }, ResourceRuleLimit);
+        rule = rule with { Looks = NormalizeLooks(rule.Looks) };
+        bool added = Register(resources, rule.ResourceId, rule, ResourceRuleLimit);
+        anyLooks |= rule.Looks != null;
+        return added;
     }
 
     private static bool Register<T>(Dictionary<string, T> rules, string key, T rule, Limit limit) where T : class

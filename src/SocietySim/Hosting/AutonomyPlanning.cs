@@ -275,16 +275,9 @@ internal sealed partial class Behavior
                 long joint = Project(actor, first, second, distance);
                 if (joint > 0)
                 {
-                    if ((first.FamilyOverride ?? first.Rule.Family) is string f1)
-                    {
-                        int bps1 = FamilyPreferenceBps(mind.Profile.ActorId, f1, tick);
-                        if (bps1 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps1 / 10_000));
-                    }
-                    if ((second.FamilyOverride ?? second.Rule.Family) is string f2)
-                    {
-                        int bps2 = FamilyPreferenceBps(mind.Profile.ActorId, f2, tick);
-                        if (bps2 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps2 / 10_000));
-                    }
+                    foreach (var step in new[] { first, second })
+                        if (FondnessBps(mind.Profile.ActorId, step.Rule, step.FamilyOverride, tick) is var fondness and not 10_000)
+                            joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * fondness / 10_000));
                 }
                 long gain = Expected(mind, first, Expected(mind, second, joint));
                 if (gain <= 0 || hazardActive && (!HazardAllows(way, gain, hereHazardScore) || !HazardAllows(distance == 0 || UnderARoof(first.Route.Place, known) ? next : next with { Distance = way.Distance + first.Rule.Duration + distance }, gain, hereHazardScore, way))) continue;
@@ -350,6 +343,8 @@ internal sealed partial class Behavior
 
     private bool HasDefinedReliefForNeed(string needId, Mind mind, Participant actor, ActorIdentity identity)
     {
+        // They can't know that nothing helps.
+        if (mind.Profile.Learns == true) return true;
         foreach (var rule in actions.Values)
         {
             if (rule.Discretionary == true) continue;
@@ -367,7 +362,7 @@ internal sealed partial class Behavior
                 if (e.NeedId == needId && e.Delta > 0)
                     hasPos = true;
             }
-            if (tracksAll && (mind.Profile.Learns == true ? CouldHelp(mind, rule, needId) : hasPos)) return true;
+            if (tracksAll && hasPos) return true;
         }
         return HasDefinedSustainedReliefForNeed(needId, actor, identity);
     }
