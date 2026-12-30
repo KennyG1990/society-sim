@@ -12,7 +12,7 @@ internal sealed partial class StoryWriter
             "repay", "default", "dividend", "tax", "wage", "inherit", "openFirm", "addBranch", "grantLease", "payRent", "payRepair", "defaultLease", "workshop", "applyWork", "withdrawWork", "shutWorkshop", "procure", "freightBid", "withdrawBid", "stopProcurement", "source", "restock"],
         ["recordLifecycle.kind"] = ["seed", "birth", "arrive", "stage", "assignGuardian", "handoffCare", "migrate", "death"],
         ["recordHousehold.kind"] = ["form", "join", "leave", "relocate", "coverCare", "releaseCare", "missCare", "dissolve"],
-        ["reviseHabitat.kind"] = ["add", "retire", "connect", "connect", "disconnect", "attach", "detach", "shelter", "expose", "tag", "untag", "measure", "unmeasure"],
+        ["reviseHabitat.kind"] = ["add", "retire", "connect", "connect", "disconnect", "attach", "detach", "shelter", "expose", "tag", "untag", "measure", "unmeasure", "relate", "relate"],
         ["setActionMemory.mode"] = ["all", "failed", "none"],
         ["continueActivity.decision"] = ["resume", "abandon"], ["continueOperation.decision"] = ["resume", "abandon"],
         ["recordAffect.kind"] = ["bereavement", "insolvency", "betrayal", "hardship", "rescue", "recognition"],

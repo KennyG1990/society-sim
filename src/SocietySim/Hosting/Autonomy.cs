@@ -48,12 +48,15 @@ internal sealed partial class Behavior
             {
                 Sheltered = site.Sheltered == true ? true : null,
                 Tags = tags,
-                Attributes = attributes
+                Attributes = attributes,
+                Relations = site.Relations is { Length: > 0 } ? site.Relations : null
             });
         }
         foreach (var site in map)
             Require(site.Neighbors.All(s => s != site.SiteId && names.Contains(s)) &&
                 site.Neighbors.Distinct(StringComparer.Ordinal).Count() == site.Neighbors.Length, "Invalid or duplicate exit.");
+        var related = map.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
+        AddRelations(related, restoring);
         var experiments = input.Trials ?? [];
         var trialIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var law in experiments)
@@ -64,7 +67,7 @@ internal sealed partial class Behavior
                 law.Resistance > 0 && law.Resistance <= law.Leverage * 100, "Invalid trial law.");
         }
         if (restoring) Require(input.AttributeCauses != false, "Invalid saved attribution flag.");
-        var normalized = input with { Sites = map.OrderBy(s => s.SiteId, StringComparer.Ordinal).ToArray(),
+        var normalized = input with { Sites = related.Values.OrderBy(s => s.SiteId, StringComparer.Ordinal).ToArray(),
             Trials = experiments.OrderBy(t => t.ResourceId, StringComparer.Ordinal).ToArray(),
             AttributeCauses = input.AttributeCauses == true ? true : null };
         if (habitat != null)
@@ -382,7 +385,7 @@ internal sealed partial class Behavior
     private static Sighting CopySighting(Sighting s) => s with
     {
         Hidden = null, Exits = [.. s.Exits], Targets = [.. s.Targets], Costs = s.Costs?.ToArray(), Closed = s.Closed?.ToArray(), Removed = s.Removed?.ToArray(),
-        Tags = s.Tags?.ToArray(), Attributes = s.Attributes == null ? null : new(s.Attributes, StringComparer.Ordinal)
+        Tags = s.Tags?.ToArray(), Attributes = s.Attributes == null ? null : new(s.Attributes, StringComparer.Ordinal), Relations = s.Relations?.ToArray()
     };
 
     private static ShelterState? CopyShelter(ShelterState? s) => s == null ? null : s with
