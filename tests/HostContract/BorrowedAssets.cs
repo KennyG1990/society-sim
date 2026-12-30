@@ -31,7 +31,7 @@ internal static class BorrowedAssetsContract
 
     private static HostManifest MakeManifest(string world, string? encoding = null) =>
         new(1, world, ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             CheckpointEncoding = encoding
         };
 
@@ -1462,7 +1462,7 @@ internal static class BorrowedAssetsContract
             string slot = Path.Combine(root, "ba-r3-guards.sim");
             var mfActive = new HostManifest(1, "ba-r3", ["actorIds", "opportunities", "actionOutcomes"],
                 ["identity", "behavior", "network"])
-            {
+            { Judgment = "exact",
                 CheckpointEncoding = "br2"
             };
             using var s = EngineSession.Connect(mfActive, slot);
@@ -1498,7 +1498,7 @@ internal static class BorrowedAssetsContract
 
             AdvanceTo(s, 1);
             s.Configure(new(1, mfActive.World, ["actorIds", "opportunities", "actionOutcomes"], ["identity", "network"])
-            {
+            { Judgment = "exact",
                 CheckpointEncoding = "br2"
             });
             Reject<ArgumentException>(() => s.DispatchCaravan(
@@ -1552,7 +1552,7 @@ internal static class BorrowedAssetsContract
             string slot = Path.Combine(root, "ba-r4-disc.sim");
             var mf = new HostManifest(1, "ba-r4-d", ["actorIds", "opportunities", "actionOutcomes"],
                 ["identity", "behavior"])
-            {
+            { Judgment = "exact",
                 CheckpointEncoding = "br2",
                 RequiresCapabilities = new() { ["discretionaryIntents"] = 1 }
             };

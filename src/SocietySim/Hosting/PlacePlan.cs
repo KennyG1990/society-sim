@@ -112,7 +112,7 @@ internal sealed partial class Behavior
     /// <remarks>What's equally good goes by the order in the question, never by a name.</remarks>
     private sealed class Layout
     {
-        private const int MaxRounds = 24, MaxWishes = 3;
+        private const int MaxRounds = 24, MaxWishes = 3, LooseSpots = 5, LooseShare = 8;
         private const long MaxLooks = 250_000_000;
         // So that a sum of everything can't overflow. No sensible rubric gets there.
         private const long Most = 1_000_000_000_000_000;

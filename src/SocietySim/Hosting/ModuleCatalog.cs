@@ -11,6 +11,8 @@ public sealed record HostManifest(int Version, string World, string[] Provides, 
     public CompactionPolicy? Compaction { get; init; }
     public Dictionary<string, int>? RequiresCapabilities { get; init; }
     public ProviderBinding[]? ProviderBindings { get; init; }
+    /// <summary>"own" if everybody looks at things in their own way, "exact" if everybody weighs them alike. New worlds start with "own", and a save keeps what it had unless this says something else.</summary>
+    public string? Judgment { get; init; }
 }
 public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, string[] Operations, string[]? RequiresModules = null)
 {
@@ -63,6 +65,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? InclinationVersion { get; init; }
     public int? InclinationRolloverVersion { get; init; }
     public int? PlaceChoiceVersion { get; init; }
+    public int? JudgmentVersion { get; init; }
     public int? PlaceRelationVersion { get; init; }
     public int? PlacePlanVersion { get; init; }
     public int? CapabilityLadderVersion { get; init; }
@@ -240,7 +243,7 @@ public static class ModuleCatalog
                 StationaryCustodyVersion = 1, PassiveChangeVersion = 1, AgreementVersion = 1, LinkedAgreementVersion = 1, WindowReleaseVersion = 1,
                 SustainedActivityVersion = 1, SustainedEventCompactionVersion = 1, ExecutionPreemptionVersion = 1, TargetReplenishmentVersion = 1,
                 TargetReconciliationVersion = 1, HabitatCompactionVersion = 2, NeedDeltaVersion = 1, NeedReconciliationVersion = 1, RuntimeLongevityVersion = 1,
-                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, PlaceChoiceVersion = 1, PlaceRelationVersion = 1, PlacePlanVersion = 1, CompanyVersion = 1, CapabilityLadderVersion = 1, GroupPlanVersion = 2, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1, ActionMemoryVersion = 1 },
+                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, PlaceChoiceVersion = 1, JudgmentVersion = 1, PlaceRelationVersion = 1, PlacePlanVersion = 1, CompanyVersion = 1, CapabilityLadderVersion = 1, GroupPlanVersion = 2, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1, ActionMemoryVersion = 1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "setMemoryPolicy", "recall", "recallSummaries"]) { MemoryFoldingVersion = 2, MemoryRetentionVersion = 2 },
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
         {
@@ -298,6 +301,8 @@ public static class ModuleCatalog
         if (manifest.Version != 1) problems.Add(new("", "unsupportedVersion", "Use manifest version 1."));
         if (manifest.CheckpointEncoding is not (null or "br1" or "br2"))
             problems.Add(new("", "unsupportedCheckpointEncoding", "Omit checkpointEncoding or select br1 or br2."));
+        if (manifest.Judgment is not (null or "own" or "exact"))
+            problems.Add(new("", "unsupportedJudgment", "Omit judgment or select own or exact."));
         if (manifest.Compaction is { } compaction)
         {
             if (manifest.CheckpointEncoding != "br2" ||

@@ -39,7 +39,7 @@ internal static class PlacesInUseContract
             bool folding = encoding == "br2";
             slot = Path.Combine(root, $"places-{name}-{encoding ?? "plain"}.sim");
             manifest = new(1, "places", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "regions"])
-            {
+            { Judgment = "exact",
                 CheckpointEncoding = encoding,
                 Compaction = folding ? new CompactionPolicy(8, 8, 8) { RetainHabitatChanges = retain } : null
             };

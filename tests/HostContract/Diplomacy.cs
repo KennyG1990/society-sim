@@ -169,7 +169,7 @@ internal static class DiplomacyContract
         ];
         Require(spec.Operations!.Order().SequenceEqual(expectedOps), "Unexpected diplomacy operations catalog.");
 
-        var planMissingDep = ModuleCatalog.Check(new(1, "w-dip-nodep", ["actorIds"], ["diplomacy"]));
+        var planMissingDep = ModuleCatalog.Check(new(1, "w-dip-nodep", ["actorIds"], ["diplomacy"]) { Judgment = "exact" });
         Require(!planMissingDep.Ready && planMissingDep.Problems.Any(p => p.Code == "missingModule"),
             "Expected missing dependency rejection without identity.");
 

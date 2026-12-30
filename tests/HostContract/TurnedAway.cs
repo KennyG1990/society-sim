@@ -7,7 +7,7 @@ using SocietySim.Hosting;
 internal static class TurnedAwayContract
 {
     private const string Who = "ann";
-    private static HostManifest World(string? encoding = null) => new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
+    private static HostManifest World(string? encoding = null) => new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact", CheckpointEncoding = encoding };
     private static void Require(bool ok, string message) { if (!ok) throw new Exception(message); }
 
     public static void Check(string directory)

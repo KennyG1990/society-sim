@@ -147,7 +147,7 @@ internal static partial class DangerOnTheWayContract
     {
         string slot = Path.Combine(directory, "many.sim");
         using (var land = InTheWind(slot, 120, [(50, 4), (10, 3)])) land.Game.Save();
-        var manifest = new HostManifest(1, "danger", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]);
+        var manifest = new HostManifest(1, "danger", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]) { Judgment = "exact" };
         SaveEdits.Open(manifest, slot, save => { var storm = save["behavior"]!["autonomy"]!["minds"]![0]!["storm"]!; storm["wins"] = 60; storm["losses"] = 4; }, game =>
         {
             int revision = 1_000;

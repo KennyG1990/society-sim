@@ -308,7 +308,7 @@ internal sealed partial class Behavior
         Dictionary<string, Sighting> known, long limitTick)
     {
         if (latestSustainedVersion.Count == 0) return MaxTick;
-        bool wantsAny = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * m.Profile.Threshold);
+        bool wantsAny = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * Bothers(m.Profile, l.NeedId));
         if (!wantsAny) return MaxTick;
         long earliest = MaxTick;
         foreach (var r in OrderedLatestSustainedRules())
@@ -644,7 +644,7 @@ internal sealed partial class Behavior
         using var stormProbe = new ReadOnlyStormProbe(this, m);
         string id = m.Profile.ActorId;
         var probe = m;
-        bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * probe.Profile.Threshold)
+        bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * Bothers(probe.Profile, l.NeedId))
             || HasActiveNeedWatchBelow(probe, actor, tick);
         List<Appointment>? later = null;
         List<Appointment>? ahead = null;
@@ -1657,7 +1657,7 @@ internal sealed partial class Behavior
                 // Wanted and worth by what is missing now, not on arrival. Otherwise a place could count only because it's far away.
                 int now = Level(ls, tick);
                 if (e.Delta > 0 && now * 100L < (long)nRule.Capacity * r.StopThreshold &&
-                    (now * 100L < (long)nRule.Capacity * mind.Profile.Threshold || requiredNeeds?.Contains(e.NeedId) == true))
+                    (now * 100L < (long)nRule.Capacity * Bothers(mind.Profile, e.NeedId) || requiredNeeds?.Contains(e.NeedId) == true))
                     motivates = true;
                 long before = Math.Max(0, nRule.Capacity - now);
                 long after = Math.Max(0L, Math.Min(nRule.Capacity, (long)now + (long)e.Delta * maxAvailIntervals));
