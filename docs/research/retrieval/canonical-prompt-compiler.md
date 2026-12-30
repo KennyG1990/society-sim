@@ -29,7 +29,7 @@ Retrieval may absolutely provide authoritative truth when it retrieves from an a
 
 ---
 
-## 1. Directive to Claude Code
+## 1. Implementation objective
 
 Rewrite the reference system’s prompt architecture so that Player2 receives the smallest complete decision environment required for the current turn without reducing Player2’s agency.
 
@@ -729,7 +729,7 @@ SPEC-416 v2 is complete when:
 
 ---
 
-## 19. First instruction to Claude Code
+## 19. First implementation step
 
 Read this file and the superseded SPEC-416 only for its source census. Treat this v2 file as authoritative where the two differ.
 

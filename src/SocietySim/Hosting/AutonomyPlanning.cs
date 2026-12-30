@@ -353,7 +353,7 @@ internal sealed partial class Behavior
         {
             if (rule.Discretionary == true) continue;
             if (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag)) continue;
-            if (rule.AgreementOnly == true && agreements.Count == 0) continue;
+            if (rule.AgreementOnly == true && !HasRightTo(actor.ActorId, rule)) continue;
             bool hasPos = false;
             bool tracksAll = true;
             foreach (var e in rule.Effects)
@@ -430,6 +430,14 @@ internal sealed partial class Behavior
     // of the second. What helps a need at 0 doesn't wait, for the same reason as exploring.
     private bool MayStart(List<Appointment>? later, long value, string place, long arrival, int duration, NeedEffect[] effects, Dictionary<string, Sighting> known, Participant actor) =>
         later == null || later.All(a => a.Value <= value || LeavesTimeFor(a, place, arrival, known, value, duration)) || HelpsAtZero(actor, effects);
+
+    // Something right here for a need with nothing left, and they're about to go for something else. After one bite they only take another one if nothing else runs out over it, or they'd never get away from two that are too small or undo each other.
+    private bool IsBite(Mind mind, Participant actor, Option option, IEnumerable<NeedEffect> goingFor) => option.Route.Distance == 0 && !NeverWorked(mind, option.Rule, option.Target) &&
+        option.Rule.Effects.Any(e => HelpsAtZero(actor, [e]) && !goingFor.Any(g => g.NeedId == e.NeedId && g.Delta > 0)) &&
+        !(mind.LastResult is { Kind: "completed" } last && last.Tick == tick && Array.Exists(actor.Levels, l => Level(l, tick) > 0 && Level(l, tick + option.Rule.Duration) + option.Rule.Effects.Where(e => e.NeedId == l.NeedId).Sum(e => e.Delta) <= 0));
+
+    // They've come here on the way to something that they've set off for.
+    private static bool OnATrip(Mind mind) => mind.LastResult is { Kind: "arrived", Step: { Purpose: "seek", NextAction: not null } };
 
     private bool HelpsAtZero(Participant actor, NeedEffect[] effects) =>
         effects.Any(e => e.Delta > 0 && actor.Levels.Any(l => l.NeedId == e.NeedId && Level(l, tick) == 0));
@@ -1046,6 +1054,7 @@ internal sealed partial class Behavior
         string? exploreNeedId = null, looksFor = null;
         bool canConsiderUncoveredExplore = wants && carryingRoute == null && assetOffer == null && !orderActionable &&
             !thinking && !commitmentProtected;
+        var knows = plan;
         // In danger they decide this before they look for shelter. If it was worth going in, it's worth going on.
         if (canConsiderUncoveredExplore && (bestSus != null || plan != null || hereSeverity > 0) &&
             FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
@@ -1061,6 +1070,26 @@ internal sealed partial class Behavior
             plan = null;
             exploreOverrideRoute = uncRoute;
             exploreNeedId = uncNeed;
+        }
+        // Whatever they're about to set off for, they don't walk past a bite (#650, #778). But once they're on their way to something, they'd forget that over it.
+        if (canConsiderUncoveredExplore && knows != null && hereHazardScore == 0 && !OnATrip(mind))
+        {
+            var (way, stay, goingFor) = bestSus != null ? (bestSus.Route, bestSus.Rule.MinDuration, (IEnumerable<NeedEffect>)bestSus.Rule.EffectsPerInterval)
+                : exploreOverrideRoute != null ? (exploreOverrideRoute, 0, [new(exploreNeedId!, 1)])
+                : (plan!.First.Route, plan.First.Rule.Duration, plan.FollowUp is { } next ? plan.First.Rule.Effects.Concat(actions[next].Effects) : plan.First.Rule.Effects);
+            // The longer they've been looking in vain, the longer it may take.
+            long most = way.Distance * (exploreOverrideRoute != null ? (mind.Lookout?.Vain ?? 0) + 1L : 1L) / BiteShare;
+            if (most > 0 && Search(mind, actor, Options(mind, identity, known, routes.FindAll(r => r.Distance == 0), includeRights: agreements.Count > 0)
+                .Where(o => o.Rule.Duration <= most && IsBite(mind, actor, o, goingFor)), known) is { } bite &&
+                // It doesn't make them late for what they've promised, and the bed is still free when they get there.
+                (bestSus == null || tick + bite.First.Rule.Duration + way.Distance + stay <= bestSus.WindowEnd) &&
+                Later().All(a => a.Value <= bite.Value || !LeavesTimeFor(a, way, known, bite.Value, stay) || LeavesTimeFor(a, way.Place, tick + bite.First.Rule.Duration + way.Distance, known, bite.Value, stay)))
+            {
+                plan = bite with { Value = Math.Max(bite.Value, knows.Value), Own = bite.Value, Best = knows };
+                bestSus = null;
+                exploreOverrideRoute = null;
+                exploreNeedId = null;
+            }
         }
         if (bestSus != null)
         {

@@ -37,4 +37,4 @@ Exercises 1,000 bound actors partitioned across all 15 modules (`700` enrolled a
 ## Scope Boundaries
 
 - These measurements verify **accelerated headless in-process C# combined-module workloads** (`1,000` active actors, `60`-year and `90`-year synthetic histories) running on a developer workstation.
-- They do **not** establish a rendered host frame budget (`vs-live` / game engine ticks) and do **not** substitute for the separate owner-authorized ten-hour continuous wall-clock endurance test (`tenHourWallClockQualified: false`) or independent protected CI / branch-protection acceptance under [qualification.md](qualification.md).
+- They do **not** establish a rendered host frame budget (`vs-live` / game engine ticks) and do **not** substitute for the separate ten-hour continuous wall-clock endurance test (`tenHourWallClockQualified: false`) or independent protected CI / branch-protection acceptance under [qualification.md](qualification.md).

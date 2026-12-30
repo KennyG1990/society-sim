@@ -94,7 +94,7 @@ internal sealed class NobodyWalksInCircles : AfterTheStory
 
 /// <summary>
 /// Nobody has nothing left of a need for a long time, and does nothing at all about anything, while something that helps is within reach. They needn't know of it, but then they
-/// have to find it. This keeps its own plain map.
+/// have to find it. What keeps running out doesn't count: others live from it as well, and somebody comes too late. This keeps its own plain map.
 /// </summary>
 internal sealed class NobodyStarvesBesideFood : AfterTheStory
 {
@@ -109,6 +109,8 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
     private readonly HashSet<string> tried = new(StringComparer.Ordinal);
     // They've left with a caravan. They stay left out when it has arrived.
     private readonly HashSet<string> onTheRoad = new(StringComparer.Ordinal);
+    // How much there was to take from each target, tick by tick.
+    private readonly Dictionary<string, int[]> left = new(StringComparer.Ordinal);
     // This map doesn't have borders.
     private bool borders;
     /// <summary>In how many stories somebody had nothing left of something for long, and what they do could be judged.</summary>
@@ -163,6 +165,11 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
     protected override void Tick(EngineSession later, IReadOnlyCollection<string> people, int passed)
     {
         if (borders || !Safe) return;
+        foreach (string target in targets.Values.SelectMany(t => t).Distinct(StringComparer.Ordinal))
+        {
+            if (!left.TryGetValue(target, out var was)) left[target] = was = new int[Ticks];
+            was[passed] = StoryGame.Peek(() => later.ReadBehavior(new(TargetId: target)))?.Stock is { } stock ? stock.Units - stock.Reserved : 0;
+        }
         foreach (string who in people)
         {
             acted[who] = acted.GetValueOrDefault(who) + 1;
@@ -186,7 +193,7 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
                 foreach (string target in targets.GetValueOrDefault(place) ?? [])
                     if (StoryGame.Peek(() => later.ReadBehavior(new(TargetId: target)))?.Stock is { } stock)
                         foreach (var rule in actions.Values)
-                            Require(rule.ResourceId != stock.ResourceId || rule.Units > stock.Units - stock.Reserved || rule.AgreementOnly == true || rule.Discretionary == true || rule.RequiredTag != null || tried.Contains(rule.ResourceId) ||
+                            Require(rule.ResourceId != stock.ResourceId || rule.Units > left[target].AsSpan(Math.Max(0, passed + 1 - Long)..(passed + 1)).ToArray().Min() || rule.AgreementOnly == true || rule.Discretionary == true || rule.RequiredTag != null || tried.Contains(rule.ResourceId) ||
                                 !rule.Effects.Any(e => e.Delta > 0 && lacks.Contains(e.NeedId)) || rule.Effects.Any(e => e.Delta < 0 || !levels.Contains(e.NeedId)),
                                 "somebody does", () => $"{who} at {mind.Place} could do {rule.ActionId} with {target} at {place}. {System.Text.Json.JsonSerializer.Serialize(mind, EngineSession.Json)}");
         }
