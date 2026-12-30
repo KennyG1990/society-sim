@@ -326,7 +326,7 @@ internal static class NearerFirstContract
         Map(game, ["field-home", "till-home", "bed-home"], ("there", 1, []));
         Person(game);
         long batch = 0, tick = Seen(game, 1, ref batch), end = tick + 60;
-        game.AddNeed(new("p", "rest", 90));
+        game.AddNeed(new("p", "rest", 74));
         game.AddNeed(new("p", "coin", 0));
         // Both can be over by the end of a tick, so it goes by what they did.
         var did = new List<LifeEvent>();
@@ -371,7 +371,7 @@ internal static class NearerFirstContract
         // The bench gives back rest and joy, but nobody starts there for joy once they have 60. On the way joy would drop below that.
         // They miss joy most, so while the bench doesn't help with it they look at the cave they haven't seen.
         int cave = 0, bench = 0;
-        for (int start = 66; start <= 98; start += 2)
+        for (int start = 50; start <= 82; start += 2)
         {
             using var game = Open(root, "helps");
             game.DefineNeed(new("rest", 100, 0, 1));
