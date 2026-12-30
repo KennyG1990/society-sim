@@ -213,14 +213,18 @@ internal sealed partial class Behavior
             (best, walk) = (first.Plan, first.Walk);
         }
         // Every way to do it that's of use to them and worth its danger. The one they like best comes first.
-        IEnumerable<Start> Alone(Option option)
+        IEnumerable<Start> Alone(Option option, bool checkDanger = true)
         {
-            foreach (var way in Ways(option.Route, mind.Place, known, mind.Profile.ActorId, hazardActive))
+            IEnumerable<Route> ways = Ways(option.Route, mind.Place, known, mind.Profile.ActorId, hazardActive);
+            if (!checkDanger) ways = [.. ways];
+            // Leaving danger aside, only the safest ways count. If one leads through a fire and the other doesn't, they wouldn't take the first one anyway.
+            long safest = checkDanger ? 0 : ways.Min(w => w.Danger);
+            foreach (var way in ways)
             {
                 long arrival = tick + way.Distance;
                 if (arrival + option.Rule.Duration > MaxTick) continue;
                 long gain = Expected(mind, option, Score(actor, option.Rule, arrival, way.Distance, option.FamilyOverride));
-                if (gain <= 0 || hazardActive && !HazardAllows(way, gain, hereHazardScore) || !Keeps(option, way)) continue;
+                if (gain <= 0 || hazardActive && (checkDanger ? !HazardAllows(way, gain, hereHazardScore) : way.Danger > safest) || !Keeps(option, way)) continue;
                 yield return new(By(option, way), null, arrival, gain, way.Distance);
             }
         }
@@ -235,7 +239,13 @@ internal sealed partial class Behavior
             Consider(Alone(option));
         }
         // Consider enabling actions even when the first step alone has negative utility.
-        var alone = new Dictionary<Option, bool>(ReferenceEqualityComparer.Instance);
+        // Whether something is worth it to them with what they have: right now, and if it weren't for the danger.
+        var alone = new Dictionary<Option, (bool Now, bool Calm)>(ReferenceEqualityComparer.Instance);
+        (bool Now, bool Calm) Works(Option option)
+        {
+            if (!alone.TryGetValue(option, out var works)) alone.Add(option, works = (Alone(option).Any(), Alone(option, checkDanger: false).Any()));
+            return works;
+        }
         foreach (var first in beam)
         {
             Dictionary<string, Route>? onward = null;
@@ -243,9 +253,9 @@ internal sealed partial class Behavior
             {
                 if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
                     first.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))) continue;
-                // If the second one is worth it to them right away with what they have, they don't need the first. Otherwise they'd prepare for it again and again (#612).
-                if (!alone.TryGetValue(second, out bool can)) alone.Add(second, can = Alone(second).Any());
-                if (can) continue;
+                // If the second one is worth it to them right away with what they have, they don't need the first (#612). Nor if only the danger on the safest way speaks against it, or they'd prepare again and again (#644).
+                // But if the first is good for something by itself as well, both together can be worth the danger.
+                if (Works(second) is var works && (works.Now || works.Calm && !Works(first).Calm)) continue;
                 onward ??= Routes(first.Route.Place, known,mind.Profile.ActorId).ToDictionary(p => p.Place);
                 if (onward.TryGetValue(second.Route.Place, out var next)) Consider(Both(first, second, next));
             }
