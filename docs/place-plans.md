@@ -37,7 +37,7 @@ The well goes into the middle and the homes to both sides of it. The forge is at
 
 - `thingId`: your name for it. For the rubrics of the others, that's a kind, such as `"kind":"well"` above.
 - `rubricId`: how its places are compared. Without one, every place will do.
-- `kinds`: what else it is for the others, such as `workshop`.
+- `kinds`: what else it is, such as `workshop`. That and the `thingId` also count as kinds of the place itself once it's there. So whoever likes gardens likes the place of a planned garden, wherever it goes.
 - `count`: how many of them, 1 if left out.
 - `later`: how many more there may be one day. A place is kept free for them.
 

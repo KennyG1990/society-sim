@@ -10,7 +10,7 @@ internal static class PlacePlansContract
     internal static void Check(string directory)
     {
         if (directory == "show") { Show(); return; }
-        foreach (var scene in new Action[] { TheSameRules, AlmostTheBest, NothingBetterNearby, WorthAnotherLook, WhatTheyAreCalled, BetterTogether, TheHarbor, WhoFoundsIt, WhatStandsStays, RoomForLater, NowBeforeLater, HelpIsNoExcuse, RoomForBoth, HousesInAField, WhyThere, WhoseItIs, WhoIsGone, ThereIsAnEnd, WhatBlocksWhat, NoPlaceForIt, Refused, NothingChanges }) scene();
+        foreach (var scene in new Action[] { TheSameRules, AlmostTheBest, NothingBetterNearby, WorthAnotherLook, WhatTheyAreCalled, BetterTogether, TheHarbor, WhoFoundsIt, WhatStandsStays, RoomForLater, NowBeforeLater, HelpIsNoExcuse, RoomForBoth, HousesInAField, WhyThere, WhoseItIs, WhatTheyLike, WhoIsGone, ThereIsAnEnd, WhatBlocksWhat, NoPlaceForIt, Refused, NothingChanges }) scene();
         Console.WriteLine("PASS: #742 places planned together");
     }
 
@@ -461,6 +461,18 @@ internal static class PlacePlansContract
         // Whatever is there counts, and only the sea is.
         using var alone = Street(); alone.DefineRubric(new("view", 1) { Relations = [new("sees") { Points = 1 }] }); var only = alone.PlanPlaces(new(["ada"], [new("Hut") { RubricId = "view" }], [new("hill") { Relations = [new("sees", "sea", 100)] }]) { Explain = true }).Things.Single();
         Require(only.Parts is [{ Points: 100, Other: "sea" }], $"The sea: {JsonSerializer.Serialize(only)}");
+    }
+
+    // Ada likes gardens. There's one in the east already, and the west has the better view. Her hut goes to the garden. A garden of her own is one wherever it is, so it goes where the view is. It's the same as asking about each place once it stands.
+    private static void WhatTheyLike()
+    {
+        foreach (var (thing, kinds, where) in new (string, string[]?, string)[] { ("hut", null, "east"), ("garden", null, "west"), ("yard", ["garden"], "west") })
+        {
+            using var game = Street(); game.SetCharacter(new("ada", 1) { Likings = new() { ["garden"] = 100 } }); game.DefineRubric(new("nice", 1) { Kinds = 50, Weights = [new("view", 1)] });
+            PlaceOption[] spots = [new("east") { Kinds = ["garden"], Attributes = new() { ["view"] = 10 } }, new("west") { Attributes = new() { ["view"] = 30 } }]; var plan = game.PlanPlaces(new(["ada"], [new(thing) { RubricId = "nice", Kinds = kinds }], spots) { Explain = true }).Things.Single();
+            var built = game.ChoosePlace(new("ada", "nice") { Options = [.. spots.Select(s => s.OptionId == plan.OptionId ? s with { Kinds = [.. (s.Kinds ?? []).Union((kinds ?? []).Append(thing))] } : s)], Explain = true }).Places!.Single(p => p.Id == plan.OptionId);
+            Require(plan.OptionId == where && plan.Score == built.Score && plan.Reasons is [{ Id: var why }] && why == (where == "east" ? "garden" : "view"), $"A {thing}: {JsonSerializer.Serialize(plan)}, and once it stands {JsonSerializer.Serialize(built)}");
+        }
     }
 
     // Nobody plans to live next to somebody they know to have left for good. As long as rubrics ask for friends, that takes news. Before that, everybody knows at once.

@@ -263,6 +263,8 @@ internal sealed partial class Behavior
                 RubricWay[] near = [.. (rubric.Ways ?? []).Where(w => w.Kind != null)];
                 var fixedOnes = rubric with { Relations = [.. lines[false].Select(r => r.Asked)], Ways = [.. (rubric.Ways ?? []).Except(near)] };
                 var apart = fixedOnes with { Relations = null };
+                // Once it stands there, the place is also what the thing is. So somebody who likes gardens likes the garden wherever it is, and not twice where there's one already.
+                string[] itself = called[k];
                 parts[k] = new (int, PlaceReason)[who.Length][][];
                 for (int a = 0; a < who.Length; a++)
                 {
@@ -274,7 +276,7 @@ internal sealed partial class Behavior
                     {
                         if (!Within(fixedOnes, spots[s], around)) fits[k][s] = false;
                         parts[k][a][s] = [.. lines[false].Select(r => (r.Line, Part: Told(r.Asked, world.Line(r.Asked, spots[s], actor, around)))).Where(r => r.Part.Points != 0),
-                            .. world.Parts(apart, spots[s] with { Peers = spots[s].Peers?.Where(p => !world.KnownGone(actor, p)).ToArray() }, actor, likings, around, society).Select(p => (-1, p))];
+                            .. world.Parts(apart, spots[s] with { Kinds = [.. (spots[s].Kinds ?? []).Union(itself, StringComparer.Ordinal)], Peers = spots[s].Peers?.Where(p => !world.KnownGone(actor, p)).ToArray() }, actor, likings, around, society).Select(p => (-1, p))];
                         own[k][s] += (long)Int128.Clamp(parts[k][a][s].Aggregate((Int128)0, (sum, p) => sum + p.Part.Points), -Most, Most);
                     }
                 }

@@ -120,6 +120,9 @@ internal static class PlaceWaysContract
         string Ways() => string.Join(" ", land.Ask(Ada, ways, "camp", "hut").Places!.OrderBy(p => p.Id, StringComparer.Ordinal).Select(p => $"{p.Id} {p.Score} {string.Join(",", p.Parts.Select(x => x.Other))}"));
         string before = Ways(); Require(before == "camp -23 bridge,well hut -12 bridge,well", $"Over the bridge: {before}"); land.Change("retire", "bridge"); Require(Ways() == before, $"She doesn't know yet: {Ways()}");
         land.Visit(Ada, "hut"); Require(Ways() == "camp -10009 ,well hut -10010 ,well", $"The bridge is gone: {Ways()}");
+        // Nobody can go to the bridge itself any more, and a lot beside it is no way across. The way that the game gives to it counts all the same.
+        string To(string site, params PlaceOption[] lots) => string.Join(" ", (lots.Length == 0 ? land.Ask(Ada, [new() { SiteId = site, Points = -1 }], "hut") : land.Lots(Ada, [new() { SiteId = site, Points = -1 }], lots)).Places!.Select(p => $"{p.Id} {p.Score}"));
+        PlaceOption lot = new("lot") { Ways = [new("bridge", 1)] }; Require(To("bridge") == "hut -1000" && To("well", lot) == "lot -1000" && To("bridge", lot) == "lot -1", $"To the bridge {To("bridge")}, from beside it to the well {To("well", lot)}, and to it {To("bridge", lot)}");
     }
 
     // Ada wants to live near Ben. He moves while she's away.

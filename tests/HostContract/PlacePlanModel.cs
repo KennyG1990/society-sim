@@ -2,7 +2,7 @@
 using System.Text.Json;
 using SocietySim.Hosting;
 
-/// <summary>#742: plans compared with a plain model of the rules, with friends, likings, homes, limits and large numbers. Whoever reviewed the planner wrote the model, without looking at how the engine does it.</summary>
+/// <summary>#742: plans compared with a plain model of the rules, with friends, likings, homes, limits and large numbers. Whoever reviewed the planner wrote the model, without looking at how the engine does it. What a thing is itself was added later.</summary>
 internal static class PlacePlanModelContract
 {
     private static void Require(bool ok, string message) { if (!ok) throw new Exception(message); }
@@ -112,7 +112,7 @@ internal static class PlacePlanModelContract
             foreach (var x in r.Ways ?? []) Add(x.SiteId != null ? "waySite:" + x.SiteId : x.Kind != null ? "wayKind:" + x.Kind : "wayPeers:own", (Int128)(x.Points ?? 0) * Way(x, s, who, on) * Pct(x.Leanings, who) / 10_000);
             Add("distance:ticks", (Int128)(r.Distance ?? 0) * (o.Ticks ?? 0));
             if (r.Peers is int p) foreach (string f in o.Peers ?? []) Add("peer:" + f, (Int128)p * Affinity.GetValueOrDefault((who, f)) / 100);
-            if (r.Kinds is int kk) foreach (string k in o.Kinds ?? []) Add("kind:" + k, (Int128)kk * Likings[who].GetValueOrDefault(k) / 100);
+            if (r.Kinds is int kk) foreach (string k in (o.Kinds ?? []).Concat(Thing(thing).Kinds ?? []).Append(thing).Distinct()) Add("kind:" + k, (Int128)kk * Likings[who].GetValueOrDefault(k) / 100);
             return sum;
         }
         /// <summary>Every limit of this thing here, and whether it holds for this planner.</summary>
@@ -205,7 +205,7 @@ internal static class PlacePlanModelContract
             {
                 if (w.Things.Single(x => x.ThingId == t.ThingId).RubricId is not { } rub) continue;
                 if (some && w.S.Any(s => !on.ContainsKey(s) && (KindsOf(s).Length > 0))) continue;
-                long sum = 0; ScoredPlace? one = null; foreach (string who in w.Who) { one = g.ChoosePlace(new(who, rub) { Options = [.. built.Select(b => b.OptionId == t.OptionId ? b with { Kinds = w.Spots.Single(x => x.OptionId == b.OptionId).Kinds } : b)], Explain = true }).Places?.SingleOrDefault(x => x.Id == t.OptionId); if (one == null) { Bad("not allowed", $"{seed} {t.ThingId}@{t.OptionId} for {who}"); break; } sum += one.Score; }
+                long sum = 0; ScoredPlace? one = null; foreach (string who in w.Who) { one = g.ChoosePlace(new(who, rub) { Options = built, Explain = true }).Places?.SingleOrDefault(x => x.Id == t.OptionId); if (one == null) { Bad("not allowed", $"{seed} {t.ThingId}@{t.OptionId} for {who}"); break; } sum += one.Score; }
                 if (one == null) continue; same++;
                 if (t.Score != sum / w.Who.Length) Bad("score", $"{seed} {t.ThingId}@{t.OptionId}: {t.Score} and {sum}/{w.Who.Length}");
                 if (w.Who.Length == 1) { string a = string.Join(" ", t.Parts!.OrderBy(x => x.Kind + x.Id, StringComparer.Ordinal).Select(x => $"{x.Kind}:{x.Id}={x.Points}@{x.Other}")), b = string.Join(" ", one.Parts.OrderBy(x => x.Kind + x.Id, StringComparer.Ordinal).Select(x => $"{x.Kind}:{x.Id}={x.Points}@{x.Other}")); if (a != b) Bad("other", $"{seed} {t.ThingId}@{t.OptionId}\n  plan   {a}\n  choose {b}"); }
