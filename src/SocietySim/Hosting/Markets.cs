@@ -910,7 +910,7 @@ internal sealed class MarketsBook
         if (image?.Events == null)
             throw new InvalidDataException("Missing markets checkpoint entries.");
         var book = new MarketsBook();
-        var timeline = new Social();
+        var timeline = social.Replay();
         var socialEvents = social.Capture().Events;
         var instActs = institution.ActsSnapshot();
         int instCursor = 0;

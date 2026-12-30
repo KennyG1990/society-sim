@@ -182,6 +182,7 @@ public sealed partial class EngineSession
         if (applied && input.Kind == "death")
         {
             terminalActors.Add(input.ActorId);
+            social?.ForgetStandoffs(input.ActorId);
             cooperation?.People.Remove(input.ActorId);
             affect?.FreezeActorAt(input.ActorId, input.Tick, behavior, identities, social, EmitDailyMoodDelta);
             behavior?.Retire(input.ActorId, input.Tick);

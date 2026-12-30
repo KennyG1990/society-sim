@@ -50,7 +50,8 @@ internal sealed partial class Social
             refusal = "Actor personality forbids deliberate deception.";
             return false;
         }
-        var rel = Edge(speaker, recipient);
+        // Only what has happened counts here, not how much time they spend together.
+        var rel = Faded(Edge(speaker, recipient), tick);
         bool hasRival = rel.Rivalry != null;
         bool distrust = rel.Trust < 40 || rel.Affinity < 0;
         bool conceal = firsthand.TryGetValue((speaker, subject, predicate, false), out var fh) &&
@@ -156,7 +157,7 @@ internal sealed partial class Social
         {
             Text = e.Text
         });
-        Change(b, a, 0, 1);
+        Change(b, a, 0, 1, e);
         recordedHonesty[e.EventId] = p.Honesty;
         MakeUp(e.EventId, new(e.EventId, a, b, key, e.Predicate!, e.Value!, classification, motive,
             contradictedOrigin, knownValue, e.Tick, false, until)
@@ -201,7 +202,7 @@ internal sealed partial class Social
         caughtCounts[(a, b)] = count;
         int trustDelta = directCorrections.Remove((a, b, received.Origin)) ? -22 : -30;
         if (received.Speaker == b) corrected.Add((a, received.Origin));
-        Change(a, b, trustDelta, -25);
+        Change(a, b, trustDelta, -25, e);
         edges[a][b] = Edge(a, b) with { CaughtLies = count };
     }
 

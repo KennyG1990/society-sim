@@ -58,6 +58,7 @@ The last sentence only appears when a setting would help and is off. To turn it 
 | `groupPlans` | 1,024 | Nothing. A group keeps its plan, but it can have an empty one. |
 | `groupProjects` | 64 per group | Nothing. Offer something new under the ID of a project that's over. |
 | `siteAttributes` | 32 per site | Remove one with `unmeasure`. |
+| `siteRelations` | 128 per site | Remove one with `relate` and the value 0. It counts at both ends. |
 | `habitatChanges` | 65,536 | `retainHabitatChanges`. |
 | `procedures` | 256 | Nothing. Each version takes a place. |
 | `facilityReports` | 8,192 | Nothing. Each pair of actor and site takes one. |
@@ -84,6 +85,8 @@ The last sentence only appears when a setting would help and is off. To turn it 
 | `externalObservations` | 65,536 | Permissions that have run out and the reach of retired actors go by themselves. |
 | **Deliberation** | | |
 | `studyReadings` | 4,096 per study | Nothing. Start a new study. |
+| **Social** | | |
+| `relationRules` | 100 | Nothing. The last rules stay as they are. |
 | **Affect** | | |
 | `moodCauses` | 256 | Nothing. |
 | `activeMoodCauses` | 64 per actor | Each one goes when its time is up. |

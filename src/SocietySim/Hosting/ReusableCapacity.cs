@@ -326,7 +326,7 @@ internal sealed partial class Behavior
         foreach (string actorId in carrying.Keys.Order(StringComparer.Ordinal).ToArray())
         {
             var m = minds[actorId];
-            if (m.RetiredAt != null || m.Waiting || m.Step != null || m.Due <= tick) continue;
+            if (m.RetiredAt != null || m.Waiting || m.Step != null || DecidesAt(m) <= tick) continue;
             if (m.Place == siteId || reports.ContainsKey((actorId, siteId)))
                 WakeHolder(actorId);
         }

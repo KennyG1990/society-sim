@@ -8,9 +8,12 @@ using SocietySim.Hosting;
 /// Set STORIES to a number for a longer run or to "from-to" for certain ones, and STORY to a file with a printed story to tell it again.
 /// STORYCOUNTS names a file that shows how often each call works out, and why the others are refused. STORYCIRCLES=1 also looks for people who walk to and fro for good.
 /// STORYMODULE names a module that every world has. STORYWITHOUT names a module, and prints what's different in the same worlds without it.
+/// STORYGRID=1 does that for every module in turn and only shows what's more than chance. STORYGRID=social,affect does it for these.
+/// With STORYVILLAGES=quiet or STORYVILLAGES=failing it does so in villages in which everybody lives off something.
 /// </summary>
 internal static partial class RandomStoriesContract
 {
+    private static readonly string? Villages = Environment.GetEnvironmentVariable("STORYVILLAGES") is not { Length: > 0 } kind ? null : kind is "quiet" or "failing" ? kind : throw new ArgumentException("STORYVILLAGES is quiet or failing.");
     private static readonly bool Circles = Environment.GetEnvironmentVariable("STORYCIRCLES") == "1";
 
     private static StoryRule[] Rules() => [new RefusedChangesNothing(), new SavingChangesNothing(), new StepSizeChangesNothing(), new NamesDontMatter(), new NothingFromNowhere(), new NewsComesFromSomewhere(), new DamagedSavesAreRefused(),
@@ -29,9 +32,16 @@ internal static partial class RandomStoriesContract
         int from = range.Length > 1 ? int.Parse(range[0]) : 0, to = int.Parse(range[^1]);
         if (Environment.GetEnvironmentVariable("STORYWITHOUT") is { Length: > 0 } module)
         {
-            StoryTable.Print(module, from, to);
+            StoryTable.Print(module, from, to, Villages == null ? null : Villages == "failing");
             return;
         }
+        if (Environment.GetEnvironmentVariable("STORYGRID") is { Length: > 0 } rows)
+        {
+            string[] modules = rows != "1" ? rows.Split(',') : [.. ModuleCatalog.Describe().Select(m => m.Id).Where(m => Villages == null || StoryVillage.Modules.Contains(m))];
+            Console.WriteLine(Villages != null ? StoryGrid.DrawVillages(modules, from, to, Villages == "failing") : StoryGrid.Draw(modules, from, to));
+            return;
+        }
+        if (Villages != null) throw new ArgumentException("STORYVILLAGES goes with STORYGRID or STORYWITHOUT.");
         var counts = new ConcurrentDictionary<string, (int Yes, int No)>(StringComparer.Ordinal);
         var refusals = new ConcurrentDictionary<(string Op, string Why), int>();
         var wrong = new ConcurrentBag<(int Seed, BrokenRule Rule, Story Story)>();

@@ -49,7 +49,7 @@ internal sealed partial class Behavior
         minds.TryGetValue(actor, out var mind) && mind.Step is not { ActionId: null } ? mind.Place : null);
 
     // Only while somebody asks who lives where.
-    private bool FollowsHomes => society != null && rubrics.Values.Any(r => r.Peers != null);
+    private bool FollowsHomes => society != null && rubrics.Values.Any(r => r.Peers != null || r.Relations?.Any(a => a.Peers == true) == true);
 
     /// <summary>Somebody moved, died, left or came back. Only those who are there or are told notice.</summary>
     internal void NoteChanges(Whereabouts[] before, IEnumerable<string> everybody, IEnumerable<string>? told = null)

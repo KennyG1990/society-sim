@@ -728,6 +728,7 @@ internal sealed class SkillsBook
     }
 
     internal int LevelAt(string actorId, string domain, long tick) => DecayedLevel(actorId, domain, tick);
+    internal int TalentOf(string actorId, string domain) => skills.TryGetValue((actorId, domain), out var st) ? st.CurrentTalentBps : DefaultTalentBps;
 
     private int DecayedLevel(string actorId, string domain, long tick)
     {
@@ -1972,7 +1973,7 @@ internal sealed class SkillsBook
         var lcEvents = lifecycle?.EventsSnapshot() ?? [];
         int socCursor = 0;
         int lcCursor = 0;
-        var replaySoc = social == null ? null : new Social();
+        var replaySoc = social?.Replay();
         var socExited = new HashSet<string>(StringComparer.Ordinal);
         var lcActive = new Dictionary<string, bool>(StringComparer.Ordinal);
         var lcNeedsCare = new Dictionary<string, bool>(StringComparer.Ordinal);

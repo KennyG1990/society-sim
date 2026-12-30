@@ -31,7 +31,7 @@ internal static class ModuleCommands
         }
         if (args is not (["check-config", _] or ["connect", _] or ["connect", _, _] or ["connect", _, _, _]))
             throw new ArgumentException("Usage: modules | check-config MANIFEST | connect MANIFEST [CHECKPOINT [EXPECTED_PAYLOAD_SHA256]]");
-        var manifest = JsonSerializer.Deserialize<HostManifest>(File.ReadAllText(args[1]), ManifestJson)
+        var manifest = Read(() => JsonSerializer.Deserialize<HostManifest>(File.ReadAllText(args[1]), ManifestJson), "The manifest")
             ?? throw new ArgumentException("Missing host manifest.");
         var plan = ModuleCatalog.Check(manifest);
         if (args[0] == "check-config" || !plan.Ready)
@@ -106,6 +106,12 @@ internal static class ModuleCommands
                 "setMemoryPolicy" => new { applied = session.SetMemoryPolicy(Data<MemoryPolicy>(value)) },
                 "recordSocial" => new { applied = session.RecordSocial(Data<SocialEvent>(value)) },
                 "socialStatus" => session.ReadSocial(Data<SocialQuery>(value)),
+                "setRelationRules" => new { applied = session.SetRelationRules(Data<RelationRules>(value)) },
+                "recordTogether" => new { counted = session.RecordTogether(Data<TogetherReport>(value)) },
+                "setStandoffRules" => new { applied = session.SetStandoffRules(Data<StandoffRules>(value)) },
+                "recordStandoff" => new { applied = session.RecordStandoff(Data<StandoffReport>(value)) },
+                "weighStandoff" => session.WeighStandoff(Data<StandoffQuery>(value)),
+                "standoffStatus" => session.StandoffStatus(Data<StandoffStatusQuery>(value)),
                 "socialVeracity" => session.ReadVeracity(Data<VeracityQuery>(value)),
                 "socialTellable" => session.ReadTellable(Data<SocialTellableQuery>(value)),
                 "announceSocial" => session.AnnounceSocial(Data<SocialAnnouncementRequest>(value)),
@@ -330,6 +336,7 @@ internal static class ModuleCommands
                 "setCharacter" => new { applied = session.SetCharacter(Data<Character>(value)) },
                 "reportHome" => new { applied = session.ReportHome(Data<HomeReport>(value)) },
                 "characterStatus" => session.CharacterStatus(Data<CharacterQuery>(value)),
+                "knownRelations" => session.KnownRelations(Data<RelationQuery>(value)),
                 "choosePlace" => session.ChoosePlace(Data<PlaceQuery>(value)),
                 "advanceAutonomy" => session.AdvanceAutonomy(Data<AdvanceRequest>(value)),
                 "respondAutonomy" => session.RespondAutonomy(Data<HostResult>(value)),
@@ -400,9 +407,50 @@ internal static class ModuleCommands
         return new { found = identity != null, identity };
     }
 
-    private static T Data<T>(JsonElement value) where T : class =>
-        value.ValueKind == JsonValueKind.Object ? value.Deserialize<T>(Json) ?? throw new JsonException("Missing data.")
-                                               : throw new JsonException("Expected an object in data.");
+    private static T Data<T>(JsonElement value) where T : class
+    {
+        if (value.ValueKind != JsonValueKind.Object) throw new JsonException("Expected an object in data.");
+        return Read(() => value.Deserialize<T>(Json), "'data'") ?? throw new JsonException("Missing data.");
+    }
+
+    // If a value is of the wrong kind, or null where that isn't allowed, the message says which field it is and what it needs.
+    private static T Read<T>(Func<T> read, string whole)
+    {
+        try { return read(); }
+        catch (JsonException e) when (e.Path != null && (e.Message.StartsWith("The JSON value could not be converted", StringComparison.Ordinal) ||
+            // The message about an unknown field begins like this. It has the name of the field in it, and that can be anything.
+            e.Message.Contains("doesn't allow", StringComparison.Ordinal) && !e.Message.StartsWith("The JSON property", StringComparison.Ordinal)))
+        {
+            throw new JsonException(WrongValue(typeof(T), e.Path, whole), e);
+        }
+    }
+
+    // Always in the same words. A name that the game has chosen, like the one of a leaning, isn't a field, so it isn't in there (#652). It isn't even read, because it can be anything and as long as it likes.
+    private static string WrongValue(Type type, string path, string whole)
+    {
+        string field = "";
+        for (int at = 1; at < path.Length;)
+        {
+            type = Nullable.GetUnderlyingType(type) ?? type;
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Dictionary<,>)) return $"Each value in '{field}' has to be {Needs(type.GetGenericArguments()[1])}.";
+            // Either .name or [3]
+            int end = path.IndexOfAny(['.', '['], at + 1);
+            string part = path[at..(end < 0 ? path.Length : end)];
+            type = part[0] == '[' ? type.GetElementType() ?? typeof(object)
+                : type.GetProperties().FirstOrDefault(p => string.Equals(p.Name, part[1..], StringComparison.OrdinalIgnoreCase))?.PropertyType ?? typeof(object);
+            field += field == "" ? part[1..] : part;
+            at += part.Length;
+        }
+        return $"{(field == "" ? whole : $"'{field}'")} has to be {Needs(type)}.";
+    }
+
+    private static string Needs(Type type)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        return type == typeof(int) ? $"a whole number from {int.MinValue} to {int.MaxValue}" : type == typeof(long) ? $"a whole number from {long.MinValue} to {long.MaxValue}" : type == typeof(bool) ? "true or false"
+            : type == typeof(string) ? "text" : type.IsArray ? "a list" : "an object";
+    }
+
     private static T? OptData<T>(JsonElement value) where T : class =>
         value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null : Data<T>(value);
     private sealed record Actor(string ActorId);

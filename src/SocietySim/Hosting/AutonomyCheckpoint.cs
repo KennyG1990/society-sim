@@ -132,7 +132,8 @@ internal sealed partial class Behavior
             {
                 Sheltered = raw.Sheltered == true ? true : null,
                 Tags = foldedTags,
-                Attributes = raw.Attributes
+                Attributes = raw.Attributes,
+                Relations = raw.Relations
             });
             foldedSets.Add(raw.SiteId, (nSet, tSet));
         }
@@ -149,6 +150,7 @@ internal sealed partial class Behavior
         {
             Require(sites.ContainsKey(r) && retiredSites.Add(r), "Invalid folded retired site.");
         }
+        AddRelations(sites, saved: true, retiredSites);
         foreach (var d in fm.Disconnected ?? throw new InvalidDataException("Missing folded disconnected edges."))
         {
             ArgumentNullException.ThrowIfNull(d);
@@ -236,7 +238,7 @@ internal sealed partial class Behavior
             RestoreTerminal(mind);
             string id = mind.Profile.ActorId;
             Require(!minds.ContainsKey(id) && sites.ContainsKey(mind.Place) && mind.Turns >= 0 &&
-                mind.Turns <= long.MaxValue - MaxTick && mind.Priority is >= 0 and <= 101000 &&
+                mind.Turns <= long.MaxValue - MaxTick && mind.Priority is >= -Last and <= 101000 &&
                 mind.Due >= 0 && mind.Due <= tick + MaxCost && (mind.RetiredAt!=null
                     ? mind.RetiredAt==mind.Due && mind.Due<=tick && mind.Step==null && !mind.Waiting && HostExecutes(mind)==(mind.Terminal!=null)
                     : mind.Waiting
@@ -386,6 +388,7 @@ internal sealed partial class Behavior
             Require(sight.Sheltered != false, "Invalid saved sighting shelter flag.");
             NormalizeSiteTags(sight.Tags, restoring: true);
             Require(Same(Levels(sight.Attributes, MaxSiteAttributes, MaxPoints, "attributes"), sight.Attributes), "Invalid saved sighting attributes.");
+            CheckSeenRelations(sight);
             var site = sites[sight.SiteId];
             Require(sight.Exits.Length <= MaxNeighborsPerSite && sight.Targets.Length <= MaxTargetsPerSite,
                 "A saved sighting holds more than a site can have in use.");

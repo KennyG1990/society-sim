@@ -14,6 +14,13 @@ public sealed record DiscretionaryPolicy(
     string[]? GatheringTags = null,
     bool AllowExplore = false)
 {
+    /// <summary>How many percent of their affinity count when somebody decides whom to visit. 50 if left out.</summary>
+    public int? AffinityWeight { get; init; }
+    /// <summary>How many percent of how it goes between two count when they choose where to go: they'd rather visit somebody who gives way to them, and keep away from places where somebody is to whom they give way. 0 if left out.</summary>
+    public int? StandoffWeight { get; init; }
+    /// <summary>How much they want to go along with somebody they like who sets off, compared with <see cref="SocialWeight"/>. 0 if left out.</summary>
+    public int? CompanyWeight { get; init; }
+
     public bool Equals(DiscretionaryPolicy? other) =>
         other is not null &&
         Enabled == other.Enabled &&
@@ -27,6 +34,9 @@ public sealed record DiscretionaryPolicy(
         MaxPeerResentment == other.MaxPeerResentment &&
         MinStockReserve == other.MinStockReserve &&
         AllowExplore == other.AllowExplore &&
+        AffinityWeight == other.AffinityWeight &&
+        StandoffWeight == other.StandoffWeight &&
+        CompanyWeight == other.CompanyWeight &&
         (GatheringTags == null
             ? other.GatheringTags == null
             : other.GatheringTags != null && GatheringTags.SequenceEqual(other.GatheringTags, StringComparer.Ordinal));
@@ -45,6 +55,9 @@ public sealed record DiscretionaryPolicy(
         hash.Add(MaxPeerResentment);
         hash.Add(MinStockReserve);
         hash.Add(AllowExplore);
+        hash.Add(AffinityWeight);
+        hash.Add(StandoffWeight);
+        hash.Add(CompanyWeight);
         if (GatheringTags != null)
             foreach (var tag in GatheringTags) hash.Add(tag, StringComparer.Ordinal);
         return hash.ToHashCode();
@@ -63,7 +76,11 @@ public sealed record DiscretionaryIntent(
     string? PeerActorId = null,
     string? ActionId = null,
     string? TargetId = null,
-    long? DwellUntil = null);
+    long? DwellUntil = null)
+{
+    /// <summary>They have come to a place together. Only for <c>goAlong</c>.</summary>
+    public bool? Together { get; init; }
+}
 
 public sealed record DiscretionaryState(
     long Revision,
@@ -153,14 +170,9 @@ internal sealed partial class Behavior
 
     private void TrackOccupant(Mind mind, bool present)
     {
-        if (occupants == null || mind.RetiredAt != null || mind.Step is { ActionId: null }) return;
-        if (!occupants.TryGetValue(mind.Place, out var local))
-        {
-            if (!present) return;
-            occupants[mind.Place] = local = new(StringComparer.Ordinal);
-        }
-        if (present) local.Add(mind.Profile.ActorId);
-        else local.Remove(mind.Profile.ActorId);
+        if (occupants == null || mind.RetiredAt != null) return;
+        if (mind.Discretionary?.Active is { Kind: "goAlong", PeerActorId: { } front }) Index(company, front, mind.Profile.ActorId, present);
+        Index(mind.Step is { ActionId: null } ? setOut : occupants, mind.Place, mind.Profile.ActorId, present);
     }
 
     private void TrackDiscretionaryActor(Mind mind)
@@ -174,9 +186,15 @@ internal sealed partial class Behavior
         {
             discretionaryActors.Remove(mind.Profile.ActorId);
         }
+        if (SeeksCompany(mind)) companions.Add(mind.Profile.ActorId);
+        else companions.Remove(mind.Profile.ActorId);
     }
 
-    private void UntrackDiscretionaryActor(string actorId) => discretionaryActors.Remove(actorId);
+    private void UntrackDiscretionaryActor(string actorId)
+    {
+        discretionaryActors.Remove(actorId);
+        companions.Remove(actorId);
+    }
 
     private static string[]? NormalizeSiteTags(string[]? tags, bool restoring)
     {
@@ -218,6 +236,9 @@ internal sealed partial class Behavior
                 policy.MinPeerTrust is >= 0 and <= 100 &&
                 policy.MinPeerAffinity is >= -100 and <= 100 &&
                 policy.MaxPeerResentment is >= 1 and <= 100 &&
+                policy.AffinityWeight is null or >= 0 and <= 1_000 &&
+                policy.StandoffWeight is null or >= 0 and <= 1_000 &&
+                policy.CompanyWeight is null or >= 0 and <= 200 &&
                 policy.MinStockReserve is >= 0 and <= 1_000_000,
             "Invalid discretionary policy bounds.");
         var tags = NormalizeSiteTags(policy.GatheringTags, restoring);
@@ -264,7 +285,7 @@ internal sealed partial class Behavior
             ? new DiscretionaryState(input.Revision, normalized)
             : curState with { Revision = input.Revision, Policy = normalized, Active = nextActive };
         var updated = m with { Discretionary = nextState };
-        if (m.Step == null && !m.Waiting && m.Due > tick && queue.Contains(Key(m)) &&
+        if (m.Step == null && !m.Waiting && DecidesAt(m) > tick && queue.Contains(Key(m)) &&
             (normalized.Enabled || curState?.Active != null))
         {
             queue.Remove(Key(m));
@@ -282,15 +303,25 @@ internal sealed partial class Behavior
         string actorId = mind.Profile.ActorId;
         var current = mind.Discretionary!;
         var local = occupants?.GetValueOrDefault(mind.Place);
+        // Where they've last seen those with whom it's settled who gives way, they never forget because of others. Otherwise it would depend on names who's still remembered in a crowd.
+        var settled = current.Policy.StandoffWeight > 0 ? society?.SettledWith(actorId, tick) : null;
+        var before = settled == null ? null : current.SeenPeers?.ToDictionary(s => s.ActorId, StringComparer.Ordinal);
+        Mind Seen(IEnumerable<PeerSighting> others)
+        {
+            PeerSighting? Where(string peer) => local?.Contains(peer) == true && IsVisiblePeer(actorId, peer) ? new(peer, mind.Place, tick)
+                : before?.GetValueOrDefault(peer) is { } s && s.SiteId != mind.Place && tick - s.Tick < World.Retention ? s : null;
+            PeerSighting[] all = [.. others.Concat((settled ?? []).Select(Where).OfType<PeerSighting>()).OrderBy(x => x.ActorId, StringComparer.Ordinal)];
+            return mind with { Discretionary = current with { SeenPeers = all.Length == 0 ? null : all } };
+        }
         if (local?.Count > MaxSeenPeers && current.SeenPeers?.Any(p => p.Tick >= tick && p.SiteId != mind.Place) != true)
         {
             // Those here are seen now, which beats every older sighting. So the first of them in ID order fill the list.
             var first = new List<PeerSighting>(MaxSeenPeers);
             foreach (string peerId in local)
             {
-                if (!IsVisiblePeer(actorId, peerId)) continue;
+                if (!IsVisiblePeer(actorId, peerId) || settled?.Contains(peerId) == true) continue;
                 first.Add(new(peerId, mind.Place, tick));
-                if (first.Count == MaxSeenPeers) return mind with { Discretionary = current with { SeenPeers = [.. first] } };
+                if (first.Count == MaxSeenPeers) return Seen(first);
             }
         }
         var byPeer = new Dictionary<string, PeerSighting>(StringComparer.Ordinal);
@@ -307,14 +338,18 @@ internal sealed partial class Behavior
             foreach (string peerId in local)
                 if (IsVisiblePeer(actorId, peerId)) byPeer[peerId] = new(peerId, mind.Place, tick);
         }
-        var nextSeen = byPeer.Values
+        return Seen(byPeer.Values
+            .Where(x => settled?.Contains(x.ActorId) != true)
             .OrderByDescending(x => x.Tick)
             .ThenBy(x => x.ActorId, StringComparer.Ordinal)
-            .Take(MaxSeenPeers)
-            .OrderBy(x => x.ActorId, StringComparer.Ordinal)
-            .ToArray();
-        var nextState = current with { SeenPeers = nextSeen.Length == 0 ? null : nextSeen };
-        return mind with { Discretionary = nextState };
+            .Take(MaxSeenPeers));
+    }
+
+    // They've just had it out, or have watched. If it's settled now with one of the others, they know where that was.
+    internal void SeesTheOthers(string[] people)
+    {
+        foreach (string who in people)
+            if (minds.TryGetValue(who, out var m) && m.RetiredAt == null && m.Discretionary?.Policy.StandoffWeight > 0) minds[who] = UpdateSeenPeers(m);
     }
 
     private bool IsVisiblePeer(string actorId, string peerId) =>
@@ -327,11 +362,17 @@ internal sealed partial class Behavior
             return true;
         if (!minds.TryGetValue(peerId, out var pm) || pm.RetiredAt != null)
             return true;
+        return Avoids(actorId, peerId, siteId, policy);
+    }
+
+    // Whether they want nothing to do with them, wherever the other one is now. Somebody who's only gone doesn't close the place they were last seen at (#716).
+    private bool Avoids(string actorId, string peerId, string? siteId, DiscretionaryPolicy policy)
+    {
         if (SocialBlocked?.Invoke(actorId, peerId, siteId, tick) == true)
             return true;
         if (society != null)
         {
-            var sig = society.RelationshipSignals(actorId, peerId);
+            var sig = society.RelationshipSignals(actorId, peerId, tick);
             if (sig.Ostracized || sig.Rivalry || sig.Trust < policy.MinPeerTrust || sig.Affinity < policy.MinPeerAffinity)
                 return true;
         }
@@ -363,7 +404,7 @@ internal sealed partial class Behavior
                 foreach (var ps in dState.SeenPeers)
                 {
                     if (ps.SiteId == siteId && tick - ps.Tick < World.Retention &&
-                        IsExcludedPeer(actorId, ps.ActorId, siteId, policy))
+                        Avoids(actorId, ps.ActorId, siteId, policy))
                         return true;
                 }
             }
@@ -799,6 +840,7 @@ internal sealed partial class Behavior
         PersonalMemory? memory,
         bool hazardActive,
         long depart,
+        Func<Route, long, bool> inTime,
         out Mind updatedMind,
         out bool discretionaryWalk,
         ActorIdentities? directory = null)
@@ -812,12 +854,60 @@ internal sealed partial class Behavior
         long departCap = Math.Min(depart, nextCommit);
         if (departCap <= tick) return (null, null, null);
 
+        Dictionary<string, List<(int Distance, long Danger)>>? back = null;
         var routes = DiscretionaryRoutes(mind.Place, known, id, policy, hazardActive);
         var routeMap = routes.ToDictionary(r => r.Place, StringComparer.Ordinal);
 
         // 1. Continue or settle active discretionary intent.
         if (dState.Active is { } active)
         {
+            if (active.Kind is "goAlong" or "socialVisit" && mind.Place == active.TargetSiteId)
+            {
+                string friend = active.PeerActorId!;
+                bool along = active.Kind == "goAlong";
+                if (along && active.Together != true && minds.TryGetValue(friend, out var ahead) && ahead.RetiredAt == null && ahead.Place == mind.Place && NetworkTransit?.Invoke(friend) != true)
+                {
+                    society?.SpendTime(id, friend, tick);
+                    active = active with { Together = true };
+                    dState = dState with { Active = active };
+                    updatedMind = mind = mind with { Discretionary = dState };
+                }
+                // The one they're with sets off, so they go too.
+                if (WayWith(mind, actor, friend, known, policy, hazardActive, departCap, inTime, ref back) is { } on)
+                {
+                    if (!along)
+                    {
+                        dState = RecordPreference(dState, "peer", friend, win: true, tick);
+                        DiscretionaryDelta?.Invoke(tick, "discretionaryCompleted", id, mind.Place, "socialVisit", friend, active.Score);
+                        DiscretionaryDelta?.Invoke(tick, "discretionaryStarted", id, on.Place, "goAlong", friend, active.Score);
+                    }
+                    updatedMind = mind with
+                    {
+                        Discretionary = dState with { Active = new("goAlong", on.Place, along ? active.StartedTick : tick, active.Score, PeerActorId: friend) { Together = active.Together } },
+                        Choice = new(tick, "discretionary", "goAlong", null, active.Score)
+                    };
+                    discretionaryWalk = true;
+                    return (on, null, null);
+                }
+            }
+            if (active.Kind == "goAlong")
+            {
+                string friend = active.PeerActorId!;
+                long? wait = mind.Place == active.TargetSiteId && !IsExcludedPeer(id, friend, mind.Place, policy) &&
+                    !IsSiteExcludedForDiscretionary(id, mind.Place, known, policy, hazardActive, isOrigin: true) ? WaitsFor(mind, active, policy) : null;
+                if (wait is long end && Math.Min(end, departCap) is var until && until > tick)
+                {
+                    updatedMind = mind with { Discretionary = dState with { Active = active with { DwellUntil = until } } };
+                    long wake = tick + ComputeSleepDelay(updatedMind, actor, wants: false, blockedForShelter: false, depart, identity, directory);
+                    updatedMind = updatedMind with { Due = wake, Priority = Urgency(mind.Profile, wake), Choice = new(tick, "discretionary", "goAlong", until, active.Score) };
+                    return (null, null, updatedMind);
+                }
+                bool together = active.Together == true;
+                updatedMind = mind with { Discretionary = RecordPreference(dState, "peer", friend, together, tick) with { Active = null, LastDiscretionaryTick = tick } };
+                DiscretionaryDelta?.Invoke(tick, together ? "discretionaryCompleted" : "discretionaryMissed", id, mind.Place, "goAlong", friend, active.Score);
+                return (null, null, null);
+            }
+
             if (active.Kind == "socialVisit")
             {
                 string peerId = active.PeerActorId!;
@@ -867,6 +957,7 @@ internal sealed partial class Behavior
                                     LastDiscretionaryTick = tick
                                 }
                             };
+                            society?.SpendTime(id, peerId, tick);
                             DiscretionaryDelta?.Invoke(tick, "discretionaryCompleted", id, mind.Place, "socialVisit", peerId, active.Score);
                             if (society != null && society.Talks(id) && society.Talks(peerId) &&
                                 NetworkTransit?.Invoke(id) != true && NetworkTransit?.Invoke(peerId) != true &&
@@ -905,7 +996,7 @@ internal sealed partial class Behavior
                 }
 
                 if (routeMap.TryGetValue(active.TargetSiteId, out var walkRoute) &&
-                    tick + Travel(known[mind.Place], walkRoute.First) <= departCap)
+                    tick + Travel(known[mind.Place], walkRoute.First) <= departCap && inTime(walkRoute, 0))
                 {
                     updatedMind = mind with { Choice = new(tick, "discretionary", "socialVisit", null, active.Score) };
                     discretionaryWalk = true;
@@ -994,7 +1085,7 @@ internal sealed partial class Behavior
                 }
 
                 if (routeMap.TryGetValue(active.TargetSiteId, out var gatherWalk) &&
-                    tick + Travel(known[mind.Place], gatherWalk.First) <= departCap)
+                    tick + Travel(known[mind.Place], gatherWalk.First) <= departCap && inTime(gatherWalk, 0))
                 {
                     updatedMind = mind with { Choice = new(tick, "discretionary", "gathering", null, active.Score) };
                     discretionaryWalk = true;
@@ -1023,7 +1114,7 @@ internal sealed partial class Behavior
                         updatedMind = mind with { Choice = new(tick, "discretionary", active.ActionId, tick + opt.Rule.Duration, active.Score) };
                         return (null, new(opt, active.Score), null);
                     }
-                    if (tick + Travel(known[mind.Place], opt.Route.First) <= departCap)
+                    if (tick + Travel(known[mind.Place], opt.Route.First) <= departCap && inTime(opt.Route, opt.Rule.Duration))
                     {
                         updatedMind = mind with { Choice = new(tick, "discretionary", active.ActionId, null, active.Score) };
                         discretionaryWalk = true;
@@ -1110,6 +1201,29 @@ internal sealed partial class Behavior
             bestPlan = plan;
         }
 
+        // Who is where, as far as they know, and to whom of them they give way. The one they visit counts by itself.
+        List<(string Peer, string Site, int Way)>? wary = null;
+        long Standing(string site, string? visits = null)
+        {
+            if (policy.StandoffWeight is not > 0 || society == null) return 0;
+            wary ??= WaryOf(id, mind, dState);
+            long sum = visits == null ? 0 : society.WayWith(id, visits, tick);
+            foreach (var (peer, at, way) in wary) if (at == site && peer != visits) sum += way;
+            return sum * policy.StandoffWeight.Value / 100;
+        }
+
+        // How much they'd like to be with somebody.
+        long Drawn(string peerId, int much)
+        {
+            var sig = society?.RelationshipSignals(id, peerId, tick) ?? (50, 0, false, false, 0);
+            long baseScore = Math.Max(10L, sig.Trust + (policy.AffinityWeight is int weight ? sig.Affinity * weight / 100 : sig.Affinity / 2));
+            int affectBps = 10_000 + (morale - 50) * 30 - resentment * 40;
+            if (sig.Trust >= 65 && (stress + grief) > 0) affectBps += (stress + grief) * 20;
+            else affectBps -= (stress + grief) * 15;
+            affectBps = Math.Clamp(affectBps, 5_000, 14_000);
+            return PreferenceMultiplier(dState, "peer", peerId, baseScore * much / 100L * affectBps / 10_000L);
+        }
+
         // 4A. Evaluate social visit candidates.
         if (!inCooldown && policy.SocialWeight > 0)
         {
@@ -1145,25 +1259,17 @@ internal sealed partial class Behavior
             foreach (var (peerId, loc) in peerLocations.OrderBy(kv => kv.Key, StringComparer.Ordinal))
             {
                 if (!routeMap.TryGetValue(loc.SiteId, out var route)) continue;
-                if (loc.SiteId == mind.Place && HasSustainedOccupancy(peerId)) continue;
+                if (loc.SiteId == mind.Place && (HasSustainedOccupancy(peerId) || policy.CompanyWeight > 0 && Leaving(peerId, mind.Place) != null)) continue;
                 if (IsExcludedPeer(id, peerId, loc.SiteId, policy)) continue;
                 if (IsSiteExcludedForDiscretionary(id, loc.SiteId, known, policy, hazardActive, loc.SiteId == mind.Place)) continue;
                 int minNeedFinish = loc.SiteId == mind.Place ? 1 : Travel(known[mind.Place], route.First);
-                if (tick + minNeedFinish > departCap) continue;
+                if (tick + minNeedFinish > departCap || !inTime(route, 1)) continue;
                 if (actor.Levels.Any(l => needs[l.NeedId].Decay > 0 &&
                     Level(l, tick + route.Distance + policy.DwellTicks) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
                     continue;
 
-                var sig = society?.RelationshipSignals(id, peerId) ?? (50, 0, false, false, 0);
-                long baseScore = Math.Max(10L, sig.Trust + sig.Affinity / 2);
-                long weighted = baseScore * policy.SocialWeight / 100L;
-                int affectBps = 10_000 + (morale - 50) * 30 - resentment * 40;
-                if (sig.Trust >= 65 && (stress + grief) > 0) affectBps += (stress + grief) * 20;
-                else affectBps -= (stress + grief) * 15;
-                affectBps = Math.Clamp(affectBps, 5_000, 14_000);
-                long raw = weighted * affectBps / 10_000L;
-                raw = PreferenceMultiplier(dState, "peer", peerId, raw);
-                raw += siteMemoryValence.GetValueOrDefault(loc.SiteId) + peerMemoryValence.GetValueOrDefault(peerId);
+                long raw = Drawn(peerId, policy.SocialWeight);
+                raw += siteMemoryValence.GetValueOrDefault(loc.SiteId) + peerMemoryValence.GetValueOrDefault(peerId) + Standing(loc.SiteId, peerId);
                 raw -= route.Distance * 12L;
                 if (raw <= 0) continue;
 
@@ -1185,7 +1291,7 @@ internal sealed partial class Behavior
                 if (siteTags == null || !siteTags.Any(t => gTags.Contains(t, StringComparer.Ordinal))) continue;
                 if (IsSiteExcludedForDiscretionary(id, siteId, known, policy, hazardActive, siteId == mind.Place)) continue;
                 int minStep = siteId == mind.Place ? 1 : Travel(known[mind.Place], route.First);
-                if (tick + minStep > departCap) continue;
+                if (tick + minStep > departCap || !inTime(route, 1)) continue;
                 if (actor.Levels.Any(l => needs[l.NeedId].Decay > 0 &&
                     Level(l, tick + route.Distance + policy.DwellTicks) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold))
                     continue;
@@ -1209,7 +1315,7 @@ internal sealed partial class Behavior
                 int affectBps = Math.Clamp(10_000 + (morale - 50) * 35 - resentment * 30 - (stress + grief) * 20, 5_000, 14_000);
                 long raw = baseScore * affectBps / 10_000L;
                 raw = PreferenceMultiplier(dState, "site", siteId, raw);
-                raw += siteMemoryValence.GetValueOrDefault(siteId);
+                raw += siteMemoryValence.GetValueOrDefault(siteId) + Standing(siteId);
                 raw -= route.Distance * 12L;
                 if (raw <= 0) continue;
 
@@ -1228,7 +1334,7 @@ internal sealed partial class Behavior
                     rpd.ActionId == option.Rule.ActionId && rpd.TargetId == option.Target.TargetId))
                     continue;
                 int firstCost = option.Route.Distance == 0 ? option.Rule.Duration : Travel(known[mind.Place], option.Route.First);
-                if (tick + firstCost > departCap) continue;
+                if (tick + firstCost > departCap || !inTime(option.Route, option.Rule.Duration)) continue;
                 long needRelief = 0;
                 foreach (var e in option.Rule.Effects)
                 {
@@ -1252,7 +1358,7 @@ internal sealed partial class Behavior
                     int famBps = FamilyPreferenceBps(id, actFam, tick);
                     if (famBps != 10_000) raw = Math.Max(1L, raw * famBps / 10_000L);
                 }
-                raw += siteMemoryValence.GetValueOrDefault(option.Route.Place);
+                raw += siteMemoryValence.GetValueOrDefault(option.Route.Place) + Standing(option.Route.Place);
                 raw -= option.Rule.Cost + option.Route.Distance * 12L;
                 if (raw <= 0) continue;
 
@@ -1263,6 +1369,17 @@ internal sealed partial class Behavior
                 Consider(raw, option.Route.Distance, 2, key, cand,
                     option.Route.Distance > 0 ? option.Route : null,
                     option.Route.Distance == 0 ? new(option, clamped) : null);
+            }
+        }
+
+        // 4D. Somebody they like is leaving, and they go along. How far it is doesn't matter to them, only whom they're with.
+        if (!inCooldown && policy.CompanyWeight is > 0 and int much && setOut.TryGetValue(mind.Place, out var leaving))
+        {
+            foreach (string peerId in leaving)
+            {
+                if (peerId == id || WayWith(mind, actor, peerId, known, policy, hazardActive, departCap, inTime, ref back) is not { } way) continue;
+                long raw = Drawn(peerId, much) + peerMemoryValence.GetValueOrDefault(peerId) + Standing(way.Place, peerId);
+                if (raw > 0) Consider(raw, way.Distance, 3, peerId, new("goAlong", way.Place, tick, Math.Clamp(raw, 1L, MaxDiscretionaryScore), PeerActorId: peerId), way, null);
             }
         }
 
@@ -1296,13 +1413,13 @@ internal sealed partial class Behavior
             return (null, null, updatedMind);
         }
 
-        // 4D. Optional safe exploration if enabled and idle (emits standard "explore" purpose, not "discretionary").
+        // 4E. Optional safe exploration if enabled and idle (emits standard "explore" purpose, not "discretionary").
         if (!inCooldown && policy.AllowExplore && !hazardActive)
         {
             var frontier = routes.FirstOrDefault(r => r.Distance > 0 && !known.ContainsKey(r.Place) &&
                 !retiredSites.Contains(r.Place) &&
                 !IsSiteExcludedForDiscretionary(id, r.Place, known, policy, hazardActive, isOrigin: false) &&
-                tick + Travel(known[mind.Place], r.First) <= departCap);
+                tick + Travel(known[mind.Place], r.First) <= departCap && inTime(r, 0));
             if (frontier != null)
             {
                 updatedMind = mind with
@@ -1315,6 +1432,13 @@ internal sealed partial class Behavior
         }
 
         return (null, null, null);
+    }
+
+    // Those they give way to, where they see them now or have seen them last.
+    private List<(string Peer, string Site, int Way)> WaryOf(string id, Mind mind, DiscretionaryState state)
+    {
+        // What they've seen has just been brought up to date.
+        return [.. (state.SeenPeers ?? []).Select(s => (Peer: s.ActorId, Site: s.SiteId, Way: society!.WayWith(id, s.ActorId, tick))).Where(p => p.Way < 0)];
     }
 
     private IEnumerable<Option> DiscretionaryOptions(
@@ -1468,7 +1592,8 @@ internal sealed partial class Behavior
             ModuleCatalog.CheckId(d.LastPreemptReason, "reason");
         if (d.SeenPeers != null)
         {
-            Require(d.SeenPeers.Length is > 0 and <= MaxSeenPeers, "Invalid saved seenPeers length.");
+            // Those they give way to come on top of the others, so there's no fixed limit. Nobody is in it twice.
+            Require(d.SeenPeers.Length > 0, "Invalid saved seenPeers length.");
             string? prev = null;
             foreach (var ps in d.SeenPeers)
             {
@@ -1514,7 +1639,7 @@ internal sealed partial class Behavior
         if (d.Active is { } act)
         {
             ModuleCatalog.CheckId(act.TargetSiteId, "siteId");
-            Require(act.Kind is "socialVisit" or "gathering" or "selfMaintenance" &&
+            Require(act.Kind is "socialVisit" or "gathering" or "selfMaintenance" or "goAlong" && act.Together is null or true && (act.Together == null || act.Kind == "goAlong") &&
                     sites.ContainsKey(act.TargetSiteId) &&
                     act.StartedTick >= 0 && act.StartedTick <= tick &&
                     act.Score is >= 1 and <= MaxDiscretionaryScore,
@@ -1525,10 +1650,10 @@ internal sealed partial class Behavior
                     "Invalid active discretionary dwell window.");
             switch (act.Kind)
             {
-                case "socialVisit":
+                case "socialVisit" or "goAlong":
                     Require(act.PeerActorId != null && act.PeerActorId != id && knownMindIds.Contains(act.PeerActorId) &&
                             act.ActionId == null && act.TargetId == null,
-                        "Invalid active socialVisit intent.");
+                        "Invalid active socialVisit or goAlong intent.");
                     break;
                 case "gathering":
                     Require(act.PeerActorId == null && act.ActionId == null && act.TargetId == null,

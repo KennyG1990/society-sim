@@ -62,7 +62,7 @@ internal static partial class PromisedOnceContract
             Require(late.Zero <= 24, $"Too late for lunch: {late.Zero} ticks with nothing, {late.Life(300)}");
         }
         // Lunch takes strength, and they get weaker all the time. Right now they'd have enough for it, but not any more when it opens. So they don't wait for it.
-        foreach (int strength in new[] { 28, 40 })
+        foreach (int strength in new[] { 28, 29, 40 })
         {
             using var weak = new Land(directory, 20, "home=shift barn=bread", "home-barn:20", bread: 90);
             weak.Game.DefineNeed(new("strength", 100, 1)); weak.Game.AddNeed(new("ada", "strength", 100));
@@ -358,6 +358,91 @@ internal static partial class PromisedOnceContract
             }
             Require(ended == (dance ? "214 obligation" : work == 2 ? "210 order" : "225 obligation"), $"Asleep, a dance: {dance}, and {work} ticks of work on what they have to collect: up at {ended}. {goods.Life(200)}");
         }
+        // #658: Work that somebody has already begun counts as done when a shortage ticket is checked against lunch (`LeastWork`: b.OperationProgress != null).
+        {
+            using var prog = new Land(directory, 20, "home=stew,shift barn=bread", "home-barn:60", host: true, stew: 20, bread: 90);
+            prog.See("barn", "snack", "bread").To(200);
+            prog.Game.BindActor(new("keeper", "keeper", "person"));
+            prog.Game.AddNeed(new("keeper", "pay", 100));
+            prog.Game.EnrollActor(new("keeper", "home"));
+            prog.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 20) { Resumable = true }, new("patch", "torn2", "whole", 20)]));
+            prog.Game.ReportFacility(new("keeper", "home", "guild", 1, 200, true, true, []));
+            prog.Game.ReportFacility(new("ada", "home", "guild", 1, 200, true, true, []));
+            prog.Game.PostShortageOrder(new("ticket", "coat", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 260, Importance: 50));
+            Require(prog.Game.ClaimShortageOrder(new("ticket", "keeper", "guild", 1, 200)), "Setup: keeper claims ticket.");
+            prog.Game.AdvanceAutonomy(new(201, 512, prog.Game.ReadAutonomy(new()).Batch + 1));
+            var kStep = prog.Game.ReadAutonomy(new("keeper")).Actor!.Step!;
+            Require(kStep.Purpose == "operate", $"Setup: keeper starts sewing, got {kStep}.");
+            long kIdRev = prog.Game.ResolveActor(new(ActorId: "keeper"))!.Revision;
+            Require(prog.Game.CheckpointOperation(new("keeper", "coat", "coat", "guild", 0, kIdRev, kStep.Token, "half",
+                201, "home", "guild", "mending", 1, "sew", 90, 2, "torn2", "break")) != null, "Setup: checkpoint coat.");
+            Require(prog.Game.ContinueOperation(new("keeper", "coat", "guild", 0, "half", "resume", 201)), "Setup: resume coat.");
+            Require(prog.Game.ReleaseShortageOrder(new("ticket", "keeper", "guild", 2, 201, "handoff", SiteId: "home")), "Setup: keeper hands off coat.");
+            prog.Game.RetireActor(new("land", "ret-k", "keeper", kIdRev, 0, 201, "done"));
+
+            prog.Promise("lunch", "eat", 210, 230, importance: 80).Set("food", 0);
+            for (; prog.Now < 210;)
+            {
+                long nextTick = prog.Now + 1;
+                prog.Game.AdvanceAutonomy(new(nextTick, 512, prog.Game.ReadAutonomy(new()).Batch + 1));
+                if (prog.Ada is { Waiting: true, Step: { } aStep })
+                {
+                    prog.Game.RespondAutonomy(new("ada", aStep.Token, true)
+                    {
+                        Work = aStep.Work is { } aw ? new(aw.OrderId, aw.SubjectId, aw.Quantity, aw.Output, prog.Ada.Place, "guild") : null
+                    });
+                }
+            }
+            Require(prog.Game.OrderStatus(new("coat")).Status == "delivered",
+                $"Resumable ticket with 2 remaining ticks must deliver before lunch opens at 210: order={prog.Game.OrderStatus(new("coat")).Status}, life={prog.Life(200)}.");
+            for (; prog.Now < 235;)
+            {
+                long nextTick = prog.Now + 1;
+                prog.Game.AdvanceAutonomy(new(nextTick, 512, prog.Game.ReadAutonomy(new()).Batch + 1));
+                if (prog.Ada is { Waiting: true, Step: { } aStep })
+                {
+                    prog.Game.RespondAutonomy(new("ada", aStep.Token, true)
+                    {
+                        Work = aStep.Work is { } aw ? new(aw.OrderId, aw.SubjectId, aw.Quantity, aw.Output, prog.Ada.Place, "guild") : null
+                    });
+                }
+            }
+            Require(prog.Kept("lunch") == 210,
+                $"Lunch at 210 should still be kept after early resumable coat: lunch={prog.Kept("lunch")}, life={prog.Life(200)}.");
+        }
+        // #658: Somebody asleep who would sleep through the top promised meal still waits for another one they can reach (`EvaluateSustainedOccupancy`).
+        foreach (int orderImp in new[] { 80, 60 })
+        {
+            using var twoMeals = new Land(directory, 20, "home=stew,shift barn=bread", "home-barn:60", host: true, stew: 10, bread: 1, nap: 20);
+            Require(twoMeals.Game.DefineAction(new("dance", 1, "shift", 1, 20, [new("fame", 25)])).Applied, "Setup: a dance.");
+            twoMeals.See("barn", "snack", "bread").To(200);
+            twoMeals.Set("rest", 5);
+            twoMeals.Game.AdvanceAutonomy(new(twoMeals.Now, 512, twoMeals.Game.ReadAutonomy(new()).Batch + 1));
+            string nap = "", ended = "";
+            long? lies = null;
+            bool ordered = false;
+            for (int reports = 0; twoMeals.Now < 260 && ended == ""; twoMeals.To(twoMeals.Now + 1))
+            {
+                if (twoMeals.Game.SustainedActivityStatus(new("ada")).Active is not [var now]) continue;
+                bool begins = now.OccurrenceId != nap;
+                nap = now.OccurrenceId;
+                lies ??= now.StartedAt;
+                if (!ordered && twoMeals.Now == lies.Value + 10)
+                {
+                    ordered = true;
+                    twoMeals.Promise("party", "dance", lies.Value + 23, lies.Value + 43, importance: 49).Set("fame", 0);
+                    twoMeals.Promise("lunch", "eat", lies.Value + 25, lies.Value + 45, importance: 50).Set("food", 0);
+                    twoMeals.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 25)]));
+                    twoMeals.Game.ReportFacility(new("ada", "home", "guild", 1, twoMeals.Now, true, true, []));
+                    Require(twoMeals.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 900, Importance: orderImp)), "Setup coat order.");
+                }
+                var said = twoMeals.Game.ReportSustainedActivity(new("land", $"nap{reports++}", "ada", nap, "nap",
+                    begins ? "entered" : "occupied", twoMeals.Now, Elapsed: begins ? 0 : now.ObservedElapsed + 1));
+                if (said.Decision == "endEarly") ended = $"{twoMeals.Now} {said.Reason}";
+            }
+            string expected = orderImp == 80 ? $"{lies + 20} order" : $"{lies + 25} obligation";
+            Require(ended == expected, $"Asleep with slept-through party and reachable lunch, orderImp={orderImp}: expected '{expected}', got '{ended}'. {twoMeals.Life(200)}");
+        }
     }
 
     // Whatever kind of lunch it is, and whatever else the bread is good for: with nothing left to eat, they wait for what helps first.
@@ -422,20 +507,20 @@ internal static partial class PromisedOnceContract
         foreach (string promised in new[] { "stew", "both" })
         {
             using var front = new Land(directory, 20, "home=stew barn=bread", "home-barn:5");
-            front.See("barn", "snack", "bread").To(100).Promise("lunch", "eat", 400, 420, 100, target: "stew").Set("food", 20);
+            front.See("barn", "snack", "bread").To(100).Promise("lunch", "eat", 400, 420, importance: 100, target: "stew").Set("food", 20);
             front.To(103).Set("food", 0);
-            if (promised == "both") front.Promise("tea", "snack", 450, 460, 100, target: "bread");
+            if (promised == "both") front.Promise("tea", "snack", 450, 460, importance: 100, target: "bread");
             Require(front.To(108).Life(100).StartsWith("105>barn 105:snack"), $"Promised: {promised}. {front.Life(100)}");
         }
         // The bread is so far away that they'd be done with the stew long before. That's no reason to keep it for a lunch in 200 ticks.
         using (var far = new Land(directory, 20, "home=stew barn=bread", "home-barn:28"))
         {
-            far.See("barn", "snack", "bread").To(200).Promise("lunch", "eat", 400, 420, 100).Set("food", 0);
+            far.See("barn", "snack", "bread").To(200).Promise("lunch", "eat", 400, 420, importance: 100).Set("food", 0);
             Require(far.To(202).Life(200).StartsWith("200:eat") || far.Ada.Step?.ActionId == "eat", $"They eat what's here: {far.Life(200)}");
         }
         // Both are promised for later, and both are here. One of them is no reason not to touch the other.
         using var here = new Land(directory, 1, "home=stew,bread barn=", "home-barn:5");
-        here.Promise("lunch", "eat", 400, 420, 100).Promise("tea", "snack", 450, 460, 100).To(100).Set("food", 0);
+        here.Promise("lunch", "eat", 400, 420, importance: 100).Promise("tea", "snack", 450, 460, importance: 100).To(100).Set("food", 0);
         Require(here.To(103).Life(100).StartsWith("100:"), $"They eat at once: {here.Life(100)}");
     }
 }

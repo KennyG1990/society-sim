@@ -245,6 +245,25 @@ internal static partial class DangerOnTheWayContract
         }
     }
 
+    // Short, short, long, and the same again. Every short one looks like the others, so by the last one alone they'd often set off in the wrong one, each time. But after two rounds they know the pattern. If it only comes once, that's no pattern yet.
+    private static void KnowsThePattern(string directory)
+    {
+        int n = 0;
+        foreach (var (execution, way, gust, calms) in new (string, int, int, int[])[] { ("sim", 2, 4, [2, 2, 5]), ("sim", 3, 2, [2, 2, 7]), ("sim", 4, 4, [2, 2, 2, 9]), ("host", 3, 2, [2, 2, 7]), ("host", 4, 5, [2, 2, 2, 9]) })
+        {
+            using var land = new Land(Path.Combine(directory, $"pattern-{n++}.sim"), $"cabin-home:{way} home-barn:{way}", pantries: "barn", decay: 1, retention: 5_000, execution: execution);
+            land.Change("shelter", "cabin"); land.Learn("barn"); land.Danger = "nowhere"; land.Log.Clear();
+            int revision = 0, hungry = 0;
+            for (int i = 0, at = 0; i < 1_500; at++)
+                foreach (var (severity, ticks) in new[] { (80, gust), (10, calms[at % calms.Length]) })
+                {
+                    Gust(land, severity, ref revision);
+                    for (int k = 0; k < ticks && i < 1_500; k++, i++) { land.To(land.Now + 1); if (land.Level("food") == 0) hungry++; }
+                }
+            Require(Meals(land) >= 24 && hungry <= 60 && Walks(land) <= Meals(land) * 5, $"{execution}, calms of {string.Join(", ", calms)}: {hungry} ticks with nothing left. {Learned(land)}");
+        }
+    }
+
     // Each time somebody turns around while they flee under a roof, they know where they're going, and it counts how it went. They don't do it in a gust, nor for a place that's on fire. It's the same if they want to do two things in a row.
     private static void TurnsAround(string directory)
     {

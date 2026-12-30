@@ -571,7 +571,7 @@ internal sealed partial class Commerce(string world)
                         blockedTrade?.Invoke(a, o.Seller, lots[o.LotId].Site, lots[o.LotId].Good) != true &&
                         blockedTrade?.Invoke(o.Seller, a, lots[o.LotId].Site, lots[o.LotId].Good) != true &&
                         Bank().Accepts(o.Seller,Bank().Balance(a).Currency)).OrderBy(o => o.Price)
-                    .ThenByDescending(o => social?.Preference(a,o.Seller) ?? 50).ThenBy(o => o.Id,StringComparer.Ordinal).FirstOrDefault();
+                    .ThenByDescending(o => social?.Preference(a,o.Seller,t.Tick) ?? 50).ThenBy(o => o.Id,StringComparer.Ordinal).FirstOrDefault();
                 if (selected == null) throw new InvalidOperationException("No matching offer.");
                 choice = selected.Id;
                 var goods = lots[selected.LotId];

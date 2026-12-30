@@ -130,7 +130,7 @@ internal sealed partial class Behavior
         Require(p.State=="paused" || p.State=="ready" && state=="abandoned","Activity already resolved.");
         if (state=="ready") Require(actions[p.ActionId].Version==p.Version,"Action changed. Abandon this remainder.");
         var updated=m with { Progress=Transition(r.ActorId,p,state) };
-        if (m.Step==null && m.Due>tick)
+        if (m.Step==null && DecidesAt(m)>tick)
         {
             queue.Remove(Key(m));
             updated=updated with { Due=tick,Priority=Urgency(m.Profile,tick) };
