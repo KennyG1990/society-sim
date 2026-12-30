@@ -63,8 +63,13 @@ internal sealed partial class Behavior
         int own = Math.Min(99, told + Own("bothers", profile.ActorId, need, 2 * most + 1) - most);
         // Where a bed gives them no more rest, they don't miss any either. Otherwise they'd leave it to look for another one.
         if (own > told && sustainedRulesByVersion.Count > 0)
-            foreach (var rule in OrderedLatestSustainedRules())
-                if (rule.StopThreshold >= told && rule.StopThreshold < own && rule.EffectsPerInterval.Any(e => e.NeedId == need && e.Delta > 0)) own = rule.StopThreshold;
+        {
+            restsUntil ??= OrderedLatestSustainedRules().SelectMany(r => r.EffectsPerInterval.Where(e => e.Delta > 0).Select(e => (e.NeedId, r.StopThreshold))).ToLookup(r => r.NeedId, r => r.StopThreshold, StringComparer.Ordinal);
+            foreach (int until in restsUntil[need]) if (until >= told && until < own) own = until;
+        }
         return own;
     }
+
+    // Until how many percent the long activities help with each need. It's asked for in every decision and only changes when one is defined.
+    private ILookup<string, int>? restsUntil;
 }

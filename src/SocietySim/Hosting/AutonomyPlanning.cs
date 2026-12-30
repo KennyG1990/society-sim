@@ -392,12 +392,13 @@ internal sealed partial class Behavior
             if (!turn.Later) break;
         }
         // Of the places they've never seen that are about as near, everybody begins with another one, but never with a dangerous one. With nothing left, or in danger, they take the nearest.
-        if (Judges && first is { Later: false } near && need != null && !Array.Exists(actors[id].Levels, l => l.NeedId == need && Level(l, tick) == 0) &&
+        if (Judges && first is { Later: false } near && need != null && !Array.Exists(actors[id].Levels, l => Level(l, tick) == 0) &&
             (!hazardActive || PerceivedHazardSeverity(mind.Place, known, out _) == 0))
         {
             // They go on to where they've set off for. What's about as near is something else at every step, so they could turn around each time and never get anywhere.
+            // But not if it's become much farther than they thought, because a road is closed or it burns there.
             if (mind.Lookout?.Toward is { } aim && routes.Find(r => r.Place == aim) is { } on && !known.ContainsKey(aim) &&
-                !TurnOf(on, since ?? tick, places, othersTurn, society?.Avoid(id, aim, tick) == true).Later && Open(on) is { Danger: 0 } further) return further;
+                !TurnOf(on, since ?? tick, places, othersTurn, society?.Avoid(id, aim, tick) == true).Later && Open(on) is { Danger: 0 } further && AboutAsFar(further.Distance, mind.Lookout.Way ?? further.Distance)) return further;
             int most = -1;
             foreach (var r in routes)
             {

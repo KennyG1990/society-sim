@@ -7,7 +7,7 @@ internal static class OwnEyesContract
 {
     internal static void Check(string directory)
     {
-        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, ThirtyLives, ClearlyBetter, NothingLeft, HowPicky, RightHere, GoesOn, TwoSteps, CupForNothing, TeaBehindTheFire, LooksAround, GetsSomewhere, TheNearest, LastMoment, OwnBed, FreeTime, InDanger, OwnMoment, SameAsTold, AlwaysTheSame, () => Kept(directory), Refused);
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, ThirtyLives, ClearlyBetter, NothingLeft, HowPicky, RightHere, GoesOn, TwoSteps, CupForNothing, TeaBehindTheFire, LooksAround, GetsSomewhere, NotAroundTheHill, TheNearest, LastMoment, OwnBed, FreeTime, InDanger, OwnMoment, SameAsTold, AlwaysTheSame, () => Kept(directory), Refused);
     }
 
     private static void Require(bool ok, string why)
@@ -188,15 +188,37 @@ internal static class OwnEyesContract
         }
     }
 
-    // With nothing left, or if it burns where they are, nobody goes farther than they have to. Not even if they've set off for something else before.
+    // They've set off for the cove, which is six away. Then the bridge closes, or it burns there. The only other way is a long one, and there's still a barn that they haven't seen.
+    private static void NotAroundTheHill()
+    {
+        foreach (string what in new[] { "", "closed", "fire" })
+        {
+            const int round = 100;
+            int cove = 0, hill = 0; foreach (string w in People("p", 40))
+            {
+                using var game = EngineSession.Connect(World("taste", "own")); game.DefineNeed(new("food", 100, 0)); game.DefineNeed(new("use", 100, 0)); game.DefineResource(new("bread", 1_000)); game.DefineResource(new("view", 1_000)); game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 50)])); game.DefineAction(new("look", 1, "view", 1, 1, [new("use", 1)]));
+                foreach (string x in new[] { "cove", "barn" }) game.SupplyTarget(new(x, "bread", 900, 1)); foreach (string x in new[] { "bank", "hill" }) game.SupplyTarget(new("view-" + x, "view", 900, 1));
+                game.SetupAutonomy(new([new("home", ["barn", "gate", "hill"], []), new("gate", ["bank", "home"], []), new("bank", ["cove", "gate"], ["view-bank"]), new("hill", ["cove", "home"], ["view-hill"]), new("cove", ["bank", "hill"], ["cove"]), new("barn", ["home"], ["barn"])], Retention: 5_000)); Roads(game, ("home", "gate", 2), ("gate", "bank", 2), ("bank", "cove", 2), ("home", "hill", round), ("hill", "cove", round), ("home", "barn", 8));
+                game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "food", 100)); game.AddNeed(new(w, "use", 90)); game.EnrollActor(new(w, "home", 60)); long now = 0; int walk = 2 * round + 30;
+                foreach (string x in new[] { "bank", "hill" }) { game.SetCommitment(new(w, "go-" + x, "guild", 1, "look", now, now + walk, 90, "view-" + x)); game.ReportDirection(new(w, "go-" + x, 1, 1, now, now + walk, x, "view-" + x, "town", "reported")); Play(game, now += walk); }
+                var me = game.ReadAutonomy(new(w)).Actor!; Require(me.Place == "home" && me.Sightings.Length == 4 && me.Sightings.All(x => x.SiteId is not ("cove" or "barn")), $"Setup: {w} is at {me.Place} and knows {string.Join(" ", me.Sightings.Select(x => x.SiteId))}.");
+                game.ReportNeedDelta(new("taste", "hungry", w, "food", -50, now, "test", "test")); var log = Play(game, now + 1); bool there = game.ReadAutonomy(new(w)).Actor!.Lookout!.Toward == "cove"; if (there) cove++;
+                if (what == "closed") game.SetPassage(new("bank", "cove", false, 1)); if (what == "fire") game.ReportHazard(new("fire", "site", 1, "fire", now + 1, 1, "sky", ["bank"]));
+                log.AddRange(Play(game, now + 60)); if (log.Any(e => e.Kind == "arrived" && e.SiteId == "hill")) hill++; Require(log.Any(e => e.Kind == "completed"), $"{what}: {w} finds nothing: {string.Join(" ", log.Where(e => e.Kind == "arrived").Select(e => $"{e.SiteId}@{e.Tick - now}"))}");
+            }
+            Require(cove is > 8 and < 32 && hill == 0, $"{what}: {cove} of 40 set off for the cove, and {hill} go around by the hill.");
+        }
+    }
+
+    // With nothing left of anything, or if it burns where they are, nobody goes farther than they have to. Not even if they've set off for something else before.
     private static void TheNearest()
     {
-        foreach (var (level, fire, all) in new[] { (50, false, false), (0, false, true), (50, true, true) })
+        foreach (var (level, fire, all) in new[] { (50, false, false), (0, false, true), (50, true, true), (-50, false, true) })
         {
             var went = Count(w =>
             {
                 using var game = EngineSession.Connect(World("taste", "own")); game.DefineNeed(new("food", 100, 0)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 50)])); (string Place, int Far)[] at = [("a", 10), ("b", 12), ("c", 15)]; foreach (var (x, _) in at) game.SupplyTarget(new(x, "bread", 900, 1));
-                game.SetupAutonomy(new([new("home", ["a", "b", "c"], []), .. at.Select(x => new Site(x.Place, ["home"], [x.Place]))], Retention: 5_000)); Roads(game, [.. at.Select(x => ("home", x.Place, x.Far))]); game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "food", level)); game.EnrollActor(new(w, "home", 75));
+                game.SetupAutonomy(new([new("home", ["a", "b", "c"], []), .. at.Select(x => new Site(x.Place, ["home"], [x.Place]))], Retention: 5_000)); Roads(game, [.. at.Select(x => ("home", x.Place, x.Far))]); game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "food", Math.Abs(level))); if (level < 0) { game.DefineNeed(new("water", 100, 0)); game.AddNeed(new(w, "water", 0)); } game.EnrollActor(new(w, "home", 75));
                 if (fire) game.ReportHazard(new("fire", "site", 3, "fire", 0, 1, "sky", ["home"])); return Play(game, 40).First(e => e.Kind == "arrived").SiteId!;
             });
             Require(all ? went.Count == 1 && went.ContainsKey("a") : went.Count == 3 && went.Values.Min() > 5, $"With {level} left{(fire ? ", and it burns" : "")}: {JsonSerializer.Serialize(went)}");
@@ -235,11 +257,13 @@ internal static class OwnEyesContract
     // They get up from this bed at 80 %. Whoever would like to rest from 82 % on stays there all the same and doesn't look for another bed.
     private static void OwnBed()
     {
-        foreach (int stop in new[] { 77, 80, 100 }) foreach (string w in People("p", 40))
+        foreach (var (stop, later) in new[] { (77, false), (80, false), (100, false), (80, true) }) foreach (string w in People("p", 40))
         {
             using var game = EngineSession.Connect(World("taste", "own")); game.DefineNeed(new("rest", 100, 1)); game.SetupAutonomy(new([new("home", ["hill", "wood"], []), new("wood", ["home"], []), new("hill", ["home"], [])], Retention: 5_000)); Roads(game, ("home", "wood", 5), ("home", "hill", 6)); int n = 0; long lay = 0, slept = 0;
-            game.DefineSustainedActivity(new("sleep", 1, "home", 1, 1, 400, [new("rest", 4)], StopThreshold: stop, SafeToInterruptBeforeMin: true)); game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "rest", 100)); game.EnrollActor(new(w, "home", 75));
-            for (long t = 1; t <= 300; t++)
+            game.DefineSustainedActivity(new("sleep", 1, "home", 1, 1, 400, [new("rest", 4)], StopThreshold: later ? 100 : stop, SafeToInterruptBeforeMin: true)); game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "rest", 100)); game.EnrollActor(new(w, "home", 75));
+            // A new version of the bed counts from then on.
+            if (later) { Play(game, 5); game.DefineSustainedActivity(new("sleep", 2, "home", 1, 1, 400, [new("rest", 4)], StopThreshold: stop, SafeToInterruptBeforeMin: true)); }
+            for (long t = game.ReadAutonomy(new()).Tick + 1; t <= 300; t++)
             {
                 Require(Play(game, t).All(e => e.Kind != "arrived"), $"Until {stop}: {w} leaves the bed at {t} to look for one.");
                 foreach (var o in game.SustainedActivityStatus(new(w)).Active) { string phase = o.State == "entering" ? "entered" : o.Decision == "endEarly" || o.State == "releasing" ? "released" : "occupied"; if (phase == "entered") lay = t; if (phase == "released") slept++; game.ReportSustainedActivity(new("taste", "e" + ++n, w, o.OccurrenceId, o.ActivityId, phase, t, (int)(t - lay))); }
