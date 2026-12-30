@@ -4,7 +4,7 @@ namespace SocietySim.Hosting;
 // a moment of their own. What's clearly better or clearly nearer still wins, and the more urgent something is, the less picky they are.
 internal sealed partial class Behavior
 {
-    internal const int Taste = 15, Unrest = 8;
+    internal const int Taste = 15, Unrest = 10;
 
     /// <summary>Whether they have an eye of their own. Worlds from before that go on as they always have.</summary>
     internal bool Judges { get; set; } = true;
@@ -55,7 +55,16 @@ internal sealed partial class Behavior
         return Taste * left;
     }
 
-    /// <summary>Below how many percent of a need somebody gets up for it.</summary>
-    private int Bothers(Enrollment profile, string need) => !Judges || profile.Threshold == 100 ? profile.Threshold :
-        Math.Clamp(profile.Threshold + Own("bothers", profile.ActorId, need, 2 * Unrest + 1) - Unrest, 1, 99);
+    /// <summary>Below how many percent of a need somebody gets up for it: up to a tenth earlier or later than what the game says. So whoever only gets up at the last moment is hardly ever later than that.</summary>
+    private int Bothers(Enrollment profile, string need)
+    {
+        int told = profile.Threshold, most = told / Unrest;
+        if (!Judges || told == 100 || most == 0) return told;
+        int own = Math.Min(99, told + Own("bothers", profile.ActorId, need, 2 * most + 1) - most);
+        // Where a bed gives them no more rest, they don't miss any either. Otherwise they'd leave it to look for another one.
+        if (own > told && sustainedRulesByVersion.Count > 0)
+            foreach (var rule in OrderedLatestSustainedRules())
+                if (rule.StopThreshold >= told && rule.StopThreshold < own && rule.EffectsPerInterval.Any(e => e.NeedId == need && e.Delta > 0)) own = rule.StopThreshold;
+        return own;
+    }
 }

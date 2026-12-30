@@ -281,7 +281,7 @@ internal sealed partial class Behavior
                 }
                 long gain = Expected(mind, first, Expected(mind, second, joint));
                 if (gain <= 0 || hazardActive && (!HazardAllows(way, gain, hereHazardScore) || !HazardAllows(distance == 0 || UnderARoof(first.Route.Place, known) ? next : next with { Distance = way.Distance + first.Rule.Duration + distance }, gain, hereHazardScore, way))) continue;
-                yield return new(first, second, due - second.Rule.Duration, gain, way.Distance + distance);
+                yield return new(first, second, due - second.Rule.Duration, gain, way.Distance + distance, next.Danger);
             }
         }
         // Whoever is already on the way only turns around for something that brings more for the time it still takes. Otherwise they'd turn back right in front of a small meal for a drink that's far away, each time (#617).
@@ -321,13 +321,13 @@ internal sealed partial class Behavior
         return (best, null);
     }
 
-    // One action, or two in a row, by certain ways: when the last one begins, what it's worth and how far they walk.
-    private sealed record Start(Option First, Option? Second, long Arrival, long Gain, int Walk)
+    // One action, or two in a row, by certain ways: when the last one begins, what it's worth, how far they walk, and the danger between the two.
+    private sealed record Start(Option First, Option? Second, long Arrival, long Gain, int Walk, long Between = 0)
     {
         internal Plan Plan => new(First, Gain, Second?.Rule.ActionId);
         internal long Lasts(long now) => Arrival - now + (Second ?? First).Rule.Duration;
         internal IEnumerable<NeedEffect> Effects => Second == null ? First.Rule.Effects : First.Rule.Effects.Concat(Second.Rule.Effects);
-        internal Idea<Start> Idea(long now) => new(this, Gain, Walk, Lasts(now) - Walk, (Second ?? First).Rule.ActionId, (Second ?? First).Target.TargetId, Math.Max(First.Route.Danger, Second?.Route.Danger ?? 0));
+        internal Idea<Start> Idea(long now) => new(this, Gain, Walk, Lasts(now) - Walk, (Second ?? First).Rule.ActionId, (Second ?? First).Target.TargetId, Math.Max(First.Route.Danger, Between));
     }
 
     private Dictionary<string, Sighting> BuildPlanningKnown(Mind mind)
@@ -391,9 +391,13 @@ internal sealed partial class Behavior
             // The ways get longer from here on.
             if (!turn.Later) break;
         }
-        // Of the places they've never seen that are about as near, everybody begins with another one, but never with a dangerous one.
-        if (Judges && first is { Later: false } near)
+        // Of the places they've never seen that are about as near, everybody begins with another one, but never with a dangerous one. With nothing left, or in danger, they take the nearest.
+        if (Judges && first is { Later: false } near && need != null && !Array.Exists(actors[id].Levels, l => l.NeedId == need && Level(l, tick) == 0) &&
+            (!hazardActive || PerceivedHazardSeverity(mind.Place, known, out _) == 0))
         {
+            // They go on to where they've set off for. What's about as near is something else at every step, so they could turn around each time and never get anywhere.
+            if (mind.Lookout?.Toward is { } aim && routes.Find(r => r.Place == aim) is { } on && !known.ContainsKey(aim) &&
+                !TurnOf(on, since ?? tick, places, othersTurn, society?.Avoid(id, aim, tick) == true).Later && Open(on) is { Danger: 0 } further) return further;
             int most = -1;
             foreach (var r in routes)
             {
