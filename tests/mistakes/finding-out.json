@@ -185,18 +185,6 @@
    "new": ""
   },
   {
-   "name": "fear keeps the starving from trying",
-   "file": "Hosting/Beliefs.cs",
-   "old": "if (hopes.Exists(h => h.Delta < 0) &&",
-   "new": "if (tick < 0 && hopes.Exists(h => h.Delta < 0) &&"
-  },
-  {
-   "name": "what they couldn't notice is good for nothing",
-   "file": "Hosting/Beliefs.cs",
-   "old": "if (found.AtLeast is { } more)",
-   "new": "if (tick < 0 && found.AtLeast is { } more)"
-  },
-  {
    "name": "full after the last meal counts as full now",
    "file": "Hosting/Beliefs.cs",
    "old": "after.Where(l => Level(l, tick) ==",
@@ -207,12 +195,6 @@
    "file": "Hosting/Beliefs.cs",
    "old": "(old == null || old.AtLeast?.Contains(l.NeedId) == true)",
    "new": "tick >= 0"
-  },
-  {
-   "name": "they fear what they'd have noticed",
-   "file": "Hosting/Beliefs.cs",
-   "old": "Math.Max(1, hope.Delta) is var good",
-   "new": "hope.Delta is var good"
   },
   {
    "name": "what they couldn't notice speaks against it",
@@ -311,10 +293,46 @@
    "new": "var rule=actions[g.Rule.ActionId];\n                    if (start>tick"
   },
   {
-   "name": "with nothing left they forget what else it's good for",
+   "name": "fear keeps the starving from trying",
    "file": "Hosting/Beliefs.cs",
-   "old": "hopes.Where(h => h.Delta > 0 || NothingLeft(h))",
-   "new": "hopes.Where(NothingLeft)"
+   "old": "if (Array.Exists(effects, e => e.Delta < 0) &&",
+   "new": "if (tick < 0 && Array.Exists(effects, e => e.Delta < 0) &&"
+  },
+  {
+   "name": "what they couldn't notice is good for nothing",
+   "file": "Hosting/Beliefs.cs",
+   "old": "found.AtLeast!.Contains(e.NeedId)",
+   "new": "tick < 0"
+  },
+  {
+   "name": "they fear what they'd have noticed",
+   "file": "Hosting/Beliefs.cs",
+   "old": "Math.Max(1, e.Delta)",
+   "new": "e.Delta"
+  },
+  {
+   "name": "with nothing left they only try what's new",
+   "file": "Hosting/Beliefs.cs",
+   "old": "(found == null || found.AtLeast?.Contains(e.NeedId) == true)",
+   "new": "found == null"
+  },
+  {
+   "name": "with nothing left it doesn't matter what they know it costs",
+   "file": "Hosting/Beliefs.cs",
+   "old": " && (found == null || Array.TrueForAll(effects, e => Left(e) + e.Delta >= 0))",
+   "new": ""
+  },
+  {
+   "name": "with nothing left everything looks equally good",
+   "file": "Hosting/Beliefs.cs",
+   "old": "if (Score(actor, rule with { Effects = little }, tick, 0) > Score(actor, rule with { Effects = effects }, tick, 0)) effects = little;",
+   "new": "effects = little;"
+  },
+  {
+   "name": "with nothing left they expect as much of what looks bad",
+   "file": "Hosting/Beliefs.cs",
+   "old": "Select(e => e with { Delta = 1 })",
+   "new": "Select(e => e with { Delta = CouldHelp(e) ? 10 : 1 })"
   }
  ]
 }
