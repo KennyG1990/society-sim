@@ -85,13 +85,13 @@
   {
    "name": "bites again and again",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": " && last.Tick == tick && Array.Exists(actor.Levels, l => Level(l, tick) > 0 && Level(l, tick + option.Rule.Duration) == 0));",
+   "old": " && last.Tick == tick && Array.Exists(actor.Levels, l => Level(l, tick) > 0 && Level(l, tick + option.Rule.Duration) + option.Rule.Effects.Where(e => e.NeedId == l.NeedId).Sum(e => e.Delta) <= 0));",
    "new": " && last.Tick < 0);"
   },
   {
    "name": "only ever one bite",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": " && last.Tick == tick && Array.Exists(actor.Levels, l => Level(l, tick) > 0 && Level(l, tick + option.Rule.Duration) == 0));",
+   "old": " && last.Tick == tick && Array.Exists(actor.Levels, l => Level(l, tick) > 0 && Level(l, tick + option.Rule.Duration) + option.Rule.Effects.Where(e => e.NeedId == l.NeedId).Sum(e => e.Delta) <= 0));",
    "new": " && last.Tick == tick);"
   },
   {
@@ -123,6 +123,18 @@
    "file": "Hosting/LinkedAgreements.cs",
    "old": " && !(RightUseCount(a, r.RightId) >= r.MaxUses))",
    "new": ")"
+  },
+  {
+   "name": "two bites that undo each other",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " + option.Rule.Effects.Where(e => e.NeedId == l.NeedId).Sum(e => e.Delta) <= 0",
+   "new": " <= 0"
+  },
+  {
+   "name": "too late for bed because of a bite",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "bestSus == null || tick + bite.First.Rule.Duration + way.Distance + stay <= bestSus.WindowEnd",
+   "new": "true || bestSus == null"
   }
  ]
 }

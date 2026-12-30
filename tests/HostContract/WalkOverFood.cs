@@ -144,7 +144,6 @@ internal static class WalkOverFoodContract
         }
     }
 
-    // Farther bite (at p12, including bite=8) where baseline kept turning back at p11/p12 without ever reaching p12 or learning from turn-backs.
     /// <summary>People who miss a third thing that's nowhere, in 432 worlds: how many never take a bite, and for how long food and water are at 0.</summary>
     internal static void Grid() => ManyWorlds(1);
 
@@ -242,7 +241,7 @@ internal static class WalkOverFoodContract
         }
     }
 
-    // Same-need boundary control (guards HelpsOtherAtZero vs HelpsAtZero):
+    // Same-need boundary control (a bite doesn't count if the way is for the same need):
     // Standing at p0 (food=0, not already on a seek trip) with local bite (+20, distance 0) and distant feast (+100, distance 3),
     // both helping food: must walk to the distant better meal instead of taking the local small bite every time.
     private static void SameNeedBetterMealElsewhere()
@@ -347,14 +346,9 @@ internal static class WalkOverFoodContract
             $"Y-shape must break out to u6 (r=6 < way+1=12): plays={plays}, drinks={drinks}, maxBreaks={maxBreaks}");
     }
 
-    // Round 2 boundary controls (#650):
-    // 1) Turning back for storm shelter must NOT increment Vain.
-    // 2) Entering a sustained activity preserves Vain ONLY when another need at 0 (not covered by the activity) still has known viable relief.
-    // 3) Completing drink preserves Vain when food=0 still has a known 2-step enabling plan (earn -> buy).
-    // 4) Local food that NeverWorked does not preserve Vain across drink and is not retried via HelpsOtherAtZero.
+    // Turning back for shelter is no way in vain (#650).
     private static void TurningBackInDanger()
     {
-        // (1) Hazard turn-back preserves Vain without incrementing it.
         using (var storm = EngineSession.Connect(new(1, "stormvain", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])))
         {
             storm.DefineNeed(new("water", 100, 1, 1));
