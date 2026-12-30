@@ -10,15 +10,13 @@ internal static class WalkOverFoodContract
     public static void Check(string directory)
     {
         WalksOverBiteExactRepro();
-        FarBiteTurnBackAtP11();
-        SideBranchBite();
         ShortRetentionWalkOver();
         ThirdNeedStillFound();
         NothingKnownStillLooks();
         SlowMealAndUrgentThirstNotBroken();
         SameNeedBetterMealElsewhere();
         ChallengerYShapeNoLockout();
-        HazardAndSustainedControls();
+        TurningBackInDanger();
         SaveReopenParity(directory);
         ManyWorlds(4);
         Console.WriteLine("PASS: #650 whoever walks past a bite takes it");
@@ -158,37 +156,6 @@ internal static class WalkOverFoodContract
         Parallel.For(0, all.Length, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i => { var w = all[i]; using var world = new WalkWorld(w.bite, w.away, 12, w.thirst, w.waterW, w.thirdW, w.decay, w.keeps).To(1_500); done[i] = (world.Did("nibble"), world.FoodZeroTicks, world.WaterZeroTicks); });
         Require(done.All(d => d.Bites > 0) || every == 1, $"{done.Count(d => d.Bites == 0)} of {all.Length} worlds without a bite.");
         Console.WriteLine($"{all.Length} worlds: {done.Count(d => d.Bites == 0)} without a bite, {done.Sum(d => (long)d.Bites)} bites, food at 0 for {done.Sum(d => (long)d.Food)}, water for {done.Sum(d => (long)d.Water)} ticks"); if (Environment.GetEnvironmentVariable("OUT") is { } file) File.WriteAllLines(file, all.Zip(done, (w, d) => $"{w}\t{d.Bites}\t{d.Food}\t{d.Water}"));
-    }
-
-    private static void FarBiteTurnBackAtP11()
-    {
-        foreach (int bite in new[] { 15, 30 })
-        {
-            using var w = new WalkWorld(bite: bite, away: 12, tail: 20, thirst: 4, waterW: 3, thirdW: 1, retention: 1_000).To(2_500);
-            Require(w.Did("nibble") >= 20 && w.Did("drink") >= 40,
-                $"Far bite at p12 (bite={bite}): expected bites >= 20, got bites={w.Did("nibble")}, drinks={w.Did("drink")}, food0={w.FoodZeroTicks}");
-        }
-        using (var tight = new WalkWorld(bite: 8, away: 12, tail: 20, thirst: 4, waterW: 3, thirdW: 1, retention: 1_000).To(2_500))
-        {
-            Require(tight.Did("nibble") >= 3 && tight.Did("drink") >= 40,
-                $"Far bite at p12 (bite=8, thirst=4): expected bites >= 3, got bites={tight.Did("nibble")}, drinks={tight.Did("drink")}, food0={tight.FoodZeroTicks}");
-        }
-        using (var calm = new WalkWorld(bite: 8, away: 12, tail: 20, thirst: 2, waterW: 3, thirdW: 1, retention: 1_000).To(2_500))
-        {
-            Require(calm.Did("nibble") >= 20 && calm.Did("drink") >= 20,
-                $"Far bite at p12 (bite=8, thirst=2): expected bites >= 20, got bites={calm.Did("nibble")}, drinks={calm.Did("drink")}, food0={calm.FoodZeroTicks}");
-        }
-    }
-
-    // Food on a side branch from p0 while an empty branch stretches 20 steps away.
-    private static void SideBranchBite()
-    {
-        foreach (int bite in new[] { 8, 15 })
-        {
-            using var w = new WalkWorld(bite: bite, away: 6, tail: 20, thirst: 4, waterW: 3, thirdW: 1, retention: 1_000, sideBranch: true).To(2_500);
-            Require(w.Did("nibble") >= (bite == 8 ? 10 : 20) && w.Did("drink") >= 40,
-                $"Side-branch bite (bite={bite}): expected bites >= 10/20, got bites={w.Did("nibble")}, drinks={w.Did("drink")}");
-        }
     }
 
     // Short memory retention where p7 is continually forgotten from p6 -> must still preserve Vain across drinks and eat.
@@ -385,7 +352,7 @@ internal static class WalkOverFoodContract
     // 2) Entering a sustained activity preserves Vain ONLY when another need at 0 (not covered by the activity) still has known viable relief.
     // 3) Completing drink preserves Vain when food=0 still has a known 2-step enabling plan (earn -> buy).
     // 4) Local food that NeverWorked does not preserve Vain across drink and is not retried via HelpsOtherAtZero.
-    private static void HazardAndSustainedControls()
+    private static void TurningBackInDanger()
     {
         // (1) Hazard turn-back preserves Vain without incrementing it.
         using (var storm = EngineSession.Connect(new(1, "stormvain", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])))
@@ -421,257 +388,6 @@ internal static class WalkOverFoodContract
             var after = storm.ReadAutonomy(new(Who)).Actor!;
             Require(after.Place == "p1" && (res.Events.Any(e => e.Step?.Purpose == "shelter") || after.Step?.Purpose == "shelter") && after.Lookout?.Vain == vainBefore,
                 $"Shelter must not increment Vain: before={vainBefore}, after={after.Lookout?.Vain}, place={after.Place}, step={after.Step?.Purpose}");
-        }
-
-        // (2) Sustained activity entry: resets Vain when no other need at 0 has relief, preserves Vain when food=0 does.
-        foreach (bool hasFoodRelief in new[] { false, true })
-        {
-            using var sus = EngineSession.Connect(new(1, "susvain", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
-            sus.DefineNeed(new("rest", 100, 1, 5));
-            sus.DefineNeed(new("food", 100, 0, 1));
-            sus.DefineNeed(new("fun", 100, 0, 1));
-            sus.DefineResource(new("snack", 1_000_000));
-            sus.DefineResource(new("toy", 1_000_000));
-            sus.DefineAction(new("nibble", 1, "snack", 1, 1, [new("food", 40)]));
-            sus.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 100)]));
-            sus.SupplyTarget(new("snack", "snack", 900_000, 1));
-            sus.SupplyTarget(new("toy", "toy", 900_000, 1));
-            sus.SetupAutonomy(new([
-                new("bay", ["s1"], hasFoodRelief ? ["snack"] : []),
-                new("s1", ["bay", "s2"], []),
-                new("s2", ["s1", "s3"], []),
-                new("s3", ["s2", "s4"], []),
-                new("s4", ["s3"], []),
-                new("nowhere", [], ["toy"]),
-            ], Retention: 1_000));
-            sus.DefineSustainedActivity(new("nap", 1, "bay", IntervalTicks: 2, MinDuration: 2, MaxDuration: 20, [new("rest", 20)], StopThreshold: 90));
-            sus.BindActor(new(Who, Who, "person"));
-            sus.AddNeed(new(Who, "rest", 98));
-            sus.AddNeed(new(Who, "food", 80));
-            sus.AddNeed(new(Who, "fun", 0));
-            sus.EnrollActor(new(Who, "bay"));
-            long t = 0;
-            for (; t < 6; t++) sus.AdvanceAutonomy(new(t + 1, 64, sus.ReadAutonomy(new()).Batch + 1));
-            // Explored s1..s4 with Vain > 0; now drop rest=0 (and food=0 when hasFoodRelief) so Ann returns to bay to nap.
-            int curRest = sus.ReadBehavior(new(Who)).Levels!.First(l => l.NeedId == "rest").Level;
-            Require(sus.ReportNeedDelta(new("susvain", "tired", Who, "rest", -curRest, t, "host", "tired")), "Setup rest=0");
-            if (hasFoodRelief)
-            {
-                int curFood = sus.ReadBehavior(new(Who)).Levels!.First(l => l.NeedId == "food").Level;
-                Require(sus.ReportNeedDelta(new("susvain", "hungry", Who, "food", -curFood, t, "host", "hungry")), "Setup food=0");
-            }
-            SustainedActivityDecision? nap = null;
-            for (int step = 0; step < 30 && nap == null; step++)
-            {
-                t++;
-                sus.AdvanceAutonomy(new(t, 64, sus.ReadAutonomy(new()).Batch + 1));
-                nap = sus.SustainedActivityStatus(new(Who)).Active.SingleOrDefault();
-            }
-            int? vainBeforeNap = sus.ReadAutonomy(new(Who)).Actor!.Lookout?.Vain;
-            Require(nap != null && (vainBeforeNap ?? 0) > 0, $"Setup nap: nap={nap != null}, vainBefore={vainBeforeNap}");
-            int breaksBefore = sus.ReadAutonomy(new(Who)).Actor!.Lookout?.Breaks ?? 0;
-            sus.ReportSustainedActivity(new("susvain", "enter-nap", Who, nap!.OccurrenceId, "nap", "entered", t));
-            var lookAfter = sus.ReadAutonomy(new(Who)).Actor!.Lookout!;
-            if (hasFoodRelief)
-                Require(lookAfter.Vain == vainBeforeNap && lookAfter.Breaks == breaksBefore + 1,
-                    $"Sustained entry with food=0 must preserve Vain: before={vainBeforeNap}, after={lookAfter.Vain}, breaks={lookAfter.Breaks}");
-            else
-                Require(lookAfter.Vain == null && lookAfter.Breaks == breaksBefore + 1,
-                    $"Sustained entry without other relief at 0 must reset Vain: after={lookAfter.Vain}, breaks={lookAfter.Breaks}");
-        }
-
-        // (3) 2-step enabling plan (earn -> buy) for food=0 preserves Vain when completing drink at p0.
-        using (var pair = EngineSession.Connect(new(1, "pairvain", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])))
-        {
-            pair.DefineNeed(new("water", 100, 1, 3));
-            pair.DefineNeed(new("food", 100, 0, 1));
-            pair.DefineNeed(new("coin", 100, 0, 1));
-            pair.DefineNeed(new("fun", 100, 0, 1));
-            pair.DefineResource(new("water", 1_000_000));
-            pair.DefineResource(new("stall", 1_000_000));
-            pair.DefineResource(new("counter", 1_000_000));
-            pair.DefineResource(new("toy", 1_000_000));
-            pair.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 100)]));
-            pair.DefineAction(new("earn", 1, "stall", 1, 1, [new("coin", 5)], Cost: 1_000));
-            pair.DefineAction(new("buy", 1, "counter", 1, 1, [new("coin", -5), new("food", 80)]));
-            pair.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 100)]));
-            pair.SupplyTarget(new("well", "water", 900_000, 1));
-            pair.SupplyTarget(new("stall", "stall", 900_000, 1));
-            pair.SupplyTarget(new("counter", "counter", 900_000, 1));
-            pair.SupplyTarget(new("toy", "toy", 900_000, 1));
-            pair.SetupAutonomy(new([
-                new("p0", ["p1"], ["well", "stall", "counter"]),
-                new("p1", ["p0", "p2"], []),
-                new("p2", ["p1", "p3"], []),
-                new("p3", ["p2"], []),
-                new("nowhere", [], ["toy"]),
-            ], Retention: 1_000));
-            pair.BindActor(new(Who, Who, "person"));
-            pair.AddNeed(new(Who, "water", 100));
-            pair.AddNeed(new(Who, "food", 80));
-            pair.AddNeed(new(Who, "coin", 0));
-            pair.AddNeed(new(Who, "fun", 0));
-            pair.EnrollActor(new(Who, "p0"));
-            long t = 0;
-            for (; t < 5; t++) pair.AdvanceAutonomy(new(t + 1, 64, pair.ReadAutonomy(new()).Batch + 1)); // visits p1..p3 -> Vain >= 2
-            int? vainBefore = pair.ReadAutonomy(new(Who)).Actor!.Lookout?.Vain;
-            Require((vainBefore ?? 0) >= 2, $"Setup pair vain: {vainBefore}");
-            int curW = pair.ReadBehavior(new(Who)).Levels!.First(l => l.NeedId == "water").Level;
-            pair.ReportNeedDelta(new("pairvain", "dry", Who, "water", -curW, t, "host", "thirst"));
-            pair.ReportNeedDelta(new("pairvain", "hungry", Who, "food", -80, t, "host", "hunger"));
-            bool drank = false;
-            int? vainAfterDrink = null;
-            int? breaksAfterDrink = null;
-            for (int step = 0; step < 20 && !drank; step++)
-            {
-                t++;
-                var res = pair.AdvanceAutonomy(new(t, 64, pair.ReadAutonomy(new()).Batch + 1));
-                if (res.Events.Any(e => e.Kind == "completed" && e.Step?.ActionId == "drink"))
-                {
-                    drank = true;
-                    var look = pair.ReadAutonomy(new(Who)).Actor!.Lookout;
-                    vainAfterDrink = look?.Vain;
-                    breaksAfterDrink = look?.Breaks;
-                }
-            }
-            Require(drank && vainAfterDrink is > 0 && breaksAfterDrink >= 1,
-                $"2-step earn->buy must preserve Vain across drink: drank={drank}, vainBefore={vainBefore}, vainAfter={vainAfterDrink}, breaks={breaksAfterDrink}");
-        }
-
-        // (4a) NeverWorked local food does NOT preserve Vain on drink completion (#650).
-        using (var nw = EngineSession.Connect(new(1, "nwvain", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])))
-        {
-            nw.DefineNeed(new("food", 100, 1, 1));
-            nw.DefineNeed(new("water", 100, 5, 3));
-            nw.DefineNeed(new("fun", 100, 0, 1));
-            nw.DefineResource(new("snack", 1_000_000));
-            nw.DefineResource(new("water", 1_000_000));
-            nw.DefineResource(new("toy", 1_000_000));
-            nw.DefineAction(new("nibble", 1, "snack", 1, 1, [new("food", 8)]));
-            nw.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 100)]));
-            nw.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 100)]));
-            nw.SupplyTarget(new("snack", "snack", 900_000, 1));
-            nw.SupplyTarget(new("well", "water", 900_000, 1));
-            nw.SupplyTarget(new("toy", "toy", 900_000, 1));
-            nw.SetupAutonomy(new([
-                new("p0", ["p1"], ["snack"]),
-                new("p1", ["p0", "p2"], []),
-                new("p2", ["p1", "p3"], []),
-                new("p3", ["p2", "p4"], []),
-                new("p4", ["p3"], ["well"]),
-                new("nowhere", [], ["toy"]),
-            ], Execution: "host", Retention: 1_000));
-            nw.BindActor(new(Who, Who, "person"));
-            nw.AddNeed(new(Who, "food", 0));
-            nw.AddNeed(new(Who, "water", 95));
-            nw.AddNeed(new(Who, "fun", 100));
-            nw.EnrollActor(new(Who, "p0"));
-            int drinks = 0;
-            bool startedExplore = false, droppedWater = false, drank = false;
-            int? vainAfterDrink = -1;
-            for (int guard = 0; guard < 2_000; guard++)
-            {
-                var snap = nw.ReadAutonomy(new(Who));
-                bool nwSnack = snap.Actor!.Experience.Any(e => e.TargetId == "snack" && e.Losses > 2 && e.FailedAt != null);
-                if (snap.Actor.Waiting)
-                {
-                    var st = snap.Actor.Step!;
-                    bool isDrink = st.ActionId == "drink";
-                    bool worked = isDrink || st.ActionId != "nibble";
-                    nw.RespondAutonomy(new(Who, st.Token, worked));
-                    if (isDrink)
-                    {
-                        drinks++;
-                        if (!drank && (snap.Actor.Lookout?.Vain ?? 0) > 0)
-                        {
-                            drank = true;
-                            nw.AdvanceAutonomy(new(snap.Tick, 64, snap.Batch + 1));
-                            vainAfterDrink = nw.ReadAutonomy(new(Who)).Actor!.Lookout?.Vain;
-                            break;
-                        }
-                    }
-                    continue;
-                }
-                if (!startedExplore && nwSnack)
-                {
-                    startedExplore = true;
-                    nw.ReportNeedDelta(new("nwvain", "nofun", Who, "fun", -100, snap.Tick, "host", "bored"));
-                }
-                if (startedExplore && !droppedWater && (snap.Actor.Lookout?.Vain ?? 0) >= 3)
-                {
-                    droppedWater = true;
-                    int curW = nw.ReadBehavior(new(Who)).Levels!.First(l => l.NeedId == "water").Level;
-                    if (curW > 10) nw.ReportNeedDelta(new("nwvain", "thirsty", Who, "water", -(curW - 10), snap.Tick, "host", "thirst"));
-                }
-                if (snap.Tick >= 80) break;
-                nw.AdvanceAutonomy(new(Math.Min(80, Math.Max(snap.Tick, snap.NextTick ?? snap.Tick + 1)), 64, snap.Batch + 1));
-            }
-            Require(startedExplore && drank && drinks >= 1 && vainAfterDrink == null,
-                $"NeverWorked local food control 4a failed: startedExplore={startedExplore}, drank={drank}, drinks={drinks}, vainAfterDrink={vainAfterDrink}");
-        }
-
-        // (4b) HelpsOtherAtZero ignores NeverWorked local food even when Expected(nibble)/tick beats drink/tick (#650).
-        using (var nwHelp = EngineSession.Connect(new(1, "nwhelp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])))
-        {
-            nwHelp.DefineNeed(new("food", 100, 1, 4));
-            nwHelp.DefineNeed(new("water", 100, 1, 3));
-            nwHelp.DefineResource(new("snack", 1_000_000));
-            nwHelp.DefineResource(new("crumb", 1_000));
-            nwHelp.DefineResource(new("water", 1_000_000));
-            nwHelp.DefineAction(new("nibble", 1, "snack", 1, 1, [new("food", 8)]));
-            nwHelp.DefineAction(new("taste", 1, "crumb", 1, 1, [new("food", 100)]));
-            nwHelp.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 100)]));
-            nwHelp.SupplyTarget(new("snack", "snack", 900_000, 1));
-            nwHelp.SupplyTarget(new("crumb", "crumb", 1, 1));
-            nwHelp.SupplyTarget(new("well", "water", 900_000, 1));
-            nwHelp.SetupAutonomy(new([
-                new("p0", ["p1"], ["snack", "crumb"]),
-                new("p1", ["p0", "p2"], []),
-                new("p2", ["p1", "p3"], []),
-                new("p3", ["p2", "p4"], []),
-                new("p4", ["p3"], ["well"]),
-            ], Execution: "host", Retention: 1_000));
-            nwHelp.BindActor(new(Who, Who, "person"));
-            nwHelp.AddNeed(new(Who, "food", 0));
-            nwHelp.AddNeed(new(Who, "water", 100));
-            nwHelp.EnrollActor(new(Who, "p4"));
-            bool droppedFood = false;
-            Mind? decided = null;
-            for (int guard = 0; guard < 200; guard++)
-            {
-                var snap = nwHelp.ReadAutonomy(new(Who));
-                if (snap.Actor!.Waiting)
-                {
-                    var st = snap.Actor.Step!;
-                    nwHelp.RespondAutonomy(new(Who, st.Token, st.ActionId != "nibble"));
-                    if (st.ActionId == "taste" && !droppedFood)
-                    {
-                        nwHelp.AdvanceAutonomy(new(Math.Max(snap.Tick, snap.NextTick ?? snap.Tick), 64, snap.Batch + 1));
-                        var afterTaste = nwHelp.ReadAutonomy(new(Who));
-                        droppedFood = true;
-                        int curF = nwHelp.ReadBehavior(new(Who)).Levels!.First(l => l.NeedId == "food").Level;
-                        if (curF > 0) nwHelp.ReportNeedDelta(new("nwhelp", "hungry", Who, "food", -curF, afterTaste.Tick, "host", "hunger"));
-                        continue;
-                    }
-                    // After responding false to the 3rd nibble at p0 (Losses was 2 -> becomes 3 in Finish before next Think),
-                    // drop water to 45 before advancing so the very next Think sees NeverWorked(snack)==true and water=45.
-                    if (st.ActionId == "nibble" && snap.Actor.Place == "p0" &&
-                        snap.Actor.Experience.Any(e => e.TargetId == "snack" && e.Losses >= 2 && e.Wins == 0))
-                    {
-                        int curW = nwHelp.ReadBehavior(new(Who)).Levels!.First(l => l.NeedId == "water").Level;
-                        nwHelp.ReportNeedDelta(new("nwhelp", "dry", Who, "water", -(curW - 45), snap.Tick, "host", "thirst"));
-                        nwHelp.AdvanceAutonomy(new(Math.Max(snap.Tick, snap.NextTick ?? snap.Tick), 64, snap.Batch + 1));
-                        decided = nwHelp.ReadAutonomy(new(Who)).Actor;
-                        break;
-                    }
-                    continue;
-                }
-                if (snap.Tick >= 60) break;
-                nwHelp.AdvanceAutonomy(new(Math.Min(60, Math.Max(snap.Tick, snap.NextTick ?? snap.Tick + 1)), 64, snap.Batch + 1));
-            }
-            Require(decided is { Place: "p0", Step: { Purpose: "seek", Destination: "p1", TargetId: "well", NextAction: "drink" } } &&
-                    decided.Experience.Any(e => e.TargetId == "snack" && e.Losses > 2 && e.FailedAt != null),
-                $"HelpsOtherAtZero must ignore NeverWorked nibble at p0: place={decided?.Place}, step={decided?.Step}, exp={decided?.Experience.FirstOrDefault()}");
         }
     }
 

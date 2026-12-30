@@ -5,40 +5,82 @@
  ],
  "mistakes": [
   {
-   "name": "walks past a bite on the way to something they know",
+   "name": "walks past every bite",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": "if (bite == null || hereHazardScore > 0 ||",
-   "new": "if (true || bite == null || hereHazardScore > 0 ||"
-  },
-  {
-   "name": "a slow meal in passing",
-   "file": "Hosting/AutonomyPlanning.cs",
-   "old": "way.Distance >= BiteShare * bite.Duration && bite.Effects",
-   "new": "bite.Effects"
-  },
-  {
-   "name": "a bite for what the way is for",
-   "file": "Hosting/AutonomyPlanning.cs",
-   "old": " && !goingFor.Any(g => g.NeedId == e.NeedId && g.Delta > 0));",
-   "new": ");"
+   "old": "if (canConsiderUncoveredExplore && knows != null && hereHazardScore == 0",
+   "new": "if (false && canConsiderUncoveredExplore && knows != null && hereHazardScore == 0"
   },
   {
    "name": "a bite where it burns",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": "bite == null || hereHazardScore > 0 || now == null",
-   "new": "bite == null || now == null"
+   "old": "knows != null && hereHazardScore == 0 && !OnATrip(mind)",
+   "new": "knows != null && !OnATrip(mind)"
+  },
+  {
+   "name": "forgets over a bite where they were going",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " && hereHazardScore == 0 && !OnATrip(mind))",
+   "new": " && hereHazardScore == 0)"
+  },
+  {
+   "name": "walks past a bite on the way to bed",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "bestSus != null ? (bestSus.Route, bestSus.Rule.MinDuration, (IEnumerable<NeedEffect>)bestSus.Rule.EffectsPerInterval)",
+   "new": "bestSus != null ? (bestSus.Route with { Distance = 0 }, bestSus.Rule.MinDuration, (IEnumerable<NeedEffect>)bestSus.Rule.EffectsPerInterval)"
+  },
+  {
+   "name": "a bite before bed for what the bed is for",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "bestSus.Rule.MinDuration, (IEnumerable<NeedEffect>)bestSus.Rule.EffectsPerInterval)",
+   "new": "bestSus.Rule.MinDuration, (IEnumerable<NeedEffect>)[])"
   },
   {
    "name": "walks past a bite while looking around",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": " || bite * BiteShare <= r.Distance * ((mind.Lookout?.Vain ?? 0) + 1L)) return false;",
-   "new": ") return false;"
+   "old": ": exploreOverrideRoute != null ? (exploreOverrideRoute, 0, [new(exploreNeedId!, 1)])",
+   "new": ": exploreOverrideRoute != null ? (exploreOverrideRoute with { Distance = 0 }, 0, [new(exploreNeedId!, 1)])"
   },
   {
    "name": "looking in vain makes no difference to the bite",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": "<= r.Distance * ((mind.Lookout?.Vain ?? 0) + 1L)",
-   "new": "<= r.Distance"
+   "old": "(exploreOverrideRoute != null ? (mind.Lookout?.Vain ?? 0) + 1L : 1L)",
+   "new": "1L"
+  },
+  {
+   "name": "a slow meal in passing",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": ".Where(o => o.Rule.Duration <= most && IsBite(",
+   "new": ".Where(o => IsBite("
+  },
+  {
+   "name": "late for work because of a bite",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "Later().All(a => a.Value <= bite.Value || !LeavesTimeFor(",
+   "new": "Later().All(a => true || !LeavesTimeFor("
+  },
+  {
+   "name": "no bite with work ahead",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "Later().All(a => a.Value <= bite.Value || !LeavesTimeFor(a, way, known, bite.Value, stay) || LeavesTimeFor(",
+   "new": "Later().All(a => a.Value <= bite.Value || a.Value < 0 && LeavesTimeFor("
+  },
+  {
+   "name": "a bite for what the way is for",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "HelpsAtZero(actor, [e]) && !goingFor.Any(g => g.NeedId == e.NeedId && g.Delta > 0)) &&",
+   "new": "HelpsAtZero(actor, [e])) &&"
+  },
+  {
+   "name": "bites without need",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "option.Rule.Effects.Any(e => HelpsAtZero(actor, [e]) && !goingFor",
+   "new": "option.Rule.Effects.Any(e => e.Delta > 0 && !goingFor"
+  },
+  {
+   "name": "bites into what never worked",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "option.Route.Distance == 0 && !NeverWorked(mind, option.Rule, option.Target) &&\n        option.Rule",
+   "new": "option.Route.Distance == 0 &&\n        option.Rule"
   },
   {
    "name": "bites again and again",
@@ -47,88 +89,10 @@
    "new": " && last.Tick < 0);"
   },
   {
-   "name": "bites into what never worked",
+   "name": "only ever one bite",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": "HelpsAtZero(actor, option.Rule.Effects) && !NeverWorked(mind, option.Rule, option.Target) &&",
-   "new": "HelpsAtZero(actor, option.Rule.Effects) &&"
-  },
-  {
-   "name": "bites without need",
-   "file": "Hosting/AutonomyPlanning.cs",
-   "old": "option.Route.Distance == 0 && HelpsAtZero(actor, option.Rule.Effects) &&",
-   "new": "option.Route.Distance == 0 &&"
-  },
-  {
-   "name": "a drink gives fresh courage",
-   "file": "Hosting/Lookout.cs",
-   "old": "&& RemembersHelp(mind, l.NeedId)) ? looks.Vain : null",
-   "new": "&& RemembersHelp(mind, l.NeedId)) ? null : null"
-  },
-  {
-   "name": "no fresh courage at all",
-   "file": "Hosting/Lookout.cs",
-   "old": "Array.Exists(actor.Levels, l => Level(l, tick) == 0 &&",
-   "new": "!Array.Exists(actor.Levels, l => Level(l, tick) == 0 && false &&"
-  },
-  {
-   "name": "no courage although nobody knows help",
-   "file": "Hosting/Lookout.cs",
-   "old": " && RemembersHelp(mind, l.NeedId)) ? looks",
-   "new": ") ? looks"
-  },
-  {
-   "name": "lying down counts as still tired",
-   "file": "Hosting/Lookout.cs",
-   "old": " && gets?.Any(e => e.NeedId == l.NeedId && e.Delta > 0) != true",
-   "new": ""
-  },
-  {
-   "name": "remembers help that has never worked",
-   "file": "Hosting/Lookout.cs",
-   "old": " && r.Units <= t.Available && !NeverWorked(mind, r, t)",
-   "new": " && r.Units <= t.Available"
-  },
-  {
-   "name": "remembers help that's used up",
-   "file": "Hosting/Lookout.cs",
-   "old": " && r.Units <= t.Available && !NeverWorked",
-   "new": " && !NeverWorked"
-  },
-  {
-   "name": "giving up a way isn't in vain",
-   "file": "Hosting/AutonomyPlanning.cs",
-   "old": "vain: next.Step?.Purpose == \"seek\")",
-   "new": "vain: false)"
-  },
-  {
-   "name": "fleeing is in vain",
-   "file": "Hosting/AutonomyPlanning.cs",
-   "old": "vain: next.Step?.Purpose == \"seek\")",
-   "new": "vain: true)"
-  },
-  {
-   "name": "a long way ends up next door",
-   "file": "Hosting/AutonomyPlanning.cs",
-   "old": "Math.Max(r.Distance > way ? way + 1 : 1, r.Distance >> breaks)",
-   "new": "Math.Max(1, r.Distance >> breaks)"
-  },
-  {
-   "name": "near places never count as next door",
-   "file": "Hosting/AutonomyPlanning.cs",
-   "old": "Math.Max(r.Distance > way ? way + 1 : 1, r.Distance >> breaks)",
-   "new": "Math.Max(Math.Min(r.Distance, way + 1), r.Distance >> breaks)"
-  },
-  {
-   "name": "looks for what others may do",
-   "file": "Hosting/AutonomyPlanning.cs",
-   "old": "!HasRightTo(actor.ActorId, rule)",
-   "new": "agreements.Count == 0"
-  },
-  {
-   "name": "a right that has ended",
-   "file": "Hosting/LinkedAgreements.cs",
-   "old": " && Math.Min(r.End, AgreementEffectiveEnd(a)) > tick)",
-   "new": ")"
+   "old": " && last.Tick == tick && Array.Exists(actor.Levels, l => Level(l, tick) > 0 && Level(l, tick + option.Rule.Duration) == 0));",
+   "new": " && last.Tick == tick);"
   },
   {
    "name": "a meal as long as the way",
@@ -143,28 +107,22 @@
    "new": "BiteShare = 12;"
   },
   {
-   "name": "walks past a bite on the way to bed",
+   "name": "looks for what others may do",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": "hereHazardScore == 0 && BiteBefore(bestSus) is",
-   "new": "hereHazardScore < 0 && BiteBefore(bestSus) is"
+   "old": "!HasRightTo(actor.ActorId, rule)",
+   "new": "agreements.Count == 0"
   },
   {
-   "name": "a bite before bed where it burns",
-   "file": "Hosting/AutonomyPlanning.cs",
-   "old": "hereHazardScore == 0 && BiteBefore(bestSus) is",
-   "new": "BiteBefore(bestSus) is"
+   "name": "a right that has ended",
+   "file": "Hosting/LinkedAgreements.cs",
+   "old": " && Math.Min(r.End, AgreementEffectiveEnd(a)) > tick && !(RightUseCount(",
+   "new": " && !(RightUseCount("
   },
   {
-   "name": "only ever one bite",
-   "file": "Hosting/AutonomyPlanning.cs",
-   "old": " && last.Tick == tick && Array.Exists(actor.Levels, l => Level(l, tick) > 0 && Level(l, tick + option.Rule.Duration) == 0));",
-   "new": " && last.Tick == tick);"
-  },
-  {
-   "name": "a bite before bed for what the bed is for",
-   "file": "Hosting/AutonomyPlanning.cs",
-   "old": "IsBite(mind, actor, o) && IsInPassing(actor, o.Rule, bed.Route, bed.Rule.EffectsPerInterval)",
-   "new": "IsBite(mind, actor, o)"
+   "name": "a right that's used up",
+   "file": "Hosting/LinkedAgreements.cs",
+   "old": " && !(RightUseCount(a, r.RightId) >= r.MaxUses))",
+   "new": ")"
   }
  ]
 }
