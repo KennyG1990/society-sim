@@ -61,8 +61,8 @@ internal abstract class AfterTheStory : StoryRule
         var work = step.Work is { } w ? new WorkProof(w.OrderId, w.SubjectId, w.Quantity, w.Output, mind.Place, "guild") : null;
         LifeEvent? Say(bool worked) => StoryGame.Peek(() => session == null ? later.RespondAutonomy(new(who, step.Token, worked) { Work = worked ? work : null })
             : later.RespondExecution(new(session, who, mind.Owner?.Revision ?? 0, step.Token, worked) { Work = worked ? work : null }));
-        // It can no longer work if the place is gone, for example. Then the game says so.
-        return Say(true) ?? (step.DueTick <= later.ReadAutonomy(new()).Tick ? Say(false) : null);
+        // It can no longer work if the place is gone, for example. Then the game says so. Bringing back something borrowed takes a receipt, which nobody writes here, so that stays open.
+        return Say(true) ?? (step.Purpose != "returnAsset" && step.DueTick <= later.ReadAutonomy(new()).Tick ? Say(false) : null);
     }
 
     /// <summary>No danger is left.</summary>
