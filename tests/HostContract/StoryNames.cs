@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 using SocietySim.Hosting;
 
 /// <summary>
-/// With other names in the same order, the same things happen. The other names are full of characters that somebody might use to join or split names.
+/// With other names in the same order, the same things happen, as long as everybody weighs things alike. If people have an eye of their own, somebody with another name is another person. The other names are full of characters that somebody might use to join or split names.
 /// </summary>
 internal sealed partial class NamesDontMatter : StoryRule
 {
@@ -18,6 +18,7 @@ internal sealed partial class NamesDontMatter : StoryRule
 
     internal override void Begin(HostManifest manifest)
     {
+        if (manifest.Enable.Contains("behavior") && manifest.Judgment != "exact") return;
         instead = manifest.Enable.Contains("retrieval") || manifest.Enable.Contains("deliberation") ? Others : Marks;
         twin = new(manifest with { World = Renamed(manifest.World) });
     }
