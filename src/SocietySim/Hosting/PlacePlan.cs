@@ -83,22 +83,36 @@ internal sealed partial class Behavior
     {
         var given = options.Select(Checked).ToArray();
         Require(given.Select(s => s.Id).Distinct(StringComparer.Ordinal).Count() == given.Length, "Each spot needs its own ID.");
-        var known = given.ToDictionary(s => s.Id, s => (s.Relations ?? []).ToDictionary(r => (r.Relation, r.Other, r.Incoming), r => r.Value), StringComparer.Ordinal);
-        foreach (var spot in given)
+        var names = given.Select((s, i) => (s.Id, i)).ToDictionary(s => s.Id, s => s.i, StringComparer.Ordinal);
+        var called = new Dictionary<string, int>(StringComparer.Ordinal);
+        // From which spot to which, what it is, how much, and whether each of the two has said so.
+        var told = new Dictionary<(int From, int To, int Relation), (int Value, bool There, bool Back)>();
+        foreach (var (spot, s) in given.Select((spot, s) => (spot, s)))
             foreach (var r in spot.Relations ?? [])
-                if (known.TryGetValue(r.Other, out var there))
-                {
-                    var mirrored = (r.Relation, spot.Id, r.Incoming == true ? null : (bool?)true);
-                    if (!there.TryAdd(mirrored, r.Value)) Require(there[mirrored] == r.Value, $"'{spot.Id}' and '{r.Other}' say something different about '{r.Relation}'.");
-                }
-        return [.. given.Select(s => s with { Relations = [.. known[s.Id].Select(r => new SiteRelation(r.Key.Relation, r.Key.Other, r.Value) { Incoming = r.Key.Incoming })] })];
+            {
+                if (!names.TryGetValue(r.Other, out int o)) continue;
+                if (!called.TryGetValue(r.Relation, out int id)) called.Add(r.Relation, id = called.Count);
+                bool back = r.Incoming == true;
+                var key = back ? (o, s, id) : (s, o, id);
+                bool twice = told.TryGetValue(key, out var before);
+                Require(!twice || before.Value == r.Value, $"'{spot.Id}' and '{r.Other}' say something different about '{r.Relation}'.");
+                told[key] = (r.Value, before.There || !back, before.Back || back);
+            }
+        var all = given.Select(s => new List<SiteRelation>(s.Relations ?? [])).ToArray();
+        string[] relations = [.. called.Keys];
+        foreach (var ((from, to, id), (value, there, back)) in told)
+        {
+            if (!there) all[from].Add(new(relations[id], given[to].Id, value));
+            if (!back) all[to].Add(new(relations[id], given[from].Id, value) { Incoming = true });
+        }
+        return [.. given.Select((s, i) => s with { Relations = all[i] })];
     }
 
     /// <summary>Puts one thing after the other where it fits best, and then moves and swaps them as long as the whole gets better.</summary>
     /// <remarks>What's equally good goes by the order in the question, never by a name.</remarks>
     private sealed class Layout
     {
-        private const int MaxRounds = 24;
+        private const int MaxRounds = 24, MaxWishes = 3, Never = 1_000_000;
         // So that a sum of everything can't overflow. No sensible rubric gets there.
         private const long Most = 1_000_000_000_000_000;
 
@@ -110,10 +124,57 @@ internal sealed partial class Behavior
             internal bool[] Counts { get; init; } = [];
             /// <summary>For a relation: from each spot to each other one.</summary>
             internal int[]? Values { get; init; }
+            /// <summary>The same numbers, to each spot from each other one.</summary>
+            internal int[]? Around { get; init; }
             /// <summary>What the spots are by themselves, whatever gets built there.</summary>
             internal (int Value, int Other)[] Base { get; init; } = [];
+            // For each spot the best value there is around it and the second best, and whose they are. So it takes little to put something somewhere and to take it away again.
+            internal int[] First { get; private set; } = [];
+            private int[] firstBy = [], second = [], secondBy = [];
+            private const int Nobody = -2, Land = -1;
+
+            internal void Start()
+            {
+                First = [.. Base.Select(b => b.Value)];
+                firstBy = [.. Base.Select(_ => Land)];
+                second = [.. Base.Select(_ => None)];
+                secondBy = [.. Base.Select(_ => Nobody)];
+            }
+
+            internal void Come(int thing, int at, ReadOnlySpan<int> row)
+            {
+                for (int s = 0; s < First.Length; s++) if (s != at) Add(s, thing, row[s]);
+            }
+
+            private void Add(int s, int thing, int value)
+            {
+                if (Better(value, First[s])) (First[s], firstBy[s], second[s], secondBy[s]) = (value, thing, First[s], firstBy[s]);
+                else if (Better(value, second[s])) (second[s], secondBy[s]) = (value, thing);
+            }
+
+            /// <summary>Forgets a thing. The spots that need to hear from all the others again come back.</summary>
+            internal ReadOnlySpan<int> Go(int thing, int[] room)
+            {
+                int many = 0;
+                for (int s = 0; s < First.Length; s++)
+                {
+                    if (firstBy[s] != thing && secondBy[s] != thing) continue;
+                    (First[s], firstBy[s], second[s], secondBy[s]) = (Base[s].Value, Land, None, Nobody);
+                    room[many++] = s;
+                }
+                return room.AsSpan(0, many);
+            }
+
+            internal int? Without(int spot, int a, int b) => firstBy[spot] != a && firstBy[spot] != b ? First[spot] : secondBy[spot] != a && secondBy[spot] != b ? second[spot] : null;
+
+            internal void Again(ReadOnlySpan<int> spots, int thing, int at, ReadOnlySpan<int> row)
+            {
+                foreach (int s in spots) if (s != at) Add(s, thing, row[s]);
+            }
+
             internal int None => Way ? MaxWay : 0;
             internal bool Better(int a, int b) => Way ? a < b : a > b;
+            internal bool Limits => Min > 0 || Max < (Way ? MaxWay : MaxRelation);
             internal int Broken(int value) => value < Min || value > Max ? 1 : 0;
         }
 
@@ -129,24 +190,27 @@ internal sealed partial class Behavior
         private readonly string[] who;
         private readonly long tick;
         private readonly Rule[][] rules;
+        // Every line of any rubric that counts things of this kind.
+        private readonly Rule[][] about;
         private readonly bool[][] fits;
         private readonly long[][] own;
         private readonly List<PlaceReason>[][][] parts;
         private readonly int[][] blocks;
         private readonly (int Other, int Ticks)[][] ways;
-        private readonly int[]?[] far;
+        private readonly int[]?[] far, wishes;
 
         // What stands there already comes first in these lists.
         private readonly List<int> kinds = [], at = [];
         private readonly List<bool> later = [];
-        private readonly int[] holds, blocked;
+        private readonly int[] holds, blocked, room, broken;
+        private readonly long[] score;
         private int standing;
 
         internal Layout(Behavior world, string[] who, Social? society, PlanThing[] things, Candidate[] spots, Dictionary<string, int> names, string[]?[] blocks)
         {
             (this.who, this.things, this.spots, tick) = (who, things, spots, world.tick);
             int n = spots.Length;
-            (holds, blocked, far) = ([.. Enumerable.Repeat(-1, n)], new int[n], new int[n][]);
+            (holds, blocked, room, broken, score, far, wishes) = ([.. Enumerable.Repeat(-1, n)], new int[n], new int[n], new int[n], new long[n], new int[n][], new int[things.Length][]);
             var overlap = spots.Select(_ => new SortedSet<int>()).ToArray();
             for (int s = 0; s < n; s++)
                 foreach (string other in blocks[s] ?? [])
@@ -203,9 +267,12 @@ internal sealed partial class Behavior
                 }
                 bool[] Counts(string? kind) => [.. called.Select(c => kind == null || c.Contains(kind, StringComparer.Ordinal))];
                 rules[k] = [.. open.Select(r => Weighed(world, new(r.Incoming == true ? "relationFrom" : "relationTo", r.Relation, false, r.Min ?? 0, r.Max ?? MaxRelation)
-                    { Counts = Counts(r.Kind), Values = Matrix(r.Relation, r.Incoming == true), Base = Standing(r) }, r.Points, r.Leanings)),
+                    { Counts = Counts(r.Kind), Values = Matrix(r.Relation, r.Incoming == true), Around = Matrix(r.Relation, r.Incoming != true), Base = Standing(r) }, r.Points, r.Leanings)),
                     .. near.Select(w => Weighed(world, new("wayKind", w.Kind!, true, w.Min ?? 0, w.Max ?? MaxWay) { Counts = Counts(w.Kind), Base = Near(w) }, w.Points, w.Leanings))];
             }
+
+            foreach (var rule in rules.SelectMany(r => r)) rule.Start();
+            about = [.. things.Select((_, k) => rules.SelectMany(r => r).Where(r => r.Counts[k]).ToArray())];
 
             Rule Weighed(Behavior world, Rule rule, int? points, Dictionary<string, int>? leanings)
             {
@@ -288,6 +355,7 @@ internal sealed partial class Behavior
             at[thing] = spot;
             holds[spot] = thing;
             foreach (int other in blocks[spot]) blocked[other]++;
+            foreach (var rule in about[kinds[thing]]) rule.Come(thing, spot, Row(rule, spot));
         }
 
         private int Take(int thing)
@@ -296,16 +364,26 @@ internal sealed partial class Behavior
             if (spot < 0) return spot;
             at[thing] = holds[spot] = -1;
             foreach (int other in blocks[spot]) blocked[other]--;
+            foreach (var rule in about[kinds[thing]])
+            {
+                var again = rule.Go(thing, room);
+                for (int u = 0; u < kinds.Count && again.Length > 0; u++) if (at[u] >= 0 && rule.Counts[kinds[u]]) rule.Again(again, u, at[u], Row(rule, at[u]));
+            }
             return spot;
         }
+
+        // What one line of a rubric says about each spot if the other thing is at this one. A way takes as long in both directions.
+        private ReadOnlySpan<int> Row(Rule rule, int other) => rule.Way ? Far(other).AsSpan(0, spots.Length) : rule.Around!.AsSpan(other * spots.Length, spots.Length);
+        // The same the other way round: what each spot would be to the one that asks.
+        private ReadOnlySpan<int> Asked(Rule rule, int spot) => rule.Way ? Far(spot).AsSpan(0, spots.Length) : rule.Values!.AsSpan(spot * spots.Length, spots.Length);
 
         private int Between(Rule rule, int spot, int other) => rule.Way ? Far(other)[spot] : rule.Values![spot * spots.Length + other];
 
         // The value of one line for a thing at this spot, and which spot it comes from.
-        private (int Value, int Other) Value(Rule rule, int spot)
+        private (int Value, int Other) Value(Rule rule, int spot, int among = int.MaxValue)
         {
             var best = rule.Base[spot];
-            for (int u = 0; u < kinds.Count; u++)
+            for (int u = 0; u < kinds.Count && u < among; u++)
                 if (at[u] >= 0 && at[u] != spot && rule.Counts[kinds[u]] && Between(rule, spot, at[u]) is int value && (rule.Better(value, best.Value) || value == best.Value && value != rule.None && at[u] < best.Other)) best = (value, at[u]);
             return best;
         }
@@ -315,7 +393,7 @@ internal sealed partial class Behavior
             var sum = new Effect(0, own[kind][spot]);
             foreach (var rule in rules[kind])
             {
-                int value = Value(rule, spot).Value;
+                int value = rule.First[spot];
                 sum += new Effect(rule.Broken(value), rule.Points[value]);
             }
             return sum;
@@ -335,7 +413,7 @@ internal sealed partial class Behavior
             for (int u = 0; u < kinds.Count; u++)
                 if (at[u] >= 0)
                     foreach (var rule in rules[kinds[u]])
-                        if (rule.Counts[kind]) all.Add((rule, at[u], Value(rule, at[u]).Value));
+                        if (rule.Counts[kind]) all.Add((rule, at[u], rule.First[at[u]]));
             return all;
         }
 
@@ -344,7 +422,7 @@ internal sealed partial class Behavior
             var sum = Own(kind, spot);
             foreach (var (rule, there, before) in touched)
             {
-                int value = Between(rule, there, spot);
+                int value = Asked(rule, there)[spot];
                 if (rule.Better(value, before)) sum += new Effect(rule.Broken(value) - rule.Broken(before), rule.Points[value] - rule.Points[before]);
             }
             return sum;
@@ -354,13 +432,35 @@ internal sealed partial class Behavior
         private bool Settle(int thing, int before, bool whole)
         {
             int kind = kinds[thing];
-            var touched = Touched(kind);
-            (int Spot, Effect Effect)? best = before >= 0 ? (before, With(kind, before, touched)) : null;
+            Array.Clear(broken);
+            own[kind].CopyTo(score, 0);
+            foreach (var rule in rules[kind])
+            {
+                int[] values = rule.First;
+                long[] points = rule.Points;
+                for (int s = 0; s < values.Length; s++) score[s] += points[values[s]];
+                if (rule.Limits) for (int s = 0; s < values.Length; s++) broken[s] += rule.Broken(values[s]);
+            }
+            if (whole) for (int s = 0; s < broken.Length; s++) if (broken[s] > 0) broken[s] = Never;
+            foreach (var (rule, there, now) in Touched(kind))
+            {
+                var asked = Asked(rule, there);
+                int brokenNow = rule.Broken(now);
+                long[] points = rule.Points;
+                for (int s = 0; s < asked.Length; s++)
+                {
+                    int value = asked[s];
+                    if (!rule.Better(value, now)) continue;
+                    score[s] += points[value] - points[now];
+                    if (rule.Limits) broken[s] += rule.Broken(value) - brokenNow;
+                }
+            }
+            (int Spot, Effect Effect)? best = before >= 0 ? (before, new(broken[before], score[before])) : null;
             for (int s = 0; s < spots.Length; s++)
             {
                 if (s == before || holds[s] >= 0 || blocked[s] > 0 || !fits[kind][s]) continue;
-                var effect = With(kind, s, touched);
-                if (whole && (effect.Broken > 0 || Own(kind, s).Broken > 0)) continue;
+                var effect = new Effect(broken[s], score[s]);
+                if (whole && effect.Broken > 0) continue;
                 if (best is not { } b || effect.Beats(b.Effect)) best = (s, effect);
             }
             if (best is not { } found) return false;
@@ -368,24 +468,43 @@ internal sealed partial class Behavior
             return found.Spot != before;
         }
 
+        // What a line comes to at a spot if two of the things were gone.
+        private int Without(Rule rule, int spot, int a, int b)
+        {
+            if (rule.Without(spot, a, b) is int known) return known;
+            int best = rule.Base[spot].Value;
+            for (int u = 0; u < kinds.Count; u++)
+                if (u != a && u != b && at[u] >= 0 && at[u] != spot && rule.Counts[kinds[u]] && Row(rule, at[u])[spot] is int value && rule.Better(value, best)) best = value;
+            return best;
+        }
+
         private bool Swap(int a, int b)
         {
             int x = at[a], y = at[b];
             if (kinds[a] == kinds[b] || x < 0 || y < 0 || !fits[kinds[a]][y] || !fits[kinds[b]][x]) return false;
+            Effect change = new(), before = new();
+            for (int u = 0; u < kinds.Count; u++)
+            {
+                if (at[u] < 0) continue;
+                int spot = u == a ? y : u == b ? x : at[u];
+                foreach (var rule in rules[kinds[u]])
+                {
+                    if (spot == at[u] && !rule.Counts[kinds[a]] && !rule.Counts[kinds[b]]) continue;
+                    int value = Without(rule, spot, a, b), now = rule.First[at[u]];
+                    if (u != a && rule.Counts[kinds[a]] && Row(rule, y)[spot] is int one && rule.Better(one, value)) value = one;
+                    if (u != b && rule.Counts[kinds[b]] && Row(rule, x)[spot] is int two && rule.Better(two, value)) value = two;
+                    change += new Effect(rule.Broken(value), rule.Points[value]);
+                    before += new Effect(rule.Broken(now), rule.Points[now]);
+                }
+            }
+            change += new Effect(0, own[kinds[a]][y] + own[kinds[b]][x]);
+            before += new Effect(0, own[kinds[a]][x] + own[kinds[b]][y]);
+            if (!change.Beats(before)) return false;
             Take(b);
             Take(a);
-            Effect Both(int first, int second)
-            {
-                var sum = With(kinds[a], first, Touched(kinds[a]));
-                (at[a], holds[first]) = (first, a);
-                sum += With(kinds[b], second, Touched(kinds[b]));
-                (at[a], holds[first]) = (-1, -1);
-                return sum;
-            }
-            bool better = Both(y, x).Beats(Both(x, y));
-            Put(a, better ? y : x);
-            Put(b, better ? x : y);
-            return better;
+            Put(a, y);
+            Put(b, x);
+            return true;
         }
 
         internal PlacePlan Solve(bool explain)
@@ -413,25 +532,71 @@ internal sealed partial class Behavior
 
         private void Return(int[] order, int[] before)
         {
-            foreach (int t in order) Take(t);
-            foreach (int t in order) if (before[t] >= 0) Put(t, before[t]);
+            int[] moved = [.. order.Where(t => at[t] != before[t])];
+            foreach (int t in moved) Take(t);
+            foreach (int t in moved) if (before[t] >= 0) Put(t, before[t]);
         }
 
         private void Improve(int[] order)
         {
             foreach (int t in order) Settle(t, -1, whole: false);
+            // Who has looked around since anything moved doesn't have to look again.
+            int moves = 0;
+            int[] looked = [.. kinds.Select(_ => -1)];
             int[][] alike = [.. order.GroupBy(t => kinds[t]).Select(g => g.ToArray())];
             bool changed = true;
             for (int round = 0; changed && round < MaxRounds; round++)
             {
                 changed = false;
-                foreach (int t in order) changed |= Settle(t, Take(t), whole: false);
+                foreach (int t in order)
+                {
+                    if (looked[t] == moves) continue;
+                    if (Settle(t, Take(t), whole: false)) (changed, moves) = (true, moves + 1);
+                    looked[t] = moves;
+                }
                 if (changed) continue;
                 for (int i = 0; i < order.Length; i++)
                     for (int j = i + 1; j < order.Length; j++) changed |= Swap(order[i], order[j]);
                 // One field alone doesn't cross the river if the others are over there. All of them together do.
                 foreach (int[] these in alike.Where(a => a.Length > 1)) changed |= Anew(these);
+                if (!changed) foreach (int[] these in alike) changed |= Insist(these, order);
+                moves++;
             }
+        }
+
+        // The inn would see the sea if the market made way for it. Each kind gets one of the places it would like best if nothing else had to be built, and the others see how they get along with that.
+        private bool Insist(int[] these, int[] order)
+        {
+            int kind = kinds[these[0]], thing = these.Aggregate((a, b) => at[a] < 0 || at[b] >= 0 && !Own(kind, at[a]).Beats(Own(kind, at[b])) ? a : b);
+            foreach (int spot in Wishes(kind))
+            {
+                int[] inTheWay = [.. blocks[spot].Append(spot).Select(s => holds[s]).Where(t => t >= 0 && t != thing)];
+                if (at[thing] == spot || inTheWay.Any(t => t < standing)) continue;
+                var (rated, before) = (Rated(), at.ToArray());
+                Take(thing);
+                foreach (int t in inTheWay) Take(t);
+                Put(thing, spot);
+                foreach (int t in order) if (t != thing) Settle(t, Take(t), whole: false);
+                if (Rated().Beats(rated)) return true;
+                Return(order, before);
+            }
+            return false;
+        }
+
+        private int[] Wishes(int kind)
+        {
+            if (wishes[kind] is { } known) return known;
+            Effect Alone(int spot)
+            {
+                var sum = new Effect(0, own[kind][spot]);
+                foreach (var rule in rules[kind])
+                {
+                    int value = Value(rule, spot, standing).Value;
+                    sum += new Effect(rule.Broken(value), rule.Points[value]);
+                }
+                return sum;
+            }
+            return wishes[kind] = [.. Enumerable.Range(0, spots.Length).Where(s => fits[kind][s]).Select(s => (Spot: s, Effect: Alone(s))).OrderBy(s => s.Effect.Broken).ThenByDescending(s => s.Effect.Score).Take(MaxWishes).Select(s => s.Spot)];
         }
 
         private bool Anew(int[] these)

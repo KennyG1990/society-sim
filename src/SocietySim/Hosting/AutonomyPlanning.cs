@@ -42,7 +42,7 @@ internal sealed partial class Behavior
             Sheltered = site.Sheltered == true ? true : null,
             Tags = site.Tags?.ToArray(),
             Attributes = site.Attributes,
-            Relations = RelationsAt(mind.Profile.ActorId, site),
+            Relations = site.Relations,
             // Only groups ask for it, and only borders hide something.
             Hidden = ladders.Count == 0 || RegionSites?.Invoke() is not { Count: > 0 } bound ? null
                 : [.. Map.ExitsAmong(site.SiteId, bound).Where(to => HiddenFrom(mind.Profile.ActorId, site.SiteId, to)).Order(StringComparer.Ordinal)]

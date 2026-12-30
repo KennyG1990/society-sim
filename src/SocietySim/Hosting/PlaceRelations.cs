@@ -94,8 +94,9 @@ internal sealed partial class Behavior
         if (map.Values.All(s => s.Relations == null)) return;
         var all = map.Keys.ToDictionary(id => id, _ => new List<SiteRelation>(), StringComparer.Ordinal);
         foreach (var site in map.Values)
-            foreach (var r in site.Relations ?? [])
+            foreach (var given in site.Relations ?? [])
             {
+                var r = !saved && given is { Incoming: false } ? given with { Incoming = null } : given;
                 CheckRelation(r, site.SiteId);
                 Require(map.ContainsKey(r.Other) && retired?.Contains(r.Other) != true && retired?.Contains(site.SiteId) != true, "A relation names an unknown or retired site.");
                 Require(saved || r.Incoming == null, "Name each relation once, at the site it goes out from.");
@@ -126,27 +127,17 @@ internal sealed partial class Behavior
         Require(relations.Zip(relations.Skip(1)).All(p => InOrder(p.First, p.Second) < 0), "Invalid saved sighting relations.");
     }
 
-    // Nobody learns from it that there's something behind a border.
-    private SiteRelation[]? RelationsAt(string who, Site site)
+    // Whoever has been at one of the two places knows how they relate, as it was then. If they've been at both, the later visit counts. The visits are in the order in which they were made.
+    private static IEnumerable<(string Site, SiteRelation Relation, long Tick)> Related(Sighting[] visits)
     {
-        if (site.Relations is not { } all || RegionSites?.Invoke() is not { Count: > 0 } bound) return site.Relations;
-        bool Hidden(SiteRelation r) => bound.Contains(r.Other) && HiddenFrom(who, site.SiteId, r.Other);
-        if (!all.Any(Hidden)) return all;
-        var open = all.Where(r => !Hidden(r)).ToArray();
-        return open.Length == 0 ? null : open;
-    }
-
-    // Whoever has been at one of the two places knows how they relate, as it was then. If they've been at both, the later visit counts.
-    private static IEnumerable<(string Site, SiteRelation Relation, long Tick)> Related(IReadOnlyDictionary<string, Sighting> known)
-    {
-        foreach (var seen in known.Values)
-            foreach (var r in seen.Relations ?? [])
+        var places = visits.Select((s, i) => (s.SiteId, i)).ToDictionary(s => s.SiteId, s => s.i, StringComparer.Ordinal);
+        for (int i = 0; i < visits.Length; i++)
+            foreach (var r in visits[i].Relations ?? [])
             {
-                var other = known.GetValueOrDefault(r.Other);
-                if (other?.Tick > seen.Tick) continue;
-                yield return (seen.SiteId, r, seen.Tick);
-                if (other?.Tick < seen.Tick)
-                    yield return (r.Other, new(r.Relation, seen.SiteId, r.Value) { Incoming = r.Incoming == true ? null : true }, seen.Tick);
+                bool both = places.TryGetValue(r.Other, out int other);
+                if (both && other > i) continue;
+                yield return (visits[i].SiteId, r, visits[i].Tick);
+                if (both) yield return (r.Other, new(r.Relation, visits[i].SiteId, r.Value) { Incoming = r.Incoming == true ? null : true }, visits[i].Tick);
             }
     }
 
@@ -156,8 +147,7 @@ internal sealed partial class Behavior
         Require(query.SiteIds is { Length: > 0 and <= 64 }, "Name 1 to 64 sites.");
         var asked = query.SiteIds.ToHashSet(StringComparer.Ordinal);
         foreach (string id in asked) ModuleCatalog.CheckId(id, "siteIds");
-        var known = Seen(minds[query.ActorId]).ToDictionary(s => s.SiteId, StringComparer.Ordinal);
-        return new(query.ActorId, tick, [.. Related(known).Where(r => asked.Contains(r.Site) || asked.Contains(r.Relation.Other))
+        return new(query.ActorId, tick, [.. Related([.. Seen(minds[query.ActorId])]).Where(r => asked.Contains(r.Site) || asked.Contains(r.Relation.Other))
             .Select(r => r.Relation.Incoming == true ? new KnownRelation(r.Relation.Other, r.Site, r.Relation.Relation, r.Relation.Value, r.Tick)
                 : new KnownRelation(r.Site, r.Relation.Other, r.Relation.Relation, r.Relation.Value, r.Tick)).Distinct()
             .OrderBy(r => r.From, StringComparer.Ordinal).ThenBy(r => r.To, StringComparer.Ordinal).ThenBy(r => r.Relation, StringComparer.Ordinal)]);
