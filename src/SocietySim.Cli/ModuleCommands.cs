@@ -336,6 +336,7 @@ internal static class ModuleCommands
                 "setCharacter" => new { applied = session.SetCharacter(Data<Character>(value)) },
                 "reportHome" => new { applied = session.ReportHome(Data<HomeReport>(value)) },
                 "characterStatus" => session.CharacterStatus(Data<CharacterQuery>(value)),
+                "knownRelations" => session.KnownRelations(Data<RelationQuery>(value)),
                 "choosePlace" => session.ChoosePlace(Data<PlaceQuery>(value)),
                 "advanceAutonomy" => session.AdvanceAutonomy(Data<AdvanceRequest>(value)),
                 "respondAutonomy" => session.RespondAutonomy(Data<HostResult>(value)),

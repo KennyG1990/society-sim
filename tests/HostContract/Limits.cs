@@ -254,6 +254,8 @@ internal static class LimitsContract
         new("siteTags", 16, Behavior, Village, (p, i) => p.Place("tag", "far", $"tag{i}")) { Owner = "site", OwnerId = "far", End = (p, i) => p.Place("untag", "far", $"tag{i}") },
         new("siteAttributes", 32, Behavior, Village, (p, i) => p.Game.ReviseHabitat(new(++p.Map, "measure", "far", $"a{i}") { Value = i }))
             { Owner = "site", OwnerId = "far", End = (p, i) => p.Place("unmeasure", "far", $"a{i}") },
+        new("siteRelations", 128, Behavior, Village, (p, i) => p.Game.ReviseHabitat(new(++p.Map, "relate", "far", "home") { Relation = $"r{i}", Value = 5 }))
+            { Owner = "site", OwnerId = "far", End = (p, i) => p.Game.ReviseHabitat(new(++p.Map, "relate", "far", "home") { Relation = $"r{i}", Value = 0 }) },
         new("groupPlans", 1_024, Behavior, Village, (p, i) => p.Game.SetGroupPlan(new($"group{i}", 1, "home", []))),
         new("groupProjects", 64, Behavior, p => { Village(p); p.Game.SetGroupPlan(new("north", 1, "home", [new("food", "meals", 1)])); },
             (p, i) => p.Game.OfferProject(new("north", $"project{i}", 1, ["food"]))) { Owner = "group", OwnerId = "north" },

@@ -7,6 +7,7 @@ public sealed record Site(string SiteId, string[] Neighbors, string[] Targets)
     public string[]? Tags { get; init; }
     /// <summary>What the place is like, in whole numbers. The host decides what they mean.</summary>
     public Dictionary<string, int>? Attributes { get; init; }
+    public SiteRelation[]? Relations { get; init; }
 }
 public sealed record TrialLaw(string ResourceId, int Resistance, int Leverage);
 public sealed record Habitat(Site[] Sites, TrialLaw[]? Trials = null, string Execution = "sim", int Retention = 100)
@@ -47,6 +48,7 @@ public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarg
     public bool? Sheltered { get; init; }
     public string[]? Tags { get; init; }
     public Dictionary<string, int>? Attributes { get; init; }
+    public SiteRelation[]? Relations { get; init; }
 }
 public sealed record SeenTarget(string TargetId, string ResourceId, int Available);
 public sealed record Experience(string ActionId, int Version, string TargetId, int Wins, int Losses)

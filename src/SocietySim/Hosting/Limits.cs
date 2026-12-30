@@ -136,6 +136,7 @@ internal sealed partial class Behavior
         yield return GroupPlanLimit.Use(groups.Count);
         yield return GroupProjectLimit.Fullest(groups.Select(g => (g.Key, g.Value.Projects?.Length ?? 0)));
         yield return SiteAttributeLimit.Fullest(open.Select(id => (id, sites[id].Attributes?.Count ?? 0)));
+        yield return SiteRelationLimit.Fullest(open.Select(id => (id, sites[id].Relations?.Length ?? 0)));
         yield return HabitatChangeLimit.Use(HabitatChangeLimit.On(RuntimeRetainHabitatChanges) ? 0 : changes.Count, null, RuntimeRetainHabitatChanges);
         yield return ProcedureLimit.Use(procedures.Count);
         yield return FacilityReportLimit.Use(reports.Count);
