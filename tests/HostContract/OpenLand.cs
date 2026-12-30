@@ -10,7 +10,7 @@ internal static class OpenLandContract
 
     internal static void Check(string directory)
     {
-        int[] lands = [.. (Environment.GetEnvironmentVariable("LANDS") ?? "1,2,3,4").Split(',').Select(int.Parse)];
+        int[] lands = [.. (Environment.GetEnvironmentVariable("LANDS") ?? "1,2,3,4,19").Split(',').Select(int.Parse)];
         var all = new List<object>(); int things = 0, moved = 0, far = 0; long planned = 0, single = 0;
         foreach (int seed in lands)
         {

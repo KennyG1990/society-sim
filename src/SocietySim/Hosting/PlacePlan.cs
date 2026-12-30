@@ -510,7 +510,7 @@ internal sealed partial class Behavior
             // What's about as good is measured by an ordinary place. The worst ones can be bad beyond measure.
             long least = best.Score - (best.Score - free[free.Length / 2]) * LooseShare / 100;
             // They take turns, so everybody has a say.
-            return ways[before].Select(w => w.Other).Where(s => s < spots.Length).Append(before).Where(s => Open(s) && score[s] >= least).DefaultIfEmpty(best.Spot)
+            return ways[before].Select(w => w.Other).Where(s => s < spots.Length).Append(before).Where(s => Open(s) && score[s] >= least).DefaultIfEmpty(before)
                 .MaxBy(s => world.Own("plans", who[thing % who.Length], $"{things[kinds[thing]].ThingId} {spots[s].Id}", 1_000));
             bool Open(int s) => s == before || holds[s] < 0 && blocked[s] == 0 && fits[kinds[thing]][s] && broken[s] == 0;
         }
