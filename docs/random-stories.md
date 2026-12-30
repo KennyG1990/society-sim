@@ -94,7 +94,7 @@ A promise that comes again and again counts by the last time that's over, or by 
 STORYGRID=1 STORIES=100 dotnet run --project tests/HostContract -c Release -- stories
 ```
 
-This prints a table with a line for each module that was switched off, and a column for each thing that's counted: empty needs, deaths, things done, promises, news, trust, trades, prices and so on. "more" and "less" say what there is without the module, compared with the same worlds with it. Low needs are those below 30 %, with the empty ones among them.
+This prints a table with a line for each module that was switched off, and a column for each thing that's counted: empty needs, deaths, things done, promises, news, trust, trades, prices and so on. "more" and "less" say what there is without the module, compared with the same worlds with it. Low needs are those below 30 %, with the empty ones among them. They and "Empty needs" are counted when the story is over. "Time at 0" is counted on the way: each time the game has caught up, everybody's needs at 0 count once.
 
 A small change shifts nearly everything a little, one way or the other. So a field only says "more" or "less" if so many worlds went the same way that a coin would do it less than once in a thousand times. Worlds in which nothing changed don't count. It takes at least 11 worlds that differ, so with few worlds the table shows only dots.
 
@@ -116,11 +116,13 @@ Two columns are plain counts, without a test for chance. "Used in" says in how m
 STORYGRID=1 STORYVILLAGES=failing STORIES=100 dotnet run --project tests/HostContract -c Release -- stories
 ```
 
-Eight to fourteen people live in a few houses around a square. One of them keeps the shop there, about two thirds of the others farm, and the rest fish. Whatever they bring in goes to the shop, and everybody buys their food there. The game does what a game does: it fills the shelf, sets the price of the day, says who was with whom, and tells people what they've seen. One of them falls out with the shopkeeper after a quarter of the time.
+Eight to fourteen people live in a few houses around a square. One of them keeps the shop there, about two thirds of the others farm, and the rest fish. What they bring in goes to the shop, and everybody buys their food there. The game does what a game does: it fills the shelf, sets the price of the day, says who was with whom, and tells people what they've seen. After a quarter of the time, one of them falls out with the shopkeeper. Their friends then don't sell to the shop any more, and what they bring in is lost.
 
 - **`quiet`**: there's enough. Hardly anybody ever has nothing left to eat.
 - **`failing`**: after 200 of the 600 ticks the field is gone. Nobody tells the farmers. The bread runs out, fish gets dear, and from tick 400 on many people have nothing left to eat much of the time.
 
 A part that hardly matters while there's enough can matter a lot when there isn't. So it's worth looking at both.
 
-Here the game goes by what happens in the village, unlike in the made-up worlds. If a module is gone, it does without: with no market it hands the goods over at a fixed price. So there are no calls that only fit one of the two worlds. Only the twelve modules that a village has get a line. `StoryVillage.cs` is the village.
+Here the game goes by what happens in the village, unlike in the made-up worlds. If a module is gone, it does without. With no market, for example, people simply hand over what they bring in. They're paid for their work either way. Only the twelve modules that a village has get a line. `StoryVillage.cs` is the village.
+
+The lines for `behavior` and `identity` say little. Without them nobody has needs or does anything, and nearly all the calls are refused.

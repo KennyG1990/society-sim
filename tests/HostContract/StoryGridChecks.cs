@@ -21,6 +21,8 @@ internal static class StoryGridContract
         InTheVillages();
         TheSameStart();
         TheVillageTable();
+        TimeAtZero();
+        NobodySeesTheShelf();
         Console.WriteLine("PASS: #727 the grid shows what a module changes");
     }
 
@@ -221,13 +223,38 @@ internal static class StoryGridContract
         throw new Exception("Villages have no sensors.");
     }
 
-    private sealed class Starving(string[] people) : StoryRule
+    // In random worlds the game often needs several calls to catch up. Only the last one of them counts.
+    private static void TimeAtZero()
     {
-        internal long Times;
+        int behind = 0;
+        for (int seed = 0; seed < 12; seed++)
+        {
+            string[] people = new StoryWriter(seed, with: "social").People; var rules = new List<Starving>();
+            Func<StoryRule> also = () => { rules.Add(new Starving(people, null)); return rules[^1]; };
+            var (with, without) = StoryTable.Both(seed, "social", StoryTable.Gone("social"), true, also);
+            foreach (var (life, own) in new[] { (with, rules[0]), (without, rules[1]) })
+                if (life.Sums.GetValueOrDefault("times a need was at 0") != own.Times) throw new Exception($"World {seed}: a need was at 0 {life.Sums.GetValueOrDefault("times a need was at 0")} times, and it was {own.Times}.");
+            behind += rules.Sum(r => r.Behind);
+        }
+        if (behind == 0) throw new Exception("Setup: some calls have to stop before the game has caught up.");
+    }
+
+    // Without behavior nobody can see what's left on the shelves. That's no shortage, so it doesn't make anything dearer.
+    private static void NobodySeesTheShelf()
+    {
+        long Away(params string[] gone) => Enumerable.Range(0, 3).Sum(seed => StoryTable.Village(seed, true, [.. gone.SelectMany(StoryTable.Gone)]).Sums.GetValueOrDefault("prices away from their base"));
+        if (Away() == 0 || Away("behavior") != 0) throw new Exception($"Prices are {Away()} away from their base, and {Away("behavior")} if nobody sees the shelves.");
+    }
+
+    private sealed class Starving(string[] people, string? need = "food") : StoryRule
+    {
+        internal long Times; internal int Behind;
         internal override string Name => "starving";
         internal override void After(Step step, Answer answer, StoryGame game)
         {
-            if (step.Op == "advanceAutonomy" && answer.Accepted && (bool)answer.Result!["caughtUp"]!) Times += people.Count(who => game.Session.ReadBehavior(new(who)).Levels!.Single(l => l.NeedId == "food").Level == 0);
+            if (step.Op != "advanceAutonomy" || !answer.Accepted) return;
+            if (!(bool)answer.Result!["caughtUp"]!) { Behind++; return; }
+            foreach (string who in people) Times += StoryGame.Peek(() => game.Session.ReadBehavior(new(who)))?.Levels?.Count(l => l.Level == 0 && (need == null || l.NeedId == need)) ?? 0;
         }
     }
 
