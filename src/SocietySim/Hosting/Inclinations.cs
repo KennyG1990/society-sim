@@ -287,6 +287,20 @@ internal sealed partial class Behavior
         return Math.Clamp((int)((long)explicitBps * expBps / 10_000L), 3_500, 20_000);
     }
 
+    // How much they like something like that now, from -100 to 100.
+    private int Affinity(string actorId, string? family) =>
+        family != null && latestInclinations.TryGetValue((actorId, family), out var inc) && inc.Tick <= tick && (inc.Until == null || tick < inc.Until) ? inc.Affinity : 0;
+
+    /// <summary>How much more or less an action is worth to them because of what it is, and of what the things they need for it look like. Each look they like adds to it, and each one they don't takes away.</summary>
+    private int FondnessBps(string actorId, ActionRule rule, string? familyOverride, long atTick)
+    {
+        int bps = FamilyPreferenceBps(actorId, familyOverride ?? rule.Family, atTick);
+        if (!anyLooks || !HasAnyFamilyPreference(actorId) || resources[rule.ResourceId].Looks is not { } looks) return bps;
+        long all = 10_000;
+        foreach (string look in looks) all += FamilyPreferenceBps(actorId, look, atTick) - 10_000;
+        return (int)Math.Clamp(Math.Clamp(all, 3_500, 20_000) * bps / 10_000, 3_500, 20_000);
+    }
+
     private static string[]? NormalizeDiscloseTo(bool disclosable, string[]? discloseTo)
     {
         if (discloseTo == null) return null;

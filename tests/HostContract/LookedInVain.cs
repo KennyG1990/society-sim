@@ -32,6 +32,7 @@ internal static class LookedInVainContract
         NobodysAgreement();
         OneBiteOnTheWay();
         WhatTheyCameFor();
+        CloseBy();
         NotWhatNeverWorked();
         OneUndoesTheOther();
         BeforeTheBedCloses();
@@ -438,6 +439,17 @@ internal static class LookedInVainContract
             game.SupplyTarget(new("eat", "eat", 900, 1)); game.SetupAutonomy(new([new("home", ["street"], ["eat"]), new("street", [], []), new("yard", ["street"], [])], Retention: keeps)); game.ReviseHabitat(new(1, "connect", "street", "yard")); game.ReviseHabitat(new(2, "connect", "street", "home", 4));
             game.BindActor(new(Who, Who, "person")); foreach (string need in new[] { "food", "fun" }) game.AddNeed(new(Who, need, 0)); game.EnrollActor(new(Who, "home"));
             var log = Play(game, 400); Require(Did(log, "eat") >= 20, $"A meal takes {takes}, they remember for {keeps}: {Did(log, "eat")} meals. {string.Join(" ", log.Take(16).Select(e => $"{e.Tick}{e.Kind}:{e.Step?.ActionId}{e.Step?.NextAction}>{e.Step?.Destination}"))}");
+        }
+    }
+
+    // It's the same if the next place is close. They come for the meal, get thirsty or bored, and the next place they could look at is one step away.
+    private static void CloseBy()
+    {
+        foreach (int takes in new[] { 3, 5 })
+        {
+            using var game = Row(7, 200, "sim", [("food", 0, 2, 1), ("water", 20, 5, 1), ("fun", 50, 2, 1)], ("drink", "water", 1, 1, 15), ("eat", "food", 3, takes, 15));
+            game.DefineResource(new("toy", 1)); game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 20)])); game.EnrollActor(new(Who, "p6")); var log = Play(game, 1_500);
+            Require(Did(log, "eat") > 100, $"A meal takes {takes}: they came for it {log.Count(e => e.Kind == "arrived" && e.Step is { Destination: "p3", NextAction: "eat" })} times and ate {Did(log, "eat")} times.");
         }
     }
 

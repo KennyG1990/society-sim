@@ -109,7 +109,7 @@ internal sealed partial class Behavior
         if (!d.Active || tick>=d.Until) return null;
         var g=m.Goals!.Single(x=>x.Rule.GoalId==d.GoalId);
         var c=g.Rule;
-        var rule=actions[c.ActionId];
+        var rule=AsPromised(m,actor,actions[c.ActionId]);
         long horizon=GoalHorizonEnd(c);
         if (!c.Active || tick>=horizon) return null;
         // A real visit replaces the guess. An earlier positive sighting still permits timely departure.
@@ -184,7 +184,7 @@ internal sealed partial class Behavior
                 continue;
             }
             var (_,route,start,_,value,_)=lead;
-            if (value<=best || unmet?.Invoke(actions[lead.Rule.ActionId])>=value) continue;
+            if (value<=best || unmet?.Invoke(AsPromised(m,actor,actions[lead.Rule.ActionId]))>=value) continue;
             if (tick+route.Distance<start)
             {
                 // A short leg can still strand the worker on the wrong side of the map.

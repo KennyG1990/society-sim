@@ -386,7 +386,7 @@ internal sealed partial class Behavior
                 best=term;
                 continue;
             }
-            var rule=actions[term.ActionId];
+            var rule=AsTheySeeIt(m,actor,actions[term.ActionId]);
             if (rule.Version!=term.Version || rule.RequiredTag!=null && !identity.Tags.Contains(rule.RequiredTag)) continue;
             var option=options.FirstOrDefault(o=>o.Rule.ActionId==term.ActionId && o.Target.TargetId==term.TargetId);
             if (option==null || goals.Any(g=>g.Rule.ProjectId==null && IsGoalLiveForCap(g.Rule,tick) &&

@@ -327,7 +327,7 @@ internal sealed partial class Behavior
             foreach (var g in m.Goals!)
                 if (!goals.Contains(g.Rule.GoalId) && Matches(g.Rule,o.Rule.ActionId,o.Target.TargetId) && StillToCome(g) is {} opens &&
                     Ways(o.Route,m.Place,known,identity.ActorId,vary).Any(way=>Math.Max(opens,tick+way.Distance) is var start && start+o.Rule.Duration<=opens+(g.Rule.End-g.Rule.Start) &&
-                        Fits(g,start,start+o.Rule.Duration,identity) && HasStrengthFor(actor,o.Rule,start+o.Rule.Duration) && (!danger || HazardAllows(way,WorthThen(m,actor,g,o,way),here))))
+                        Fits(g,start,start+o.Rule.Duration,identity) && HasStrengthFor(actor,AsPromised(m,actor,o.Rule),start+o.Rule.Duration) && (!danger || HazardAllows(way,WorthThen(m,actor,g,o,way),here))))
                     goals.Add(g.Rule.GoalId);
         }
         seen.InTime=(here,goals);
@@ -342,7 +342,7 @@ internal sealed partial class Behavior
     private bool KeptByPromise(Mind m,Participant actor,ActionRule rule,SeenTarget target,int distance,ActorIdentity identity)
     {
         if (m.Goals==null) return false;
-        var full=actions[rule.ActionId];
+        var full=AsPromised(m,actor,actions[rule.ActionId]);
         long there=tick+distance, done=there+rule.Duration;
         Span<long> nexts=stackalloc long[m.Goals.Length];
         int recurring=0;
@@ -628,7 +628,7 @@ internal sealed partial class Behavior
         if (promised.Any(g=>Fits(g,there,done,identity)))
             return leaving ? promised.Where(g=>Fits(g,there,done,identity) && StillToCome(g)>tick) : [];
         return promised.Where(g=>StillToCome(g) is {} opens && opens>there && opens<done && !Fits(g,done,done+rule.Duration,identity) &&
-            Fits(g,opens,opens+rule.Duration,identity) && HasStrengthFor(actor,rule,opens+rule.Duration));
+            Fits(g,opens,opens+rule.Duration,identity) && HasStrengthFor(actor,AsPromised(m,actor,rule),opens+rule.Duration));
     }
 
     private bool Fits(GoalState g,long start,long finish,ActorIdentity? identity=null)
@@ -828,7 +828,7 @@ internal sealed partial class Behavior
     {
         var c=g.Rule;
         long start=Math.Max(StillToCome(g)!.Value,tick+way.Distance), opens=Window(c,start), latest=Math.Min(opens+(c.End-c.Start),GoalHorizonEnd(c))-o.Rule.Duration;
-        return Expected(m,o,Score(actor,o.Rule,start,way.Distance,c.Family)+c.Importance*100L+c.Urgency*100L/(1+Math.Max(0,latest-start))-c.EstimatedCost);
+        return Expected(m,o,Score(actor,AsPromised(m,actor,o.Rule),start,way.Distance,c.Family)+c.Importance*100L+c.Urgency*100L/(1+Math.Max(0,latest-start))-c.EstimatedCost);
     }
 
     // They have every need the action changes, and enough left at the end for what it costs.
@@ -843,7 +843,7 @@ internal sealed partial class Behavior
         foreach (var g in m.Goals??[])
         {
             var c=g.Rule;
-            var rule=actions[c.ActionId];
+            var rule=AsPromised(m,actor,actions[c.ActionId]);
             long start=Window(c,tick);
             if (start<=tick)
             {
@@ -1019,7 +1019,7 @@ internal sealed partial class Behavior
                 {
                     long start=Window(g.Rule,tick);
                     if (start<=tick) start+=g.Rule.Period;
-                    var rule=actions[g.Rule.ActionId];
+                    var rule=AsPromised(m,actor,actions[g.Rule.ActionId]);
                     if (start>tick && Fits(g,start,start+rule.Duration,identity))
                         yield return new(g.Rule,home,start,start,Score(actor,rule,start,0,g.Rule.Family)+g.Rule.Importance*100L-g.Rule.EstimatedCost,false);
                 }
@@ -1169,7 +1169,7 @@ internal sealed partial class Behavior
         long Value(GoalState g,int distance)
         {
             var c=g.Rule;
-            var rule=actions[c.ActionId];
+            var rule=AsPromised(m,actor,actions[c.ActionId]);
             long arrival=tick+distance, finish=arrival+rule.Duration, window=Window(c,tick), next=window+c.Period, urgent=0;
             if (rule.RequiredTag!=null && !identity.Tags.Contains(rule.RequiredTag) || !HasStrengthFor(actor,rule,finish)) return 0;
             bool today=finish<=MaxTick && Fits(g,tick,finish,identity);
@@ -1218,7 +1218,7 @@ internal sealed partial class Behavior
     // The ways in which they could keep this commitment now with this option, the one they like best first.
     private IEnumerable<Appointment> Chances(Mind m,Participant actor,ActorIdentity? identity,Dictionary<string,Sighting> known,List<Route>? routes,Option option,GoalState g,bool hazardActive,long hereHazardScore)
     {
-        var (c,rule)=(g.Rule,option.Rule);
+        var (c,rule)=(g.Rule,AsPromised(m,actor,option.Rule));
         if (!Matches(c,rule.ActionId,option.Target.TargetId)) yield break;
         if (m.Directions?.Any(d=>d.Report.GoalId==c.GoalId && d.Report.Active &&
             d.Report.SiteId==option.Route.Place && AccessDenied(d.Report))==true) yield break;

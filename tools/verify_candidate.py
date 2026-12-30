@@ -539,7 +539,8 @@ def run_verification(
         rc, elapsed, tail = _run_cmd(
             [dotnet, "run", "--project", "tests/HostContract", "-c", "Release", "--no-build", "--disable-build-servers"],
             repo_root,
-            timeout_seconds,
+            # On a slow runner all the test groups together take about five minutes.
+            max(timeout_seconds, 900),
             child_env,
         )
         print(f"[{'PASS' if rc == 0 else 'FAIL'}] csharp:HostContract ({elapsed:.2f}s)", flush=True)

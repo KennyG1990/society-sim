@@ -12,6 +12,8 @@ Hosts may attach optional `family` identifiers to:
 - `OfferTerm.family` (counteroffer and bilateral agreement evaluation via `considerOffer` / `authorizeOffer`)
 - `Commitment.family` (commitment arbitration and `DirectionReport` lead scoring via `Arbitrate` / `Investigate`)
 
+A `family` can also be one of the `looks` of a resource. Then it's about the thing itself: whoever likes `yellow` likes every action that uses something yellow. A look that they like adds to the worth, and one that they don't takes away from it. See [creatures that find out what's good for them](finding-out.md).
+
 ## Setting inclinations and witnessed family experiences
 
 - `setInclination`: supplies `(actorId, family, affinity, revision, tick, source)` with optional `until`, `reason`, `disclosable`, and `discloseTo` (`string[]`).

@@ -381,6 +381,8 @@ internal sealed partial class Behavior
     private void ValidateHistory(Mind mind)
     {
         ValidateLookout(mind);
+        ValidateFindings(mind);
+        ValidateComebacks(mind);
         var visited = new HashSet<string>(StringComparer.Ordinal);
         foreach (var sight in mind.Sightings)
         {
@@ -389,6 +391,7 @@ internal sealed partial class Behavior
             NormalizeSiteTags(sight.Tags, restoring: true);
             Require(Same(Levels(sight.Attributes, MaxSiteAttributes, MaxPoints, "attributes"), sight.Attributes), "Invalid saved sighting attributes.");
             CheckSeenRelations(sight);
+            ValidateMissing(sight);
             var site = sites[sight.SiteId];
             Require(sight.Exits.Length <= MaxNeighborsPerSite && sight.Targets.Length <= MaxTargetsPerSite,
                 "A saved sighting holds more than a site can have in use.");

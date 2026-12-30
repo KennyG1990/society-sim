@@ -614,7 +614,7 @@ internal sealed partial class Behavior
             if (lead.Value <= competingValue ||
                 (bestGoalId != null && (lead.Value < bestValue || (lead.Value == bestValue && string.CompareOrdinal(d.GoalId, bestGoalId) >= 0))))
                 continue;
-            if (unmet?.Invoke(actions[lead.Rule.ActionId]) >= lead.Value) continue;
+            if (unmet?.Invoke(AsPromised(m, actor, actions[lead.Rule.ActionId])) >= lead.Value) continue;
             if (tick + lead.Route.Distance < lead.Start) continue;
             if (!hazardActive && !Keeps(lead)) continue;
             if (hazardActive && before != null &&
@@ -666,7 +666,7 @@ internal sealed partial class Behavior
             wants |= active;
         }
         long Leaves(Plan p) => p.FollowUp is { } next && actions.TryGetValue(next, out var rest) &&
-            !rest.Effects.Any(b => b.Delta < 0 && p.First.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))
+            !AsTheySeeIt(m, actor, rest).Effects.Any(b => b.Delta < 0 && p.First.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))
             ? Score(actor, p.First.Rule, tick + p.First.Route.Distance, p.First.Route.Distance, p.First.FamilyOverride) : p.Value;
         bool StepBack(string place, string? target) =>
             (Routes(place, known, id).FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue) >
@@ -691,7 +691,7 @@ internal sealed partial class Behavior
                 var choice = FindWork(probe, b, identity, known, routes, out _, shortages: required, dares: hazardActive ? way => HazardAllows(way, value, hereHazardScore) : null);
                 if (choice == null && required.Count > 0)
                 {
-                    plan = Search(probe, actor, Options(probe, identity, known, routes, includeRights: agreements.Count > 0)
+                    plan = Search(probe, actor, Options(probe, identity, known, routes, includeRights: agreements.Count > 0, lacks: required)
                         .Where(o => o.Rule.Effects.Any(e => e.Delta > 0 && required.Contains(e.NeedId))), known, hazardActive, hereHazardScore);
                 }
             }

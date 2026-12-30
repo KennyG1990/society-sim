@@ -37,6 +37,7 @@ internal sealed partial class Behavior
             var supply = targets[id];
             return new SeenTarget(id, supply.Last.ResourceId, EffectiveTargetUnits(id, supply, tick) - supply.Reserved);
         }).ToArray();
+        var old = mind.Sightings.FirstOrDefault(s => s.SiteId == mind.Place && tick - s.Tick < World.Retention);
         var current = new Sighting(mind.Place, tick, exits, seen)
         {
             Sheltered = site.Sheltered == true ? true : null,
@@ -48,8 +49,9 @@ internal sealed partial class Behavior
                 : [.. Map.ExitsAmong(site.SiteId, bound).Where(to => HiddenFrom(mind.Profile.ActorId, site.SiteId, to)).Order(StringComparer.Ordinal)]
         };
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
-        if (CurrentMapRevision > 0 || passages.Count > 0)
-            current=ObserveMap(mind.Profile.ActorId,current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention),retained);
+        if (CurrentMapRevision > 0 || passages.Count > 0 || RegionTransitBlocked != null)
+            current=ObserveMap(mind.Profile.ActorId,current,site,old,retained);
+        (mind, current) = Compare(mind, old, current);
         var updated = CheckDirections(KeepRoads(mind) with { Sightings = [.. retained, current] },current);
         if (discretionaryActors.Count > 0) updated = UpdateSeenPeers(updated);
         return updated;
@@ -74,7 +76,7 @@ internal sealed partial class Behavior
         return paths;
     }
 
-    private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, bool includeGoals=false, bool includeRights=false)
+    private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, bool includeGoals=false, bool includeRights=false, HashSet<string>? lacks=null)
     {
         var actor = actors[identity.ActorId];
         bool danger = hazards.Count > 0 && AnyActiveHazards();
@@ -114,6 +116,7 @@ internal sealed partial class Behavior
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
                     if (IsSuppressed(mind, rule.ActionId, rule.Version, target.TargetId)) continue;
                     if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
+                    rule = AsTheySeeIt(mind, actor, rule, lacks);
                     if (!includeGoals && liveRight==null && mind.Goals != null)
                     {
                         int effDist = danger && HelpsAtZero(actor, rule.Effects)
@@ -274,16 +277,9 @@ internal sealed partial class Behavior
                 long joint = Project(actor, first, second, distance);
                 if (joint > 0)
                 {
-                    if ((first.FamilyOverride ?? first.Rule.Family) is string f1)
-                    {
-                        int bps1 = FamilyPreferenceBps(mind.Profile.ActorId, f1, tick);
-                        if (bps1 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps1 / 10_000));
-                    }
-                    if ((second.FamilyOverride ?? second.Rule.Family) is string f2)
-                    {
-                        int bps2 = FamilyPreferenceBps(mind.Profile.ActorId, f2, tick);
-                        if (bps2 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps2 / 10_000));
-                    }
+                    foreach (var step in new[] { first, second })
+                        if (FondnessBps(mind.Profile.ActorId, step.Rule, step.FamilyOverride, tick) is var fondness and not 10_000)
+                            joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * fondness / 10_000));
                 }
                 long gain = Expected(mind, first, Expected(mind, second, joint));
                 if (gain <= 0 || hazardActive && (!HazardAllows(way, gain, hereHazardScore) || !HazardAllows(distance == 0 || UnderARoof(first.Route.Place, known) ? next : next with { Distance = way.Distance + first.Rule.Duration + distance }, gain, hereHazardScore, way))) continue;
@@ -338,7 +334,7 @@ internal sealed partial class Behavior
 
     private Dictionary<string, Sighting> BuildPlanningKnown(Mind mind)
     {
-        var known = mind.Sightings.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
+        var known = mind.Sightings.ToDictionary(s => s.SiteId, s => AsTheyExpect(mind, s), StringComparer.Ordinal);
         if (mind.LastResult is { Kind: "blocked", Step: { } blocked } last && last.Tick == tick &&
             known.TryGetValue(mind.Place, out var here))
         {
@@ -347,8 +343,10 @@ internal sealed partial class Behavior
         return known;
     }
 
-    private bool HasDefinedReliefForNeed(string needId, Participant actor, ActorIdentity identity)
+    private bool HasDefinedReliefForNeed(string needId, Mind mind, Participant actor, ActorIdentity identity)
     {
+        // They can't know that nothing helps.
+        if (mind.Profile.Learns == true) return true;
         foreach (var rule in actions.Values)
         {
             if (rule.Discretionary == true) continue;
@@ -387,7 +385,7 @@ internal sealed partial class Behavior
         Turn? first = null;
         foreach (var r in routes)
         {
-            if (known.ContainsKey(r.Place)) continue;
+            if (!WorthALook(mind, routes, known, r, need)) continue;
             var turn = TurnOf(r, since ?? tick, places, othersTurn, society?.Avoid(id, r.Place, tick) == true);
             if (first is { } other && !turn.Before(other) || Open(r) is not { } way) continue;
             best = way;
@@ -407,7 +405,7 @@ internal sealed partial class Behavior
             foreach (var r in routes)
             {
                 int draws = Own("looks", id, r.Place, 1_000);
-                if (draws <= most || known.ContainsKey(r.Place)) continue;
+                if (draws <= most || !WorthALook(mind, routes, known, r, need)) continue;
                 var turn = TurnOf(r, since ?? tick, places, othersTurn, society?.Avoid(id, r.Place, tick) == true);
                 if (!turn.Later && AboutAsFar(turn.Way, near.Way) && Open(r) is { Danger: 0 } way) (most, best) = (draws, way);
             }
@@ -564,7 +562,7 @@ internal sealed partial class Behavior
                     coveredNeeds.Add(e.NeedId);
             if (second && plan.FollowUp != null && actions.TryGetValue(plan.FollowUp, out var followRule))
             {
-                foreach (var e in followRule.Effects)
+                foreach (var e in AsTheySeeIt(mind, actor, followRule).Effects)
                     if (e.Delta > 0)
                         coveredNeeds.Add(e.NeedId);
             }
@@ -586,7 +584,7 @@ internal sealed partial class Behavior
             int level = Level(l, tick);
             bool belowNeed = (long)level * 100L < (long)nRule.Capacity * Bothers(mind.Profile, l.NeedId) || level < WatchBelow(mind, l.NeedId, tick);
             if (!belowNeed) continue;
-            if (!HasDefinedReliefForNeed(l.NeedId, actor, identity)) continue;
+            if (!HasDefinedReliefForNeed(l.NeedId, mind, actor, identity)) continue;
             nothingLeft |= level == 0;
             long missing = Math.Max(0, nRule.Capacity - level);
             long score = (long)nRule.Weight * missing * missing - exploreRoute.Distance;
@@ -760,7 +758,7 @@ internal sealed partial class Behavior
         }
         // Somebody who waits for calm under a roof that isn't home doesn't take a step back from it for something smaller that they lack. Otherwise they'd go home for that and start all over again.
         // For a goal they look at whole plans. If the rest of one doesn't need the first step, only that step counts: they could do the rest from here just as well.
-        long Leaves(Plan p) => p.FollowUp is { } next && actions.TryGetValue(next, out var rest) && !rest.Effects.Any(b => b.Delta < 0 && p.First.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))
+        long Leaves(Plan p) => p.FollowUp is { } next && actions.TryGetValue(next, out var rest) && !AsTheySeeIt(mind, actor, rest).Effects.Any(b => b.Delta < 0 && p.First.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))
             ? Score(actor, p.First.Rule, tick + p.First.Route.Distance, p.First.Route.Distance, p.First.FamilyOverride) : p.Value;
         bool StepBack(string place, string? target) => (Routes(place, known, id).FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue) > (routes.FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue);
         if (plan is { First.Route: { Distance: > 0 } first } && mind.Place != mind.Profile.Home && bigger.Worth > Leaves(plan) && StepBack(first.Place, bigger.Place)) forGoal = plan = null;
@@ -873,7 +871,7 @@ internal sealed partial class Behavior
             if (choice==null && plan==null && waiting==0 && required.Count>0)
             {
                 blockedOrderNeeds = required;
-                plan=Search(mind,actor,Options(mind,identity,known,routes,includeRights:agreements.Count>0).Where(o=>
+                plan=Search(mind,actor,Options(mind,identity,known,routes,includeRights:agreements.Count>0,lacks:required).Where(o=>
                     o.Rule.Effects.Any(e=>e.Delta>0 && required.Contains(e.NeedId))),known,hazardActive,hereHazardScore);
             }
             if (assetOffer != null && (plan != null || HoldsBack(assetOffer) > 0) && assetOffer.Score <= Math.Max(plan?.Value ?? 0, HoldsBack(assetOffer)))
@@ -1076,11 +1074,12 @@ internal sealed partial class Behavior
         {
             var (way, stay, goingFor) = bestSus != null ? (bestSus.Route, bestSus.Rule.MinDuration, (IEnumerable<NeedEffect>)bestSus.Rule.EffectsPerInterval)
                 : exploreOverrideRoute != null ? (exploreOverrideRoute, 0, [new(exploreNeedId!, 1)])
-                : (plan!.First.Route, plan.First.Rule.Duration, plan.FollowUp is { } next ? plan.First.Rule.Effects.Concat(actions[next].Effects) : plan.First.Rule.Effects);
+                : (plan!.First.Route, plan.First.Rule.Duration, plan.FollowUp is { } next ? plan.First.Rule.Effects.Concat(AsTheySeeIt(mind, actor, actions[next]).Effects) : plan.First.Rule.Effects);
             // The longer they've been looking in vain, the longer it may take.
             long most = way.Distance * (exploreOverrideRoute != null ? (mind.Lookout?.Vain ?? 0) + 1L : 1L) / BiteShare;
-            if (most > 0 && Search(mind, actor, Options(mind, identity, known, routes.FindAll(r => r.Distance == 0), includeRights: agreements.Count > 0)
-                .Where(o => (CameFor(mind) is { } aim ? o.Rule.ActionId == aim : o.Rule.Duration <= most) && IsBite(mind, actor, o, goingFor)), known) is { } bite &&
+            string? aim = CameFor(mind);
+            if ((most > 0 || aim != null) && Search(mind, actor, Options(mind, identity, known, routes.FindAll(r => r.Distance == 0), includeRights: agreements.Count > 0)
+                .Where(o => (aim != null ? o.Rule.ActionId == aim : o.Rule.Duration <= most) && IsBite(mind, actor, o, goingFor)), known) is { } bite &&
                 // It doesn't make them late for what they've promised, and the bed is still free when they get there.
                 (bestSus == null || tick + bite.First.Rule.Duration + way.Distance + stay <= bestSus.WindowEnd) &&
                 Later().All(a => a.Value <= bite.Value || !LeavesTimeFor(a, way, known, bite.Value, stay) || LeavesTimeFor(a, way.Place, tick + bite.First.Rule.Duration + way.Distance, known, bite.Value, stay)))
@@ -1169,7 +1168,7 @@ internal sealed partial class Behavior
                     if (With(there, start, actor.Levels, [], false, follow: false) > 0) return false;
                 }
                 // Afterwards they take the first work they can get to, or wait. What the commitment uses up is gone by then.
-                var rule = actions[a.Rule.ActionId];
+                var rule = AsPromised(mind, actor, actions[a.Rule.ActionId]);
                 long done = start + rule.Duration;
                 var used = new Dictionary<string, int>();
                 if (Serving(mind, a.Rule, known[there], rule.Units, start).MaxBy(t => Expected(mind, new Option(a.Route, t, rule), a.Value)) is { } target) used.Add(target.TargetId, rule.Units);
