@@ -201,7 +201,7 @@ internal sealed partial class Behavior
                 continue;
             }
 
-            if (m.Step == null && !m.Waiting && m.Due > wakeAt && queue.Contains(Key(m)))
+            if (m.Step == null && !m.Waiting && DecidesAt(m) > wakeAt && queue.Contains(Key(m)))
             {
                 queue.Remove(Key(m));
                 var woken = m with { Due = wakeAt, Priority = Urgency(m.Profile, wakeAt) };
@@ -260,7 +260,7 @@ internal sealed partial class Behavior
                 affectedSites.Contains(m.Profile.Home) ||
                 m.Sightings.Any(s => affectedSites.Contains(s.SiteId));
             if (!relevant) continue;
-            if (m.Step == null && !m.Waiting && m.Due > wakeAt && queue.Contains(Key(m)))
+            if (m.Step == null && !m.Waiting && DecidesAt(m) > wakeAt && queue.Contains(Key(m)))
             {
                 queue.Remove(Key(m));
                 var woken = m with { Due = wakeAt, Priority = Urgency(m.Profile, wakeAt) };
@@ -288,7 +288,7 @@ internal sealed partial class Behavior
                 affectedSites.Contains(m.Profile.Home) ||
                 m.Sightings.Any(s => affectedSites.Contains(s.SiteId));
             if (!relevant) continue;
-            if (m.Step == null && !m.Waiting && m.Due > wakeAt && queue.Contains(Key(m)))
+            if (m.Step == null && !m.Waiting && DecidesAt(m) > wakeAt && queue.Contains(Key(m)))
             {
                 queue.Remove(Key(m));
                 var woken = m with { Due = wakeAt, Priority = Urgency(m.Profile, wakeAt) };
@@ -342,7 +342,7 @@ internal sealed partial class Behavior
                 wakeSites.Contains(m.Place) ||
                 wakeSites.Contains(m.Profile.Home);
             if (!relevant) continue;
-            if (m.Step == null && !m.Waiting && m.Due > wakeAt && queue.Contains(Key(m)))
+            if (m.Step == null && !m.Waiting && DecidesAt(m) > wakeAt && queue.Contains(Key(m)))
             {
                 queue.Remove(Key(m));
                 var woken = m with { Due = wakeAt, Priority = Urgency(m.Profile, wakeAt) };
@@ -368,7 +368,7 @@ internal sealed partial class Behavior
                 wakeSites.Contains(m.Place) ||
                 wakeSites.Contains(m.Profile.Home);
             if (!relevant) continue;
-            if (m.Step == null && !m.Waiting && m.Due > wakeAt && queue.Contains(Key(m)))
+            if (m.Step == null && !m.Waiting && DecidesAt(m) > wakeAt && queue.Contains(Key(m)))
             {
                 queue.Remove(Key(m));
                 var woken = m with { Due = wakeAt, Priority = Urgency(m.Profile, wakeAt) };
@@ -525,8 +525,8 @@ internal sealed partial class Behavior
                 var next = Think(mind, request.ContextId, directory, memory);
                 if (hasFreeTime)
                 {
-                    // They've only found out that nothing else is to be done, and have talked to whoever is here.
-                    minds[key.Actor] = mind = mind with { Priority = mind.Priority - Last, ContactCursor = next.ContactCursor };
+                    // They've only found out that nothing else is to be done, and have talked to whoever is here and learned from them.
+                    minds[key.Actor] = mind = mind with { Priority = mind.Priority - Last, ContactCursor = next.ContactCursor, Techniques = next.Techniques };
                     queue.Add(Key(mind));
                     continue;
                 }

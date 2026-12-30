@@ -47,7 +47,7 @@ internal sealed partial class Behavior
 
     private void WakeDecision(Mind old,Mind next)
     {
-        if (old.Step==null && old.Due>tick)
+        if (old.Step==null && DecidesAt(old)>tick)
         {
             Require(queue.Remove(Key(old)),"Missing decision.");
             next=next with { Due=tick,Priority=Urgency(old.Profile,tick) };

@@ -257,7 +257,7 @@ internal sealed partial class Behavior
     {
         if (!activeSustainedByActor.TryGetValue(actorId, out var occ) || occ.State == "releasing") return;
         long target = Math.Max(tick, wakeAt ?? tick);
-        if (minds.TryGetValue(actorId, out var m) && m.Step == null && !m.Waiting && m.RetiredAt == null && m.Due > target)
+        if (minds.TryGetValue(actorId, out var m) && m.Step == null && !m.Waiting && m.RetiredAt == null && DecidesAt(m) > target)
         {
             queue.Remove(Key(m));
             var updated = m with { Due = target, Priority = Urgency(m.Profile, target) };

@@ -9,7 +9,7 @@ internal static class CompanyContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { ToTheWell, WithWhom, HowLongTheyWait, TheHungryOne, NotSoHungry, TooLate, Cooldown, NoLongerFriends, HowMuchItCounts, BackInTime, FarAway, FromAVisit, SlowCompany, OnlyOneMayPass, AnyStep, WhateverTheirNames, FirstOneThenTheOther, WhatTheyWanted, WhileTheyreBusy, WhereTheyDontGo, TheirTurn, TheLastOne, FriendsGoFirst, WhomTheyLike, WhatTheyHear, WhenTheHostLeaves, WhenSheHasToGo, WhileVisiting, LeavingEarly, WhoLikesWhom, OnTheWayToAGathering, InTheSameTick, SwitchedOff, ManyAtOnce, FriendsAndStrangers, Lives, BrokenSaves }) scene(directory);
+        foreach (var scene in new[] { ToTheWell, WithWhom, HowLongTheyWait, TheHungryOne, NotSoHungry, TooLate, Cooldown, NoLongerFriends, HowMuchItCounts, BackInTime, FarAway, FromAVisit, SlowCompany, OnlyOneMayPass, AnyStep, WhateverTheirNames, FirstOneThenTheOther, WhatTheyWanted, WhileTheyreBusy, WhereTheyDontGo, TheirTurn, TheLastOne, FriendsGoFirst, WhomTheyLike, WhatTheyHear, WhatTheyLearn, SomethingToDoAfterAll, WhateverHappens, WhoGoesFirst, WhenTheHostLeaves, WhenSheHasToGo, WhileVisiting, LeavingEarly, WhoLikesWhom, OnTheWayToAGathering, InTheSameTick, SwitchedOff, ManyAtOnce, FriendsAndStrangers, Lives, BrokenSaves }) scene(directory);
         Console.WriteLine("PASS: #668 going along with somebody they like");
     }
 
@@ -548,24 +548,24 @@ internal static class CompanyContract
     private static void FriendsGoFirst(string directory)
     {
         // a is the most important one, then b, then c. Everybody wants the last cup in their free time, and whoever likes company lets those they like go first.
-        // Of several friends, the most important one goes first (1). Somebody without company lets nobody go first (2, 3). Of those who wait for each other it's the most important one, whoever of them was asked first (4).
-        foreach (var (likes, without, gets) in new[] { ("a>b a>c", "", 'b'), ("a>c c>b", "c", 'c'), ("a>b", "b", 'b'), ("a>c b>c c>b", "", 'b'), ("a>b b>c", "", 'c'), ("", "a", 'a'), ("", "b", 'a'), ("", "a b", 'a') })
+        // Of several friends, the most important one goes first (1). Somebody without company lets nobody go first (2, 3). Of those who wait for each other it's the most important one, whoever of them was asked first (4). Nobody waits for a friend who's somewhere else.
+        foreach (var (likes, without, gets, away) in new[] { ("a>b a>c", "", 'b'), ("a>c a>b", "", 'b'), ("a>c c>b", "c", 'c'), ("a>b", "b", 'b'), ("a>c b>c c>b", "", 'b'), ("a>b b>c", "", 'c'), ("", "a", 'a'), ("", "b", 'a'), ("", "a b", 'a') }.Select(c => (c.Item1, c.Item2, c.Item3, "")).Append(("a>b b>c", "", 'a', "b")))
             foreach (string[] names in new[] { new[] { "ada", "mia", "zoe" }, ["ada", "zoe", "mia"], ["mia", "ada", "zoe"], ["mia", "zoe", "ada"], ["zoe", "ada", "mia"], ["zoe", "mia", "ada"] })
             {
-                string slot = $"first-{likes.Replace('>', '-').Replace(' ', '_')}-{without.Replace(' ', '_')}-{string.Join("-", names)}.sim";
+                string slot = $"first-{away}-{likes.Replace('>', '-').Replace(' ', '_')}-{without.Replace(' ', '_')}-{string.Join("-", names)}.sim";
                 string Name(char who) => names[who - 'a'];
                 using var town = new Town(Path.Combine(directory, slot), [("home", "well", 4)]);
                 town.Game.DefineResource(new("cup", 1_000)); town.Game.DefineAction(new("drink", 1, "cup", 1, 1, [new("water", 20)]) { Discretionary = true }); town.Game.SupplyTarget(new("last", "cup", 1, 1));
                 foreach (string who in names.Order(StringComparer.Ordinal))
                 {
                     char part = (char)('a' + Array.IndexOf(names, who));
-                    town.Person(who, "home", new(true, 0, 2, 0, 0, 100) { CompanyWeight = without.Contains(part) ? null : 100 }, importance: 100 - 40 * (part - 'a')); town.Game.AddNeed(new(who, "water", 100));
+                    town.Person(who, away.Contains(part) ? "well" : "home", new(true, 0, 2, 0, 0, 100) { CompanyWeight = without.Contains(part) ? null : 100 }, importance: 100 - 40 * (part - 'a')); town.Game.AddNeed(new(who, "water", 100));
                 }
                 foreach (string pair in likes.Split(' ', StringSplitOptions.RemoveEmptyEntries)) town.Likes(Name(pair[0]), Name(pair[2]), 60);
                 town.To(5); town.Game.ReviseHabitat(new(3, "attach", "home", "last"));
                 var got = new List<string>();
                 while (town.Now < 40) { town.To(town.Now + 1); got.AddRange(names.Where(who => town.Of(who).Step is { ActionId: "drink" } && !got.Contains(who))); }
-                Require(got.SequenceEqual([Name(gets)]), $"{likes}, without company {without}, {string.Join(" ", names)}: {string.Join(" ", got)} instead of {Name(gets)}");
+                Require(got.SequenceEqual([Name(gets)]), $"{likes}, without company {without}, away {away}, {string.Join(" ", names)}: {string.Join(" ", got)} instead of {Name(gets)}");
             }
     }
 
@@ -610,6 +610,79 @@ internal static class CompanyContract
             }
             Require(last.Values.All(n => n == 24), $"Company {along}, in the end they've heard {heard[^1]}.");
             string all = string.Join("\n", heard); before ??= all; Require(all == before, "They hear it at another time than without company.");
+        }
+    }
+
+    // Tess has found out how to work the clay, and Pia is there with nothing to do. She learns it from Tess once, and that's how she remembers it, also if Tess leaves in the same tick.
+    private static void WhatTheyLearn(string directory)
+    {
+        foreach (bool leaves in new[] { false, true }) foreach (int? along in new int?[] { null, 100 }) foreach (var (tess, pia) in new[] { ("tess", "pia"), ("pia", "tess") })
+        {
+            using var game = EngineSession.Connect(new(1, "pit", ["actorIds", "opportunities", "actionOutcomes", "witnesses"], ["identity", "behavior", "social", "memory"]), Path.Combine(directory, $"learn-{leaves}-{along}-{tess}.sim"));
+            game.DefineNeed(new("use", 100, 0)); game.DefineResource(new("clay", 100_000)); game.DefineResource(new("toy", 100_000)); game.DefineAction(new("dig", 1, "clay", 1, 1, [new("use", 1)])); game.DefineAction(new("play", 1, "toy", 1, 1, [new("use", 1)]));
+            game.SupplyTarget(new("pit", "clay", 90_000, 1)); game.SupplyTarget(new("toy", "toy", 90_000, 1));
+            game.SetupAutonomy(new([new("home", ["yard"], []), new("yard", ["home"], ["pit", "toy"])], [new TrialLaw("clay", 37, 1)], Retention: 5_000)); game.ReviseHabitat(new(1, "connect", "home", "yard", 30)); game.ReviseHabitat(new(2, "connect", "yard", "home", 30));
+            void Person(string who, string place, int importance, DiscretionaryPolicy? free) { game.BindActor(new(who, who, "person", Capabilities: ["witness"])); game.AddNeed(new(who, "use", 100)); game.EnrollActor(new(who, place, Importance: importance) { Discretionary = free }); }
+            Person(tess, "yard", 0, null); Person("zz", "home", 0, Town.Free(along: along));
+            long now = 0, batch = 0; void To(long until) { while (now < until) { now++; while (!game.AdvanceAutonomy(new(now, 512, ++batch)).CaughtUp) { } } }
+            game.SetCommitment(new(tess, "dig", "guild", 1, "dig", 1, 40, 50, "pit")); To(40); Require(game.ReadAutonomy(new(tess)).Actor!.Techniques.Single().Setting == 37, "Setup: she finds it out.");
+            Person(pia, "home", 50, Town.Free()); game.SetCommitment(new(pia, "come", "guild", 1, "play", 41, 90, 50, "toy"));
+            // Pia comes to the yard in tick 71 and is done in tick 72. That's when she has nothing to do.
+            if (leaves) game.SetCommitment(new(tess, "stay", "guild", 1, "play", 1, 71, 40, "toy")); To(200);
+            var mind = game.ReadAutonomy(new(pia)).Actor!; var lessons = game.Recall(pia, 256).Where(r => r.Kind == "lesson").ToArray();
+            Require(lessons.Length == 1 && mind.Techniques.SingleOrDefault() is { Setting: 37 } known && known.Teacher == tess && known.LearnedAt == lessons[0].Tick, $"Tess leaves {leaves}, company {along}, {pia} remembers {lessons.Length} lessons and knows {Text(mind.Techniques)}. {Text(lessons)}");
+        }
+    }
+
+    // Ada has only found out so far that she has nothing to do, and the tick isn't over. Then the game gives both of them the same to do. She's more important, so she still goes first.
+    private static void SomethingToDoAfterAll(string directory)
+    {
+        foreach (string what in new[] { "promise", "need" }) foreach (int? along in new int?[] { null, 100 }) foreach (bool reopen in new[] { false, true }) foreach (var (first, other) in new[] { ("ada", "zoe"), ("zoe", "ada") })
+        {
+            string slot = Path.Combine(directory, $"after-{what}-{along}-{reopen}-{first}.sim"); var manifest = new HostManifest(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]); var game = EngineSession.Connect(manifest, slot);
+            game.DefineNeed(new("water", 100, 0)); game.DefineResource(new("cup", 1_000)); game.DefineAction(new("drink", 1, "cup", 1, 1, [new("water", 20)])); game.SupplyTarget(new("last", "cup", 1, 1)); game.SetupAutonomy(new([new("home", [], ["last"])]));
+            foreach (string who in new[] { other, first }) { game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "water", 100)); game.EnrollActor(new(who, "home", Importance: who == first ? 50 : 0) { Discretionary = who == first ? Town.Free(along: along) : null }); }
+            void Give() { foreach (string who in new[] { other, first }) if (what == "need") game.ReportNeedDelta(new("town", "thirst-" + who, who, "water", -80, 0, "test", "test")); else game.SetCommitment(new(who, "sip", "guild", 1, "drink", 0, 3, 50, "last")); }
+            game.AdvanceAutonomy(new(0, 1, 1)); if (reopen) { game.Save(); game.Dispose(); game = EngineSession.Connect(manifest, slot); }
+            Require(along == null || game.ReadAutonomy(new(first)).Actor!.Priority < 0, "Setup: she's been put back."); Give(); for (int i = 2; !game.AdvanceAutonomy(new(9, 1, i)).CaughtUp; i++) { }
+            string got = string.Join(" ", new[] { first, other }.Where(who => game.ReadAutonomy(new(who)).Actor!.Experience.Any(e => e.ActionId == "drink"))); Require(got == first, $"{first} is more important, {what}, company {along}, opened again {reopen}: {got}"); game.Dispose();
+        }
+    }
+
+    // Whatever gets somebody up who'd have decided later also puts them back in the usual order if they've only been put back so far.
+    private static void WhateverHappens(string directory)
+    {
+        var all = new (string What, bool Host, Action<EngineSession>? Before, Action<EngineSession, long> Then)[]
+        {
+            ("promise", false, null, (g, now) => g.SetCommitment(new("ada", "sip", "guild", 1, "play", now, now + 3, 50, "toy"))),
+            ("free time", false, null, (g, now) => g.SetDiscretionaryPolicy(new("ada", 1, Town.Free(3, along: 100)))),
+            ("fire", false, null, (g, now) => g.ReportHazard(new("fire", "site", 30, "fire", now, 1, "watch", ["home"]))),
+            ("fire on the way", false, g => g.SetCommitment(new("ada", "later", "guild", 1, "play", 90, 99, 50)), (g, now) => g.ReportHazard(new("fire", "site", 30, "fire", now, 1, "watch", ["yard"]))),
+            ("region", false, g => g.DefineRegion(new("def", 0, "land", SiteIds: ["home"])), (g, now) => g.SetRegionPolicy(new("shut", now, "land", GateTransit: true, AllowNeutralAccess: false, AllowedAffiliations: ["crown"]))),
+            ("order", true, g => { g.DefineProcedure(new("filling", 1, [new("fill", "empty", "full", 2)])); g.ReportFacility(new("ada", "home", "guild", 1, 0, true, true, [])); }, (g, now) => g.OpenOrder(new("jug", "ada", "jug", 1, "empty", "filling", 1, "full", "home", "guild", 900, Importance: 30))),
+            ("ticket", true, g => { g.DefineProcedure(new("filling", 1, [new("fill", "empty", "full", 2)])); g.ReportFacility(new("ada", "home", "guild", 1, 0, true, true, [])); }, (g, now) => g.PostShortageOrder(new("ticket", "jug", "jug", 1, "empty", "filling", 1, "full", "home", "guild", 60, Importance: 60, ShortageTargetId: "toy", ShortageThreshold: 5)))
+        };
+        foreach (var (what, host, before, then) in all) foreach (bool reopen in new[] { false, true })
+        {
+            string slot = Path.Combine(directory, $"happens-{what.Replace(' ', '-')}-{reopen}.sim"); var manifest = new HostManifest(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social", "regions"]); var game = EngineSession.Connect(manifest, slot);
+            game.DefineNeed(new("fun", 100, 0)); game.DefineResource(new("toy", 1_000)); game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 1)])); game.SupplyTarget(new("toy", "toy", 1, 1)); game.SetupAutonomy(new([new("home", ["yard"], ["toy"]), new("yard", ["home"], [])], Execution: host ? "host" : "sim"));
+            foreach (string who in new[] { "ada", "zoe" }) { game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "fun", 100)); game.EnrollActor(new(who, "home", Importance: who == "ada" ? 50 : 0) { Discretionary = who == "ada" ? Town.Free(along: 100) : null }); }
+            before?.Invoke(game); long now = 0; int batch = 0; Mind Ada() => game.ReadAutonomy(new("ada")).Actor!; for (; now < 60 && Ada() is not { Priority: < 0, Turns: > 0 }; ) if (game.AdvanceAutonomy(new(now, 1, ++batch)).CaughtUp) now++;
+            if (reopen) { game.Save(); game.Dispose(); game = EngineSession.Connect(manifest, slot); }
+            Require(Ada() is { Priority: < 0 } && Ada().Due == now, $"Setup, {what}: she's been put back. {Text(Ada())}"); then(game, now);
+            Require(Ada().Priority >= 0 && Ada().Due == now, $"{what}, opened again {reopen}: {Text(Ada())}"); for (int i = 0; !host && !game.AdvanceAutonomy(new(now + 9, 1, ++batch)).CaughtUp; i++) Require(i < 200, $"{what}: it never ends."); game.Dispose();
+        }
+    }
+
+    // Two who like each other are equally important, and only one of them has something to do. Whoever that is goes, and the other one goes along, whatever they're called.
+    private static void WhoGoesFirst(string directory)
+    {
+        string? before = null;
+        foreach (var (busy, free) in new[] { ("ada", "zoe"), ("zoe", "ada") })
+        {
+            using var town = new Town(Path.Combine(directory, $"who-{busy}.sim"), [("home", "well", 4)]); town.Person(busy, "home", Town.Free(along: 100)); town.Person(free, "home", Town.Free(along: 100)); town.Likes(busy, free, 60); town.Likes(free, busy, 60);
+            foreach (int at in new[] { 10, 40, 70 }) town.Promises(busy, "well", at, at + 5); town.To(100); string ways = string.Join(", ", town.Seen); before ??= ways;
+            Require(town.Together(busy, free, "home>well") >= 10 && ways == before, $"{busy} has something to do: {ways}");
         }
     }
 

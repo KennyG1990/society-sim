@@ -7,6 +7,8 @@ internal sealed partial class Behavior
     // Whoever has free time decides after everybody else in the same tick, when those who leave have set off. Their priority is this much lower until then, so it's below 0.
     private const int Last = 101_001;
     private bool hasFreeTime;
+    // When they decide next. Whoever has been put back has already looked around in this tick, so for anything that happens afterwards it's like the next one: they look again, in the usual order.
+    private static long DecidesAt(Mind m) => m.Priority < 0 ? m.Due + 1 : m.Due;
     // Who has left a place and isn't at the next one yet, by the place they've left. Who goes along with whom. Both follow from the minds, so they aren't saved.
     private readonly Dictionary<string, SortedSet<string>> setOut = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SortedSet<string>> company = new(StringComparer.Ordinal);

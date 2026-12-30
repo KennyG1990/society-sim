@@ -285,7 +285,7 @@ internal sealed partial class Behavior
             ? new DiscretionaryState(input.Revision, normalized)
             : curState with { Revision = input.Revision, Policy = normalized, Active = nextActive };
         var updated = m with { Discretionary = nextState };
-        if (m.Step == null && !m.Waiting && m.Due > tick && queue.Contains(Key(m)) &&
+        if (m.Step == null && !m.Waiting && DecidesAt(m) > tick && queue.Contains(Key(m)) &&
             (normalized.Enabled || curState?.Active != null))
         {
             queue.Remove(Key(m));

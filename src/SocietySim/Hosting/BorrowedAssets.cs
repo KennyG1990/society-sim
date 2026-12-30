@@ -720,7 +720,7 @@ internal sealed partial class Behavior
 
     private void WakeAssetHolder(string actorId)
     {
-        if (minds.TryGetValue(actorId, out var m) && m.Step == null && !m.Waiting && m.RetiredAt == null && m.Due > tick)
+        if (minds.TryGetValue(actorId, out var m) && m.Step == null && !m.Waiting && m.RetiredAt == null && DecidesAt(m) > tick)
         {
             queue.Remove(Key(m));
             Schedule(m with { Due = tick, Priority = Urgency(m.Profile, tick) });
@@ -821,7 +821,7 @@ internal sealed partial class Behavior
             if (!relevant) continue;
             if (l.DueNotifiedAt != null)
                 assets[assetId] = a with { ActiveLoan = l with { DueNotifiedAt = null } };
-            if (minds.TryGetValue(a.HolderId, out var m) && m.RetiredAt == null && m.Step == null && !m.Waiting && m.Due > tick)
+            if (minds.TryGetValue(a.HolderId, out var m) && m.RetiredAt == null && m.Step == null && !m.Waiting && DecidesAt(m) > tick)
             {
                 WakeAssetHolder(a.HolderId);
                 changed = true;
@@ -881,7 +881,7 @@ internal sealed partial class Behavior
             if (minds.TryGetValue(a.HolderId, out var m) && m.RetiredAt == null && m.Step == null && !m.Waiting)
             {
                 assets[assetId] = a with { ActiveLoan = l with { DueNotifiedAt = tick, OrderEnded = orderEnded } };
-                if (m.Due > tick)
+                if (DecidesAt(m) > tick)
                 {
                     WakeAssetHolder(a.HolderId);
                     woke = true;
