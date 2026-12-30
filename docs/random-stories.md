@@ -120,7 +120,7 @@ STORYGRID=1 STORYVILLAGES=failing STORIES=100 dotnet run --project tests/HostCon
 Eight to fourteen people live in a few houses around a square. One of them keeps the shop there, about two thirds of the others farm, and the rest fish. What they bring in goes to the shop, and everybody buys their food there. The game does what a game does: it fills the shelf, sets the price of the day, says who was with whom, and tells people what they've seen. After a quarter of the time, one of them falls out with the shopkeeper. For the next quarter the shop buys nothing from them, and what they bring in doesn't get onto the shelf.
 
 - **`quiet`**: there's enough. Hardly anybody ever has nothing left to eat.
-- **`failing`**: after 200 of the 600 ticks the field is gone. Nobody tells the farmers. The bread runs out, fish gets dear, and from tick 400 on many people have nothing left to eat much of the time.
+- **`failing`**: after 200 of the 600 ticks the field is gone. Nobody tells the farmers. The bread runs out and fish gets dear. From tick 400 on, more than a third of the people have nothing left to eat at times, and one in five more than a quarter of the time.
 
 A part that hardly matters while there's enough can matter a lot when there isn't. So it's worth looking at both.
 
