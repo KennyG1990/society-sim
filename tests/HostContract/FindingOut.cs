@@ -8,7 +8,7 @@ internal static class FindingOutContract
 {
     internal static void Check(string directory)
     {
-        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, TiredAndHungry, NothingToNotice, WhatTheyPromise, WhatTheyreOffered, WhatAnOrderTakes, RedWasGood, OnlyACopy, TooWeakAndInterrupted, LikingWhatALookPromises, DoesNothing, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, TiredAndHungry, NothingToNotice, FullOfItDoesntCount, OnlyForWhatBothers, FireWhileTheyreWeak, AShareBeforeAPromise, WhatTheyPromise, WhatTheyreOffered, WhatAnOrderTakes, RedWasGood, OnlyACopy, TooWeakAndInterrupted, LikingWhatALookPromises, DoesNothing, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
             () => SameLife(directory), () => WithoutIt(directory), () => BrokenSaves(directory));
         Console.WriteLine("PASS: #770 whoever learns finds out what things do for them");
     }
@@ -36,7 +36,7 @@ internal static class FindingOutContract
         var game = EngineSession.Connect(world ?? World(), slot); game.DefineNeed(new("food", 100, 1)); game.DefineNeed(new("strength", 100, 0));
         foreach (var t in things)
         {
-            game.DefineResource(new(t.Id, 1_000_000) { Looks = t.Looks }); game.SupplyTarget(new("t-" + t.Id, t.Id, t.Units, 1));
+            game.DefineResource(new(t.Id, 1_000_000) { Looks = t.Looks }); if (t.Units > 0) game.SupplyTarget(new("t-" + t.Id, t.Id, t.Units, 1));
             game.DefineAction(new(t.Id, 1, t.Id, t.Parts ? t.Takes : 1, t.Takes, t.Does) { Divisible = t.Parts ? true : null, Discretionary = t.Fun ? true : null, Family = t.Family });
         }
         game.SetupAutonomy(new([new("here", [], [.. things.Select(t => "t-" + t.Id)])], Execution: execution, Retention: 5_000)); Join(game, who, food, threshold, learns, likes, free);
@@ -291,23 +291,77 @@ internal static class FindingOutContract
     }
 
     // An offer doesn't tell them what it's good for.
+    // They're too weak for what they've begun, and don't know that. When a fire breaks out they stop at the next tick, however big the game's steps are.
+    private static void FireWhileTheyreWeak()
+    {
+        var lives = new List<string>();
+        foreach (int step in new[] { 1, 3, 7, 40 })
+        {
+            using var game = Meadow([new("graze", null, Food(20), new("strength", -40)) { Takes = 10, Parts = true }], food: 20); Require(game.ReviseHabitat(new(1, "add", "yard")) && game.ReviseHabitat(new(2, "connect", "here", "yard")) && game.ReviseHabitat(new(3, "connect", "yard", "here")), "Setup: a way out.");
+            game.ReportNeedDelta(new("meadow", "blow", "wing", "strength", -98, 0, "game", "a blow")); game.AdvanceAutonomy(new(0, 256, 1)); Require(game.ReadAutonomy(new("wing")).Actor!.Step?.ActionId == "graze", "Setup: they graze.");
+            game.ReportHazard(new("fire", "site", 100, "fire", 0, 60, 1, "watch", ["here"])); var log = Play(game, 40, step); lives.Add($"{log.First(e => e.Kind != "idle").Tick} {Text(Knows(game, "graze"))}");
+        }
+        Require(lives.Distinct().Count() == 1 && lives[0].StartsWith("1 ", StringComparison.Ordinal), string.Join(", ", lives));
+    }
+
+    // A share of the group's work takes until after they've promised to cook. Whether they begin with it depends on how important the promise is, and not on what cooking would do for them: they don't know that.
+    private static void AShareBeforeAPromise()
+    {
+        var begins = new HashSet<string>();
+        foreach (int importance in new[] { 10, 45, 55, 90 })
+        {
+            var lives = new List<string>();
+            foreach (NeedEffect[] does in new NeedEffect[][] { [], [Food(60)], [new("strength", -60)] })
+            {
+                using var game = EngineSession.Connect(World() with { Judgment = "exact" }); game.DefineNeed(new("food", 100, 0, 10)); game.DefineNeed(new("strength", 100, 0)); foreach (var (id, takes, what) in new[] { ("raise", 10, Array.Empty<NeedEffect>()), ("cook", 1, does) }) { game.DefineResource(new(id, 1_000)); game.DefineAction(new(id, 1, id, 1, takes, what)); game.SupplyTarget(new(id, id, 900, 1)); }
+                game.SetupAutonomy(new([new("here", ["wood"], ["raise"]) { Attributes = new() { ["places"] = 0 } }, new("wood", ["here"], ["cook"])], Retention: 5_000)); game.BindActor(new("wing", "wing", "creature", Affiliations: ["north"])); game.AddNeed(new("wing", "food", 80)); game.AddNeed(new("wing", "strength", 100)); game.EnrollActor(new("wing", "here", 50) { Learns = true });
+                game.SetCommitment(new("wing", "word", "guild", 1, "cook", 8, 14, importance)); game.SetGroupPlan(new("north", 1, "here", [new("rest", "places", 60) { Enough = 9 }])); game.OfferProject(new("north", "more", 1, ["rest"]) { ActionId = "raise", TargetId = "raise", Within = 12 });
+                lives.Add(string.Join(" ", Play(game, 30).Where(e => e.Kind == "completed").Take(1).Select(e => $"{e.Tick}{e.Step!.ActionId}")));
+            }
+            Require(lives.Distinct().Count() == 1, $"{importance}: {string.Join(", ", lives)}"); begins.Add(lives[0]);
+        }
+        Require(begins.Count > 1, "Setup: importance matters. " + string.Join(", ", begins));
+    }
+
     private static void WhatTheyreOffered()
     {
-        foreach (bool linked in new[] { true, false })
+        foreach (string how in new[] { "right", "duty", "work" })
         {
             var answers = new List<string>();
             foreach (NeedEffect[] does in new NeedEffect[][] { [], [Food(60)], [Food(-60)] })
             {
                 using var game = EngineSession.Connect(World()); game.DefineNeed(new("food", 100, 1)); game.DefineNeed(new("strength", 100, 0)); game.DefineResource(new("thing", 1_000)); game.DefineAction(new("try", 1, "thing", 1, 1, does) { AgreementOnly = true }); game.SupplyTarget(new("thing", "thing", 900, 1));
                 game.SetupAutonomy(new([new("here", [], ["thing"])], Retention: 5_000)); Join(game, "wing"); Join(game, "bo"); game.ReportEntitlement(new("meadow", "card", "guild", 1, 0, 100, true, TargetId: "thing"));
-                game.SubmitOffer(new("p", 1, "wing", "bo", "guild", 5, [linked ? new OfferTerm("t") { ValidUntil = 60, Rights = [new LinkedRight("r", "card", 0, 60, ActionId: "try", Version: 1, TargetId: "thing")] } : new OfferTerm("t", "try", 1, "thing", 2, 30)]));
+                game.SubmitOffer(new("p", 1, "wing", "bo", "guild", 5, [how == "work" ? new OfferTerm("t", "try", 1, "thing", 2, 30) : how == "right" ? new OfferTerm("t") { ValidUntil = 60, Rights = [new LinkedRight("r", "card", 0, 60, ActionId: "try", Version: 1, TargetId: "thing")] } : new OfferTerm("t") { ValidUntil = 60, Duties = [new LinkedDuty("d", "try", 1, "thing", 2, 30)] }]));
                 var answer = game.ConsiderOffer(new("p", 1, "wing", "guild")); answers.Add($"{answer.Decision} {answer.Reason}");
             }
-            Require(answers.Distinct().Count() == 1, $"Linked: {linked}. {string.Join(", ", answers)}");
+            Require(answers.Distinct().Count() == 1, $"As a {how}: {string.Join(", ", answers)}");
         }
     }
 
     // The order takes more strength than they have, although they aren't tired enough to rest for their own sake. They try whether the bed helps.
+    // They've eaten yellow things while they were rested, so they couldn't notice whether yellow is good against being tired. When they are, they'd as soon try another yellow thing as a blue one.
+    private static void FullOfItDoesntCount()
+    {
+        int yellow = 0;
+        for (int i = 0; i < 40; i++)
+        {
+            string me = "wing" + i; using var game = Meadow([new("sun", ["yellow"], Food(60)), new("lemon", ["yellow"], new NeedEffect("strength", 40)) { Units = 0 }, new("bell", ["blue"], new NeedEffect("strength", 40)) { Units = 0 }], who: me); Play(game, 200); Require(Knows(game, "sun", me) is { Times: > 2, AtLeast: ["strength"] }, "Setup: " + Text(Knows(game, "sun", me)));
+            Require(game.ReviseHabitat(new(1, "detach", "here", "t-sun")), "Setup: no sun any more."); foreach (string id in new[] { "lemon", "bell" }) game.SupplyTarget(new("t-" + id, id, 900, 1)); game.ReportNeedDelta(new("meadow", "run", me, "strength", -90, 200, "game", "a long flight")); yellow += Did(Play(game, 260), me).First(d => d != "sun") == "lemon" ? 1 : 0;
+        }
+        Require(yellow is > 8 and < 32, $"{yellow} of 40 try the yellow one first.");
+    }
+
+    // They're hungry and a bit tired, but not so much that it bothers them. So they don't hope that something new is good for that too, and stay with what they know.
+    private static void OnlyForWhatBothers()
+    {
+        for (int i = 0; i < 20; i++)
+        {
+            string me = "wing" + i; using var game = Meadow([new("flower", ["red"], Food(8)), new("stone", ["grey"]) { Units = 0 }], who: me, world: World() with { Judgment = "exact" }); game.ReportNeedDelta(new("meadow", "run", me, "strength", -24, 0, "game", "a long flight")); Play(game, 20); Require(Knows(game, "flower", me) is { Times: > 1 }, "Setup: they know the flower.");
+            game.SupplyTarget(new("t-stone", "stone", 900, 1)); Require(!Did(Play(game, 60), me).Contains("stone"), $"Creature {i} tries the stone.");
+        }
+    }
+
     private static void WhatAnOrderTakes()
     {
         foreach (bool learns in new[] { false, true })
@@ -345,7 +399,7 @@ internal static class FindingOutContract
                 string me = "wing" + i; var free = way == "free"; using var game = EngineSession.Connect(World() with { Judgment = "exact", Enable = ["identity", "behavior", "deliberation"] }); foreach (var (need, falls) in new[] { ("food", 0), ("strength", 0), ("fame", 0) }) game.DefineNeed(new(need, 100, falls));
                 var things = new List<string>(); void Add(string id, string look, params NeedEffect[] does) { things.Add(id); game.DefineResource(new(id, 1_000) { Looks = [look] }); game.DefineAction(new(id, 1, id, 1, 1, does) { Discretionary = free ? true : null }); game.SupplyTarget(new(id, id, 900, 1)); }
                 // Without a liking, they'd take the first by its name.
-                foreach (var (id, look) in new[] { ("a", "blue"), ("b", "yellow") }) if (way == "steps") Add(id, look, new NeedEffect("strength", 30)); else Add(id, look, new NeedEffect("fame", 5));
+                foreach (var (id, look) in new[] { ("a", "blue"), ("b", "yellow") }) if (way == "steps") Add(id, look, new NeedEffect("strength", id == "a" ? 40 : 30)); else Add(id, look, new NeedEffect("fame", 5));
                 if (way == "steps") Add("dig", "grey", Food(60), new NeedEffect("strength", -30));
                 game.SetupAutonomy(new([new("here", [], [.. things])], Retention: 5_000)); game.BindActor(new(me, me, "creature")); game.AddNeed(new(me, "food", way == "steps" ? 10 : 100)); game.AddNeed(new(me, "strength", way == "steps" ? 0 : 100)); game.AddNeed(new(me, "fame", 50));
                 game.EnrollActor(new(me, "here", way == "goal" ? 1 : 40) { Discretionary = free ? new(true, SelfMaintenanceWeight: 60) : null }); Like(game, me, "yellow", 90); if (way == "goal") Require(game.SetAmbition(new(me, "fame", 1, 100, 5, Depth: 3) { Rivals = [] }), "Setup: a goal.");

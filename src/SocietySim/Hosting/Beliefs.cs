@@ -71,11 +71,11 @@ internal sealed partial class Behavior
                 }
                 sum += felt / times;
             }
-            // As long as nothing speaks against it, there's always a little hope. With nothing left, they try even what looks bad.
+            // As long as nothing speaks against it, there's always a little hope.
             int hope = (int)Math.Clamp(sum / likes.Length / 100, -capacity, capacity);
-            hopes.Add(new(level.NeedId, hope > 0 ? hope : sum >= 0 || Level(level, tick) == 0 ? 1 : Math.Min(hope, -1)));
+            hopes.Add(new(level.NeedId, hope > 0 ? hope : sum >= 0 ? 1 : Math.Min(hope, -1)));
         }
-        // With something at 0, they no longer care what else it could cost them. Whatever looks better comes first.
+        // With something at 0, they try even what looks bad, and no longer care what else it could cost them. Whatever looks better comes first.
         if (hopes.Exists(h => h.Delta < 0) && Score(actor, rule with { Effects = [.. hopes] }, tick, 0) <= 0 && hopes.Where(h => Level(actor.Levels.First(l => l.NeedId == h.NeedId), tick) == 0).ToArray() is { Length: > 0 } urgent)
             return [.. urgent.Select(h => h with { Delta = 1 })];
         return [.. hopes];

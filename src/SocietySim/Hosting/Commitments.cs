@@ -999,7 +999,7 @@ internal sealed partial class Behavior
                 {
                     long start=Window(g.Rule,tick);
                     if (start<=tick) start+=g.Rule.Period;
-                    var rule=actions[g.Rule.ActionId];
+                    var rule=AsPromised(m,actor,actions[g.Rule.ActionId]);
                     if (start>tick && Fits(g,start,start+rule.Duration,identity))
                         yield return new(g.Rule,home,start,start,Score(actor,rule,start,0,g.Rule.Family)+g.Rule.Importance*100L-g.Rule.EstimatedCost,false);
                 }

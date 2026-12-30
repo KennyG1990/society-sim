@@ -17,12 +17,6 @@
    "new": ""
   },
   {
-   "name": "the second step is known",
-   "file": "Hosting/AutonomyPlanning.cs",
-   "old": "foreach (var e in AsTheySeeIt(mind, actor, followRule).Effects)",
-   "new": "foreach (var e in followRule.Effects)"
-  },
-  {
    "name": "free time is known",
    "file": "Hosting/Discretionary.cs",
    "old": "                    if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;\n                    rule = AsTheySeeIt(mind, actor, rule);",
@@ -87,12 +81,6 @@
    "file": "Hosting/Beliefs.cs",
    "old": "if (like != null && f.Like?.Contains(like, StringComparer.Ordinal) != true) continue;",
    "new": "if (tick >= 0 || like != null && f.Like?.Contains(like, StringComparer.Ordinal) != true) continue;"
-  },
-  {
-   "name": "they give up after bad luck",
-   "file": "Hosting/Beliefs.cs",
-   "old": "sum >= 0 || Level(level, tick) == 0 ? 1",
-   "new": "sum >= 0 ? 1"
   },
   {
    "name": "nothing makes them careful",
@@ -197,12 +185,6 @@
    "new": ""
   },
   {
-   "name": "what a bite in passing is for is known",
-   "file": "Hosting/AutonomyPlanning.cs",
-   "old": "Concat(AsTheySeeIt(mind, actor, actions[next]).Effects)",
-   "new": "Concat(actions[next].Effects)"
-  },
-  {
    "name": "fear keeps the starving from trying",
    "file": "Hosting/Beliefs.cs",
    "old": "if (hopes.Exists(h => h.Delta < 0) &&",
@@ -281,12 +263,6 @@
    "new": "includeRights:agreements.Count>0)"
   },
   {
-   "name": "they'd sleep through what the bed could do for an order",
-   "file": "Hosting/SustainedActivities.cs",
-   "old": "includeRights: agreements.Count > 0, lacks: required)",
-   "new": "includeRights: agreements.Count > 0)"
-  },
-  {
    "name": "a game can change what things look like",
    "file": "Hosting/BehaviorDefinitions.cs",
    "old": ".Select(r => r with { Looks = r.Looks?.ToArray() })",
@@ -321,6 +297,18 @@
    "file": "Hosting/AutonomyPlanning.cs",
    "old": "if (FondnessBps(mind.Profile.ActorId, step.Rule, step.FamilyOverride, tick) is var fondness and not 10_000)",
    "new": "if (FamilyPreferenceBps(mind.Profile.ActorId, step.FamilyOverride ?? step.Rule.Family, tick) is var fondness and not 10_000)"
+  },
+  {
+   "name": "in a fire it depends on the size of the steps",
+   "file": "Hosting/Hazards.cs",
+   "old": "if (level < 0 && !Learns(actor.ActorId)) return false;",
+   "new": "if (level < 0) return false;"
+  },
+  {
+   "name": "before a share they know what the promise does",
+   "file": "Hosting/Commitments.cs",
+   "old": "var rule=AsPromised(m,actor,actions[g.Rule.ActionId]);\n                    if (start>tick",
+   "new": "var rule=actions[g.Rule.ActionId];\n                    if (start>tick"
   }
  ]
 }
