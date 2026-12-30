@@ -35,7 +35,7 @@ internal static class PlaceRelationsContract
         {
             this.slot = slot; string[] sorted = [.. places.Order(StringComparer.Ordinal)];
             manifest = new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"])
-                { CheckpointEncoding = encoding, Compaction = retain == null ? null : new CompactionPolicy(8, 8, 8) { RetainHabitatChanges = retain } };
+                { Judgment = "exact", CheckpointEncoding = encoding, Compaction = retain == null ? null : new CompactionPolicy(8, 8, 8) { RetainHabitatChanges = retain } };
             Game = EngineSession.Connect(manifest, slot);
             Game.DefineNeed(new("fun", 100, 0)); Game.DefineResource(new("toy", 1_000_000)); Game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 1)]));
             foreach (string place in sorted) Game.SupplyTarget(new("toy-" + place, "toy", 90_000, 1));
@@ -210,13 +210,13 @@ internal static class PlaceRelationsContract
         Site[] Sites(params SiteRelation[] first) => [new("camp", ["hill"], []), new("hill", ["camp"], []) { Relations = first }];
         void No(string why, params SiteRelation[] first)
         {
-            using var game = EngineSession.Connect(new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, "given-no.sim"));
+            using var game = EngineSession.Connect(new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" }, Path.Combine(directory, "given-no.sim"));
             Refuse(why, () => game.SetupAutonomy(new(Sites(first)))); game.SetupAutonomy(new(Sites()));
         }
         No("unknown or retired", new SiteRelation("sees", "moon", 5)); No("another place", new SiteRelation("sees", "hill", 5)); No("from 1 to", new SiteRelation("sees", "camp", 0)); No("from 1 to", new SiteRelation("sees", "camp", 1_001));
         No("each only once", new("sees", "camp", 5), new("sees", "camp", 6)); No("Name each relation once", new SiteRelation("sees", "camp", 5) { Incoming = true }); No("", new SiteRelation(" ", "camp", 5));
         // The same setup again is fine, and another one isn't.
-        using var twice = EngineSession.Connect(new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, "given-twice.sim"));
+        using var twice = EngineSession.Connect(new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" }, Path.Combine(directory, "given-twice.sim"));
         Require(twice.SetupAutonomy(new(Sites(new("sees", "camp", 5), new("hears", "camp", 5)))) && !twice.SetupAutonomy(new(Sites(new("hears", "camp", 5), new("sees", "camp", 5) { Incoming = false }))), "The same places again.");
         Refuse("different habitat", () => twice.SetupAutonomy(new(Sites(new SiteRelation("sees", "camp", 5)))));
     }
@@ -270,7 +270,7 @@ internal static class PlaceRelationsContract
     {
         foreach (bool road in new[] { false, true }) foreach (bool been in new[] { false, true })
         {
-            string slot = Path.Combine(directory, $"across-{road}-{been}.sim"), at = $"Road {road}, has been at the forge {been}"; var manifest = new HostManifest(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "regions"]); var game = EngineSession.Connect(manifest, slot);
+            string slot = Path.Combine(directory, $"across-{road}-{been}.sim"), at = $"Road {road}, has been at the forge {been}"; var manifest = new HostManifest(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "regions"]) { Judgment = "exact" }; var game = EngineSession.Connect(manifest, slot);
             game.DefineNeed(new("fun", 100, 0)); game.DefineResource(new("toy", 1_000_000)); game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 1)])); foreach (string place in new[] { "camp", "forge", "lot" }) game.SupplyTarget(new("toy-" + place, "toy", 90_000, 1));
             game.SetupAutonomy(new([new("camp", ["lot"], ["toy-camp"]), new("forge", ["lot"], ["toy-forge"]), new("lot", ["camp", "forge"], ["toy-lot"])], Retention: 60)); int map = 0; void Noise(int value) => game.ReviseHabitat(new(++map, "relate", "forge", "lot") { Relation = "noise", Value = value });
             Noise(700); game.BindActor(new(Ada, Ada, "person", Affiliations: ["rebels"])); game.AddNeed(new(Ada, "fun", 100)); game.EnrollActor(new(Ada, "lot")); game.DefineRubric(new("sleep", 1) { Relations = [new("noise") { Incoming = true, Max = 600 }] });
@@ -294,7 +294,7 @@ internal static class PlaceRelationsContract
     {
         foreach (int after in new[] { 900, 0 }) foreach (var (from, to) in new[] { ("north", "south"), ("south", "north") })
         {
-            string slot = Path.Combine(directory, $"twice-{after}-{from}.sim"); var manifest = new HostManifest(1, "roads", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+            string slot = Path.Combine(directory, $"twice-{after}-{from}.sim"); var manifest = new HostManifest(1, "roads", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" };
             var game = EngineSession.Connect(manifest, slot);
             game.DefineNeed(new("food", 100, 0)); game.DefineResource(new("meal", 1_000)); game.DefineAction(new("eat", 1, "meal", 1, 1, [new("food", 50)])); game.SupplyTarget(new("table", "meal", 900, 1));
             game.SetupAutonomy(new([new("inn", ["north", "south"], ["table"]), new("north", ["inn", "south"], []), new("south", ["inn", "north"], [])], Execution: "host"));

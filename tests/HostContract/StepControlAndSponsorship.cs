@@ -120,7 +120,7 @@ internal static class StepControlAndSponsorship
                     $"optout-{label}",
                     ["actorIds", "opportunities", "actionOutcomes", "accountIds", "openingBalances"],
                     ["identity", "behavior", "economy", "commerce", "network"])
-                {
+                { Judgment = "exact",
                     CheckpointEncoding = enc,
                     Compaction = enc == "br2"
                         ? new CompactionPolicy(1, 1, 1)
@@ -197,7 +197,7 @@ internal static class StepControlAndSponsorship
             "attr-world",
             ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
             ["identity", "memory", "social", "affect", "behavior"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new Dictionary<string, int> { ["stepAttribution"] = 1 }
         };
 
@@ -468,7 +468,7 @@ internal static class StepControlAndSponsorship
         string slot1 = Path.Combine(root, "attr-ext1.sim");
         var cfg = new HostManifest(1, "attr-ext1", ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
             ["identity", "memory", "affect", "behavior"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new Dictionary<string, int> { ["stepAttribution"] = 1 }
         };
         using (var s = EngineSession.Connect(cfg, slot1))
@@ -532,7 +532,7 @@ internal static class StepControlAndSponsorship
         string slot2 = Path.Combine(root, "attr-ext2.sim");
         var cfg2 = new HostManifest(1, "attr-ext2", ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
             ["identity", "memory", "affect", "behavior"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new Dictionary<string, int> { ["stepAttribution"] = 1 }
         };
         using (var s = EngineSession.Connect(cfg2, slot2))
@@ -617,7 +617,7 @@ internal static class StepControlAndSponsorship
         // 1. Transient rejection -> RetryAfterTicks cooldown, ComputeSleepDelay wakeup, skip Remember & RecordFamilyOutcome
         string tSlot = Path.Combine(root, "disp-transient.sim");
         var tCfg = new HostManifest(1, "disp-t", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new Dictionary<string, int> { ["rejectionDisposition"] = 1 }
         };
         using (var s = EngineSession.Connect(tCfg, tSlot))
@@ -724,7 +724,7 @@ internal static class StepControlAndSponsorship
         // 2. Structural rejection in mixed + host modes, lifting on SupplyTarget / ReconcileTarget / ReviseHabitat, Discretionary, and Seek travel rejection
         string sSlot = Path.Combine(root, "disp-struct.sim");
         HostManifest sCfg = new(1, "disp-s", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new Dictionary<string, int> { ["rejectionDisposition"] = 1 }
         };
         using (var s = EngineSession.Connect(sCfg, sSlot))
@@ -893,7 +893,7 @@ internal static class StepControlAndSponsorship
         // A. RetryDelay fallback when RetryAfterTicks == null, structural RetryAfterTicks expiry, and remote selfMaintenance walk suppression
         string slot = Path.Combine(root, "disp-ext.sim");
         var cfg = new HostManifest(1, "disp-ext", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new Dictionary<string, int>
             {
                 ["rejectionDisposition"] = 1,
@@ -985,7 +985,7 @@ internal static class StepControlAndSponsorship
         // B. MaxActionSuppressions (32) same-tick eviction preserves latest entry + RetireActor clears Suppressions
         string evictSlot = Path.Combine(root, "disp-evict.sim");
         var evCfg = new HostManifest(1, "disp-ev", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new Dictionary<string, int> { ["rejectionDisposition"] = 1, ["stepCancellation"] = 1 }
         };
         using (var s = EngineSession.Connect(evCfg, evictSlot))
@@ -1035,7 +1035,7 @@ internal static class StepControlAndSponsorship
         // 1. Host mode: pre-due action cancel releases stock + replans + pivots; walk cancel after action cancel persists cleanly
         string hSlot = Path.Combine(root, "cancel-host.sim");
         var cfg = new HostManifest(1, "cancel-w", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new Dictionary<string, int> { ["stepCancellation"] = 1 }
         };
         using (var s = EngineSession.Connect(cfg, hSlot))
@@ -1242,7 +1242,7 @@ internal static class StepControlAndSponsorship
         string extSlot = Path.Combine(root, "cancel-ext.sim");
         var cfg = new HostManifest(1, "cancel-ext", ["actorIds", "opportunities", "actionOutcomes"],
             ["identity", "behavior", "network"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new Dictionary<string, int>
             {
                 ["stepCancellation"] = 1,
@@ -1447,7 +1447,7 @@ internal static class StepControlAndSponsorship
         // B. FIFO eviction order for 4096-entry StepCancellationEvidenceIds survives save/reload
         string fifoSlot = Path.Combine(root, "cancel-fifo.sim");
         var fifoCfg = new HostManifest(1, "cancel-fifo", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new Dictionary<string, int> { ["stepCancellation"] = 1 }
         };
         using (var s = EngineSession.Connect(fifoCfg, fifoSlot))
@@ -1540,7 +1540,7 @@ internal static class StepControlAndSponsorship
             "sponsor-w",
             ["actorIds", "witnesses", "opportunities", "actionOutcomes", "accountIds", "openingBalances"],
             ["identity", "memory", "social", "deliberation", "behavior", "affect", "economy", "commerce", "network"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new Dictionary<string, int>
             {
                 ["caravanSponsorship"] = 1,
@@ -1677,7 +1677,7 @@ internal static class StepControlAndSponsorship
         var wdCfg = new HostManifest(1, "wd-sp",
             ["actorIds", "placeIds", "goodIds", "accountIds", "openingBalances"],
             ["identity", "economy", "workday", "network"])
-        {
+        { 
             RequiresCapabilities = new Dictionary<string, int> { ["caravanSponsorship"] = 1 }
         };
         using (var s = EngineSession.Connect(wdCfg, wdSlot))
@@ -1703,7 +1703,7 @@ internal static class StepControlAndSponsorship
         var estCfg = new HostManifest(1, "est-sp",
             ["actorIds", "accountIds", "openingBalances"],
             ["identity", "social", "economy", "institutions", "commerce", "network"])
-        {
+        { 
             RequiresCapabilities = new Dictionary<string, int> { ["caravanSponsorship"] = 1 }
         };
         using (var s = EngineSession.Connect(estCfg, estSlot))
@@ -1751,7 +1751,7 @@ internal static class StepControlAndSponsorship
         var escCfg = new HostManifest(1, "esc-sp",
             ["actorIds", "accountIds", "openingBalances", "opportunities", "actionOutcomes"],
             ["identity", "social", "economy", "behavior", "network"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new Dictionary<string, int>
             {
                 ["caravanSponsorship"] = 1,
@@ -1760,7 +1760,7 @@ internal static class StepControlAndSponsorship
         };
         var escParkedCfg = new HostManifest(1, "esc-sp",
             ["actorIds", "accountIds", "openingBalances", "opportunities", "actionOutcomes"],
-            ["identity", "social", "economy", "behavior"]);
+            ["identity", "social", "economy", "behavior"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(escCfg, escSlot))
         {
             s.BindActor(new("patron", "patron", "coordinator"));

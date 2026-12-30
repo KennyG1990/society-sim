@@ -190,7 +190,7 @@ internal static class HostErgonomics
                 var manifest = new HostManifest(1, $"ex-par-{label}",
                     ["actorIds", "witnesses", "opportunities", "actionOutcomes", "accountIds", "openingBalances"],
                     ["identity", "behavior", "social", "affect", "network", "memory", "economy"])
-                { CheckpointEncoding = encoding, Compaction = compaction };
+                { Judgment = "exact", CheckpointEncoding = encoding, Compaction = compaction };
                 using (var s = EngineSession.Connect(manifest, slot))
                 {
                     if (mode == "all") s.BeginDeltaFeed(new(64));
@@ -237,7 +237,7 @@ internal static class HostErgonomics
         string mainSlot = Path.Combine(dir, "ex-main.sim");
         var mainManifest = new HostManifest(1, "ex-main",
             ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
-            ["identity", "behavior", "social", "affect", "network", "memory"]);
+            ["identity", "behavior", "social", "affect", "network", "memory"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(mainManifest, mainSlot))
         {
             Require(ModuleCatalog.Describe().Single(m => m.Id == "social").SocialExchangeVersion == 1, "Missing SocialExchangeVersion=1.");
@@ -472,7 +472,7 @@ internal static class HostErgonomics
         string locSlot = Path.Combine(dir, "ex-loc.sim");
         var locManifest = new HostManifest(1, "ex-loc",
             ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
-            ["identity", "behavior", "social", "memory"]);
+            ["identity", "behavior", "social", "memory"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(locManifest, locSlot))
         {
             s.BeginDeltaFeed(new(64) { Kinds = ["socialExchange"] });
