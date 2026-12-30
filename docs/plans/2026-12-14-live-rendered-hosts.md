@@ -4,7 +4,7 @@
 
 ## Outcome
 
-Prove the immutable Society Sim starter in a real rendered game — starting with Ken's **Vintage Story** mod — and validate zero-fork portability against a second, unrelated game genre using only the public SDK and guides.
+Prove the immutable Society Sim starter in a real rendered game — starting with the **Vintage Story** mod — and validate zero-fork portability against a second, unrelated game genre using only the public SDK and guides.
 
 ## Contract and boundaries
 

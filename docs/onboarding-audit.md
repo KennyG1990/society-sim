@@ -20,7 +20,7 @@ Without editing either sibling repository (`vs-villagers` verified completely cl
 | `tests/day_capabilities.py` | Pass (`rc=0`) | 22.562 | Commitments, `reportDirection`, `setHelpPolicy`, withdrawn help-contact permission disproofs |
 
 > [!NOTE]
-> Interactive rendered Vintage Story 1.22.7 desktop frame-time profiling and in-world mouse/entity trials remain governed by `KennyG1990/vs-villagers` (`Project 66`) once Ken chooses to bump the pinned commit hash in `vs-villagers/scripts/village-sim.ps1`. These headless runs verify zero breaking wire or behavior regressions against the active mod suites.
+> Interactive rendered Vintage Story 1.22.7 desktop frame-time profiling and in-world mouse/entity trials remain governed by `KennyG1990/vs-villagers` (`Project 66`) once the pinned commit hash is bumped in `vs-villagers/scripts/village-sim.ps1`. These headless runs verify zero breaking wire or behavior regressions against the active mod suites.
 
 ## 2. Host #2 — Zero-Fork Second-Genre Adapter (`examples/second_genre/reef_host.py`)
 

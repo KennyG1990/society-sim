@@ -33,7 +33,7 @@ The one-time history load and starting checkpoint took 14.96 s and 16.34 s. The 
 - One million history events are indexed with scoped observations. The query plan starts from the resident's observation key before FTS5. Twenty extra recall requests overlap each of 24 autosaves, with four steady queries per simulated hour. All 768 queries found an eligible hit. The hidden-memory positive and negative witness passed.
 - The scratch SQLite adaptation uses WAL and `synchronous=FULL`, with one transaction per 180 simulated minutes and a separate checkpoint every fourth save. It writes all 5,000 checkpoint rows at each save.
 - Both runs passed 14 recorded assertions, simulation ledger invariants, SQLite quick and foreign-key checks, and FTS5 external-content integrity. The reopened save digest matched. Repeated runs matched. Reusing an existing output directory was explicitly rejected.
-- Release built with .NET SDK 10.0.404, ran on .NET 10.0.15 with SQLite 3.53.4. Ryzen 9 5900XT, 32 logical CPUs, NTFS on F:. The user reported a quiet PC and preparation samples found no game processes.
+- Release built with .NET SDK 10.0.404, ran on .NET 10.0.15 with SQLite 3.53.4. Ryzen 9 5900XT, 32 logical CPUs, NTFS on F:. Preparation samples found no game processes.
 
 **Reopened save SHA-256** — `F80560150F95C07F3EBF8215EFF1B96128DB5B83669833DC873931ED831AB4FA`
 **World SHA-256, excluding route instrumentation** — `83FEE3938F0E96CF4B8E128AD944AC544BD52FE95BB95EB6F02644C7B83B492C`
