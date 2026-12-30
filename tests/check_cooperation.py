@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 from check_social import denied
 
-MANIFEST = dict(version=1, world="local",
+MANIFEST = dict(version=1, judgment="exact", world="local",
                 enable=["cooperation","institutions","social","identity","economy","behavior"],
                 provides=["actorIds","opportunities","actionOutcomes","accountIds","openingBalances"])
 
