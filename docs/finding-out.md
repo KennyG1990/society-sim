@@ -27,13 +27,13 @@ Enable `identity` and `behavior`.
 {"id":16,"op":"autonomyStatus","data":{"actorId":"moth"}}
 ```
 
-`autonomyStatus` says under `findings` what it has found out. `effects` is what it felt, `times` is how often it has done it, and `at` is when it did it last:
+`autonomyStatus` says under `findings` what it has found out. `effects` is what it felt, `times` is how often it has done it, and `at` is when it did it last. In a world with another name it has another taste and may begin with something else:
 
 ```json
 "findings":[
   {"actionId":"tasteStone","version":1,"effects":[],"times":1,"at":1},
   {"actionId":"tasteLily","version":1,"effects":[{"needId":"food","delta":-10}],"times":1,"at":2},
-  {"actionId":"tasteSunflower","version":1,"effects":[{"needId":"food","delta":40}],"times":3,"at":33}
+  {"actionId":"tasteSunflower","version":1,"effects":[{"needId":"food","delta":40}],"times":4,"at":60}
 ]
 ```
 
