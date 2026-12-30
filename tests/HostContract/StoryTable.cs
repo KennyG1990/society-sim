@@ -12,6 +12,7 @@ internal static class StoryTable
     internal static void Print(string module, int from, int to, bool? fails = null)
     {
         var gone = Gone(module);
+        if (fails != null) StoryVillage.Knows(module);
         var sums = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
         int worlds = 0, differ = 0;
         for (int seed = from; seed < to; seed++)
@@ -60,11 +61,11 @@ internal static class StoryTable
     }
 
     /// <summary>A village without these modules. The game goes by what happens in it.</summary>
-    internal static Played Village(int seed, bool fails, HashSet<string> gone, Action<Step, Answer>? told = null)
+    internal static Played Village(int seed, bool fails, HashSet<string> gone, Action<Step, Answer>? told = null, Func<StoryRule>? also = null, int length = StoryVillage.Length)
     {
-        var village = new StoryVillage(seed, fails);
+        var village = new StoryVillage(seed, fails, length);
         var manifest = Without(village.Manifest, gone);
-        return Play(manifest, village.People, game => village.Live(game, manifest.Enable), null, told);
+        return Play(manifest, village.People, game => village.Live(game, manifest.Enable), also, told);
     }
 
     /// <summary>What the modules did that are gone, the game is responsible for then.</summary>
@@ -134,7 +135,7 @@ internal static class StoryTable
         return new(sums, All(acts), worked);
     }
 
-    // Once for each tick, however many calls it takes to get there.
+    // Each time the game has caught up, however many calls it takes to get there. In a village that's every fifth tick.
     private sealed class Hungry(string[] people, Action<string> count) : StoryRule
     {
         internal override string Name => "none";

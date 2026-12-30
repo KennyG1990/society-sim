@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
 /// <summary>
-/// A village in which everybody lives off something (#727). Farmers and fishers earn their money with what they bring to the shop on the square, and everybody buys their food there, at the price of the day.
+/// A village in which everybody lives off something (#727). Farmers and fishers are paid for their work, what they bring in goes to the shop on the square, and everybody buys their food there, at the price of the day.
 /// In some villages the field stops giving after a third of the time. The game does what a game does here: it brings goods to the shelf, watches the price and says who was with whom.
 /// It does so by what happens in this world, so it's another story as soon as people do something else.
 /// </summary>
@@ -15,17 +15,22 @@ internal sealed class StoryVillage
     private const int Meal = 1_250, Usual = 10;
     internal static readonly string[] Modules = ["affect", "behavior", "coalitions", "commerce", "cooperation", "deliberation", "economy", "identity", "institutions", "markets", "memory", "social"];
 
-    private readonly int seed;
+    private readonly int seed, length;
     private readonly bool fails;
     private readonly string[] homes;
     private readonly (string Name, string Home, string Work)[] all;
 
+    internal static void Knows(string module)
+    {
+        if (!Modules.Contains(module)) throw new ArgumentException($"A village doesn't have the module '{module}'. It has {string.Join(", ", Modules)}.");
+    }
+
     internal HostManifest Manifest { get; }
     internal string[] People => [.. all.Select(p => p.Name)];
 
-    internal StoryVillage(int seed, bool fails)
+    internal StoryVillage(int seed, bool fails, int length = Length)
     {
-        (this.seed, this.fails) = (seed, fails);
+        (this.seed, this.fails, this.length) = (seed, fails, length);
         homes = [.. Enumerable.Range(0, Pick("homes", 3, 5)).Select(i => $"home-{i}")];
         all = [.. Enumerable.Range(0, Pick("people", 8, 14)).Select(i => ($"p{Hash($"name {i}") % 9_000 + 1_000}-{i}", homes[i % homes.Length], i == 0 ? "keep" : i % 3 == 2 ? "fish" : "farm"))];
         Manifest = new(1, $"village-{seed}", StoryWriter.Provides(Modules), Modules);
@@ -87,11 +92,11 @@ internal sealed class StoryVillage
         if (Has("affect")) yield return Now("setMoodPolicy", new MoodPolicyRequest(0, RisePerWindow: 2, FallPerWindow: 4, SpeedWindowTicks: 10, NeedRules: [new("food", 0, 20, -30, "hungry"), new("food", 60, 100, 10, "fed"), new("rest", 0, 20, -15, "tired")]));
         if (Has("markets")) foreach (string good in new[] { "bread", "fish" }) yield return Now("configureMarket", new MarketConfigRequest(Id("market"), 0, "square", good, Usual, 4, 40, 1_000, MeanReversionBpsPerTick: 20));
         if (Has("cooperation")) foreach (var p in all) yield return Step.Of("setCooperation", new CooperationPolicy(p.Name, "purse", 1, Pick("leads " + p.Name, 0, 80), 30, 5, 10, 20, 2));
-        if (Has("deliberation")) foreach (var p in all.Where(p => Pick("dreams " + p.Name, 0, 2) == 0)) yield return Step.Of("setAmbition", new Ambition(p.Name, "purse", 1, Length));
+        if (Has("deliberation")) foreach (var p in all.Where(p => Pick("dreams " + p.Name, 0, 2) == 0)) yield return Step.Of("setAmbition", new Ambition(p.Name, "purse", 1, length));
 
         var price = new Dictionary<string, (int Version, long Price)>(StringComparer.Ordinal) { ["bread"] = (1, Usual), ["fish"] = (1, Usual) };
         var hungry = new HashSet<string>(StringComparer.Ordinal);
-        for (int at = 5; at <= Length; at += 5)
+        for (int at = 5; at <= length; at += 5)
         {
             var events = new List<JsonNode?>();
             do
@@ -117,12 +122,12 @@ internal sealed class StoryVillage
                 }
                 if (sold) yield return Bring("shelf-" + good, units);
             }
-            if (fails && at == Length / 3) yield return Step.Of("reviseHabitat", new HabitatChange(++map, "detach", "field", "soil"));
+            if (fails && at == length / 3) yield return Step.Of("reviseHabitat", new HabitatChange(++map, "detach", "field", "soil"));
             if (at % 25 == 0)
                 foreach (string good in new[] { "bread", "fish" })
                 {
-                    int left = StoryGame.Peek(() => game.Session.ReadBehavior(new(TargetId: "shelf-" + good)))?.Stock?.Units ?? 0;
-                    if (Has("markets"))
+                    // A shelf that the game can't look at isn't an empty one.
+                    if (Has("markets") && StoryGame.Peek(() => game.Session.ReadBehavior(new(TargetId: "shelf-" + good)))?.Stock?.Units is { } left)
                     {
                         if (left < all.Length / 2 || left > all.Length * 3) yield return Now("recordMarketSignal", new MarketSignalRequest(Id("signal"), 0, "square", good, left < all.Length / 2 ? "shortage" : "surplus", all.Length));
                         long current = StoryGame.Peek(() => game.Session.MarketStatus(new("public", Site: "square", Good: good, AsOfTick: game.Now)))?.Quotes.SingleOrDefault()?.CurrentPrice ?? Usual;
@@ -157,7 +162,7 @@ internal sealed class StoryVillage
             }
             if (Has("affect") && at % 50 == 0) yield return Now("advanceMood", new { });
             // Once there's a quarrel. The one with the shop is let down, and with a few others they have nothing to do with that one for a while.
-            if (at == 150)
+            if (at == length / 4)
             {
                 var one = all[0]; var other = all.Skip(1).MinBy(p => Hash("with " + p.Name));
                 if (Has("memory"))
@@ -171,7 +176,7 @@ internal sealed class StoryVillage
                     yield return Now("formCoalition", new CoalitionFormRequest("friends-founded", 0, "friends", one.Name, "guild"));
                     foreach (var p in all.Where(p => p != one && p != other).OrderBy(p => Hash("joins " + p.Name)).Take(all.Length / 2)) yield return Now("pledgeCoalition", new CoalitionPledgeRequest(Id("pledge"), 0, "friends", p.Name, "join"));
                     var ban = Now("declareAction", new CoalitionActionRequest(Id("boycott"), 0, "friends", one.Name, "shun", "boycott", other.Name));
-                    ban.Data["untilTick"] = "@now+150";
+                    ban.Data["untilTick"] = $"@now+{length / 4}";
                     yield return ban;
                 }
             }

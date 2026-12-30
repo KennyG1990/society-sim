@@ -37,10 +37,11 @@ internal static partial class RandomStoriesContract
         }
         if (Environment.GetEnvironmentVariable("STORYGRID") is { Length: > 0 } rows)
         {
-            string[] modules = rows == "1" ? [.. ModuleCatalog.Describe().Select(m => m.Id)] : rows.Split(',');
+            string[] modules = rows != "1" ? rows.Split(',') : [.. ModuleCatalog.Describe().Select(m => m.Id).Where(m => Villages == null || StoryVillage.Modules.Contains(m))];
             Console.WriteLine(Villages != null ? StoryGrid.DrawVillages(modules, from, to, Villages == "failing") : StoryGrid.Draw(modules, from, to));
             return;
         }
+        if (Villages != null) throw new ArgumentException("STORYVILLAGES goes with STORYGRID or STORYWITHOUT.");
         var counts = new ConcurrentDictionary<string, (int Yes, int No)>(StringComparer.Ordinal);
         var refusals = new ConcurrentDictionary<(string Op, string Why), int>();
         var wrong = new ConcurrentBag<(int Seed, BrokenRule Rule, Story Story)>();

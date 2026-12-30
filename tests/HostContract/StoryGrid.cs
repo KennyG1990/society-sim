@@ -26,12 +26,13 @@ internal static class StoryGrid
         Draw(modules, Everywhere, _ => true, from, to, (seed, module, before, gone) => StoryTable.Both(seed, module, gone, toldWith: seed % 2 == 0, also, before));
 
     /// <summary>The same for villages in which everybody lives off something. In all of them the field stops giving after a third of the time, or in none. Each village is played once with the same modules.</summary>
-    internal static string DrawVillages(string[] modules, int from, int to, bool fails)
+    internal static string DrawVillages(string[] modules, int from, int to, bool fails, Func<StoryRule>? also = null, int length = StoryVillage.Length)
     {
+        foreach (string module in modules) StoryVillage.Knows(module);
         var played = new ConcurrentDictionary<(int, string), StoryTable.Played>();
-        StoryTable.Played Play(int seed, HashSet<string> gone) => played.GetOrAdd((seed, string.Join(' ', StoryVillage.Modules.Where(m => !gone.Contains(m)))), _ => StoryTable.Village(seed, fails, gone));
+        StoryTable.Played Play(int seed, HashSet<string> gone) => played.GetOrAdd((seed, string.Join(' ', StoryVillage.Modules.Where(m => !gone.Contains(m)))), _ => StoryTable.Village(seed, fails, gone, null, also, length));
         // Without a market the game hands the goods over. That isn't a trade, so there's nothing to compare.
-        return Draw([.. modules.Where(StoryVillage.Modules.Contains)], [.. Everywhere.Select(c => c.Head == "Trades" ? c with { Module = "markets" } : c)], StoryVillage.Modules.Contains, from, to, (seed, _, before, gone) => (Play(seed, before), Play(seed, gone)));
+        return Draw(modules, [.. Everywhere.Select(c => c.Head == "Trades" ? c with { Module = "markets" } : c)], StoryVillage.Modules.Contains, from, to, (seed, _, before, gone) => (Play(seed, before), Play(seed, gone)));
     }
 
     private static string Draw(string[] modules, (string Head, string Sum, string Module)[] columns, Func<string, bool> there, int from, int to, Func<int, string, HashSet<string>, HashSet<string>, (StoryTable.Played With, StoryTable.Played Without)> play)
