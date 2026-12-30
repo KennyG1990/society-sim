@@ -6,7 +6,7 @@ This repository separates **builder execution** (local runs, exploratory edits, 
 
 | Component | Purpose | Owner |
 | --- | --- | --- |
-| [tools/verifier-policy.json](../tools/verifier-policy.json) | Pinned Workflow v4 hash, full LF SHA-256 + `AT_718`/`AT_1451` oracle digests for `tests/check_district_handover.py`, provenance requirements (`requireTrustAnchorForProtected: true`), and the exhaustive 77-suite manifest (`policyVersion: 1`). | Policy owner (Ken) via [CODEOWNERS](../.github/CODEOWNERS) |
+| [tools/verifier-policy.json](../tools/verifier-policy.json) | Pinned Workflow v4 hash, full LF SHA-256 + `AT_718`/`AT_1451` oracle digests for `tests/check_district_handover.py`, provenance requirements (`requireTrustAnchorForProtected: true`), and the exhaustive 77-suite manifest (`policyVersion: 1`). | Code owner via [CODEOWNERS](../.github/CODEOWNERS) |
 | [tools/verify_candidate.py](../tools/verify_candidate.py) | Verifies git tree cleanliness, `WORKFLOW.md`, and source oracle script digests, strips verifier secrets (`SOCIETYSIM_VERIFIER_KEY`, CI tokens) from child test/build processes, compiles Release binaries, builds a fresh starter archive, executes all 77 required suites with timeout capture and `environmentScope` recording, emits a sealed receipt, and validates receipts fail-closed (`--verify-receipt`). | Automated runner & CLI validator via [CODEOWNERS](../.github/CODEOWNERS) |
 | [tests/check_verifier_boundary.py](../tests/check_verifier_boundary.py) | Disproof boundary suite proving tamper, replay, fail-closed anchor, secret isolation, and malformed-receipt rejections in isolation. | Verification suite |
 | [.github/workflows/verify-candidate.yml](../.github/workflows/verify-candidate.yml) | Two-job `ubuntu-latest` CI workflow: unprivileged `verify-pr` on `pull_request` (no secret exposure) and `verify-candidate` on `push`/`workflow_dispatch` (`main`), uploading both `verification-receipt.json` and `ci-starter.zip`. | Isolated CI verifier via [CODEOWNERS](../.github/CODEOWNERS) |
@@ -42,13 +42,13 @@ Validate a local receipt as `ENGINEERING_PASS` (`--allow-local`) or verify a dow
 python -B tools/verify_candidate.py --verify-receipt artifacts/receipt.json --starter artifacts/candidate.zip --expected-starter-sha256 <SHA256> --allow-local
 ```
 
-## Owner-Gated Controls and Standing Waivers
+## Repository Controls and Waivers
 
 Repository protection on `main` is already active (requiring pull requests, Code Owner review per [.github/CODEOWNERS](../.github/CODEOWNERS), and the **`verify-pr`** status check), and `SOCIETYSIM_VERIFIER_KEY` remains repository-secret-only so builder processes never read it.
 
-Per Ken's explicit 2026-12-28 standing owner authorization ([Contract #695](https://github.com/KennyG1990/society-sim/issues/695)):
+Closeout rules ([Contract #695](https://github.com/KennyG1990/society-sim/issues/695), 2026-12-28):
 
-1. **No Manual `Awaiting: Ken` Acceptance Blocker:** Do **not** hold or park completed work in `Review` or `Blocked` with `Awaiting: Ken` waiting for human protected-acceptance sign-off or routine approval. When required suites, GitHub Actions `verify-candidate.yml`, and independent Challenger or cross-agent review pass, close work directly to `Done` / `Awaiting: Nobody` (with honest `environmentScope` and waiver notes).
+1. **Closure:** When required suites, GitHub Actions `verify-candidate.yml`, and independent Challenger or cross-agent review pass, close work directly to `Done` / `Awaiting: Nobody` (with honest `environmentScope` and waiver notes).
 2. **Ten-Hour Wall-Clock Endurance Gate Waived (`#142`):** The uninterrupted 10-hour (`3,600` pulse) endurance run is **retired as a closure or release blocker** in favor of fast surgical suites (`py:qualify_endurance_smoke`, combined multidecade checks, and GitHub Actions `verify-candidate.yml`). `tests/qualify_endurance.py --ten-hours` remains available only as an optional manual diagnostic tool:
 
 ```bash
