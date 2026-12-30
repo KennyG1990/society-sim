@@ -219,6 +219,9 @@ internal static class StoryGridContract
         // Markets make everybody needier here, and nothing in the engine does that. So it's less without them, and the economy by itself has nothing to do with it.
         string rows = StoryGrid.DrawVillages(["economy"], 0, Many, false, () => new Needier("markets"), 100);
         if (Field(rows, "economy", "Low needs") != "less" || Row(rows, "`economy` by itself").Any(f => f is "more" or "less") || Field(rows, "economy", "Trades") != "") throw new Exception($"It's the markets:\n{rows}");
+        // Nobody is needy any more when it's over. So only what's counted on the way shows it.
+        string way = StoryGrid.DrawVillages(["markets"], 0, Many, false, () => new Needier("markets", early: true), 100);
+        if (Field(way, "markets", "Time at 0") != "less" || Field(way, "markets", "Empty needs") != "." || Field(way, "markets", "Low needs") != ".") throw new Exception($"It was on the way:\n{way}");
         try { StoryGrid.DrawVillages(["social", "sensors"], 0, 1, false); } catch (ArgumentException) { return; }
         throw new Exception("Villages have no sensors.");
     }
@@ -274,7 +277,8 @@ internal static class StoryGridContract
         }
     }
 
-    private sealed class Needier(string module, bool bothWays = false) : StoryRule
+    /// <param name="early">Only up to tick 50. After that everybody has all they need, whichever module there is.</param>
+    private sealed class Needier(string module, bool bothWays = false, bool early = false) : StoryRule
     {
         private HostManifest world = null!;
         private int times;
@@ -282,8 +286,9 @@ internal static class StoryGridContract
         internal override void Begin(HostManifest manifest) => world = manifest;
         internal override void After(Step step, Answer answer, StoryGame game)
         {
-            if (!world.Enable.Contains(module) || !game.Lives || ++times % 5 != 0) return;
-            bool fill = bothWays && world.World.Sum(c => c) % 2 == 0;
+            bool late = early && game.Now > 50;
+            if (!world.Enable.Contains(module) && !late || !game.Lives || ++times % 5 != 0) return;
+            bool fill = late || bothWays && world.World.Sum(c => c) % 2 == 0;
             var most = game.Session.DescribeBehavior().Needs.ToDictionary(n => n.NeedId, n => n.Capacity);
             foreach (var who in StoryGame.Peek(() => game.Session.ReadAutonomyStatuses())?.Actors ?? [])
                 foreach (var need in StoryGame.Peek(() => game.Session.ReadBehavior(new(who.ActorId)))?.Levels ?? [])

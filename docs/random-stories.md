@@ -106,6 +106,7 @@ Two columns are plain counts, without a test for chance. "Used in" says in how m
 
 **What it can't show:**
 - A field is empty if what it counts goes along with the module.
+- A mark can also come from what the game can't tell the engine without the module. In the villages below, it only reports hardship if people can remember it, so morale is higher without `memory`.
 - The same calls are made with the module and without it. If a game would act differently without the module, that isn't in the table.
 - The made-up worlds are thrown together to find mistakes. Hardly anybody in them lives off something. A dot means that nothing showed up here, not that there's no link. The villages below are better for that.
 - If two modules can stand in for each other, switching off one of them shows nothing.
@@ -116,7 +117,7 @@ Two columns are plain counts, without a test for chance. "Used in" says in how m
 STORYGRID=1 STORYVILLAGES=failing STORIES=100 dotnet run --project tests/HostContract -c Release -- stories
 ```
 
-Eight to fourteen people live in a few houses around a square. One of them keeps the shop there, about two thirds of the others farm, and the rest fish. What they bring in goes to the shop, and everybody buys their food there. The game does what a game does: it fills the shelf, sets the price of the day, says who was with whom, and tells people what they've seen. After a quarter of the time, one of them falls out with the shopkeeper. Their friends then don't sell to the shop any more, and what they bring in is lost.
+Eight to fourteen people live in a few houses around a square. One of them keeps the shop there, about two thirds of the others farm, and the rest fish. What they bring in goes to the shop, and everybody buys their food there. The game does what a game does: it fills the shelf, sets the price of the day, says who was with whom, and tells people what they've seen. After a quarter of the time, one of them falls out with the shopkeeper. For the next quarter the shop buys nothing from them, and what they bring in doesn't get onto the shelf.
 
 - **`quiet`**: there's enough. Hardly anybody ever has nothing left to eat.
 - **`failing`**: after 200 of the 600 ticks the field is gone. Nobody tells the farmers. The bread runs out, fish gets dear, and from tick 400 on many people have nothing left to eat much of the time.
@@ -125,4 +126,4 @@ A part that hardly matters while there's enough can matter a lot when there isn'
 
 Here the game goes by what happens in the village, unlike in the made-up worlds. If a module is gone, it does without. With no market, for example, people simply hand over what they bring in. They're paid for their work either way. Only the twelve modules that a village has get a line. `StoryVillage.cs` is the village.
 
-The lines for `behavior` and `identity` say little. Without them nobody has needs or does anything, and nearly all the calls are refused.
+The lines for `behavior` and `identity` say little. Without them nobody has needs or does anything, and most of the calls are refused.
