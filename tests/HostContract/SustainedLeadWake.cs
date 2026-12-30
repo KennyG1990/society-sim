@@ -839,7 +839,10 @@ internal static class SustainedLeadWakeContract
         // A small promise at home doesn't keep them in bed. They're up early enough for both.
         Case("a small promise at home", false, yard, [new("chore", "home", 28, 31, 20)], new("yard", 60, 200, From: 10, Told: 23), 60, 24, "chore 28, share 34", duty: 90);
         // They don't know where the promise is to be kept, and it doesn't keep them from getting up either.
-        Case("a promise somewhere", true, [("yard", 5), ("den", 3)], [new("chore", "den", 28, 40, 40, Told: null)], new("yard", 100, 200, From: 10, Told: 23), 90, 24, "chore 31, share 40", duty: 90);
+        Case("a promise somewhere", true, [("yard", 5), ("den", 3)], [new("chore", "den", 28, 40, 40, Told: null)], new("yard", 100, 200, From: 10, Told: 23), 90, 28, "chore 31, share 40", duty: 90);
+        // A promise at home that they'd get up for anyway comes first. So they don't get up earlier for the share, and least of all to sit around tired for a long time.
+        Case("a promise at home", false, yard, [new("chore", "home", 28, 31, 40)], new("yard", 100, 200, From: 10, Told: 23), 60, 28, "chore 28, share 34", duty: 90);
+        Case("a promise much later", false, [("yard", 40)], [new("chore", "home", 100, 103, 40)], new("yard", 60, 200, From: 10, Told: 22), 160, 100, "chore 100, share 141", duty: 90);
         // The share at home comes before the long job far away. So that job can't keep them from the promise nearby.
         Case("a job that has to wait anyway", false, [("near", 2), ("far", 10)], [new("job", "far", 50, 95, 56, Takes: 45), new("visit", "near", 38, 39, 46)], new("home", 60, 40), 50, 36, "share 41, visit 38");
         // They'd have to look for the place of their share. That can wait until they've kept their promise.

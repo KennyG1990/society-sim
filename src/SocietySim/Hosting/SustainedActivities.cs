@@ -597,8 +597,12 @@ internal sealed partial class Behavior
             }
             if (goalState == null || goalState.Rule.Importance < ruleImportance) continue;
 
+            // If a promise that they keep right here comes first, and they'd get up for it anyway, they stay in bed until then.
+            bool Sleeps(Appointment a) => !MayBegin(a, promised, known) && promised!.All.Any(p =>
+                p.Start > tick && p.Route.Distance == 0 && p.Rule.Importance >= ruleImportance &&
+                !LeavesTimeFor(p, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
             // Getting up isn't the same as beginning it. Once they're awake, they see whether they begin it or do something else first.
-            bool Keeps(Appointment a) => ahead().All(b =>
+            bool Keeps(Appointment a) => !Sleeps(a) && ahead().All(b =>
                 b.Rule.GoalId == d.GoalId || !ComesFirst(b, a, promised, known) ||
                 LeavesTimeFor(b, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
 
