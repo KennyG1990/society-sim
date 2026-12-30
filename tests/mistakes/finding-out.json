@@ -85,7 +85,7 @@
   {
    "name": "nothing makes them careful",
    "file": "Hosting/Beliefs.cs",
-   "old": "sum >= 0 || Level(level, tick) == 0 ? 1 : Math.Min(hope, -1)",
+   "old": "sum >= 0 ? 1 : Math.Min(hope, -1)",
    "new": "1"
   },
   {
