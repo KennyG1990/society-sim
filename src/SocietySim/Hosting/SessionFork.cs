@@ -65,7 +65,8 @@ public sealed partial class EngineSession
         image = clonedImage;
         Volatile.Write(ref publishedEpoch, Volatile.Read(ref parent.publishedEpoch));
         LoadTerminalActors(image);
-        Apply(plan, domains);
+        // How people decide is in the image.
+        Apply(plan, domains, null);
     }
 
     public EngineSession Fork(ForkOptions? options = null)

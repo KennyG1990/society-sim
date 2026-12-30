@@ -9,7 +9,7 @@ using SocietySim.Hosting;
 internal static class SameRoundContract
 {
     private const string Who = "ann";
-    private static readonly HostManifest World = new(1, "round", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+    private static readonly HostManifest World = new(1, "round", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" };
     private static void Require(bool ok, string message) { if (!ok) throw new Exception(message); }
 
     public static void Check(string directory)
@@ -380,7 +380,7 @@ internal static class SameRoundContract
     private static void TheySayItsEmpty()
     {
         using var game = Town("home-inn:1 home-a:3 home-b:4", "inn=bread", 1, g => { g.DefineNeed(new("food", 100, 1)); g.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 100)])); },
-            world: new(1, "round", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]));
+            world: new(1, "round", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]) { Judgment = "exact" });
         Fill(game, "bread");
         game.RecordSocial(new("rumor", 0, Who, "see", Subject: "inn", Predicate: "availability", Value: "empty", Until: 10_000));
         game.AddNeed(new(Who, "food", 40)); game.EnrollActor(new(Who, "home"));

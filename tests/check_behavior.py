@@ -136,6 +136,7 @@ def memory_setting(args, turn):
 def lifecycle(folder, dotnet):
     from client import GameConnection
     from behavior import ACTIVE, EMPTY
+    EMPTY["judgment"] = ACTIVE["judgment"] = "exact"
     path, slot = folder / "mod.json", folder / "world.sim"
     args = path, slot, dotnet
     path.write_text(json.dumps(EMPTY))

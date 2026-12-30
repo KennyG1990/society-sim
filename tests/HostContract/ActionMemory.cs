@@ -32,7 +32,7 @@ internal static class ActionMemoryContract
     private static HostManifest Manifest(string world, string? encoding = null, bool memory = true, int? keep = null) =>
         new(1, world, memory ? ["actorIds", "opportunities", "actionOutcomes", "witnesses"] : ["actorIds", "opportunities", "actionOutcomes"],
             memory ? ["identity", "behavior", "memory"] : ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             CheckpointEncoding = encoding,
             Compaction = keep is int n ? new(RetainObservations: n) : null
         };

@@ -25,7 +25,7 @@ internal static class ShortPlansFirstContract
     }
 
     private static EngineSession Open(string directory, string name) =>
-        EngineSession.Connect(new(1, "short", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]), Path.Combine(directory, name + ".sim"));
+        EngineSession.Connect(new(1, "short", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]) { Judgment = "exact" }, Path.Combine(directory, name + ".sim"));
 
     private static void Thing(EngineSession game, string id, string target, int duration, params NeedEffect[] effects)
     {
@@ -147,7 +147,7 @@ internal static class ShortPlansFirstContract
     {
         const string There = "5ac5aff226cfe4ac672749004dfb8ca4f746ba1e8e52ea2ea709c11875106995"; const int Place = 1_365;
         using (var game = NoMoneyHere(directory, "older", 1)) { _ = Does(game, 0, 20); Require(game.ReadAutonomy(new("ada")).Actor!.Search!.Frontier != There, "Setup: it's another order now."); game.Save(); }
-        SaveEdits.Open(new(1, "short", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]), Path.Combine(directory, "older.sim"), x => { var search = x["behavior"]!["autonomy"]!["minds"]![0]!["search"]!; search["frontier"] = There; search["cursor"] = Place; }, game =>
+        SaveEdits.Open(new(1, "short", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]) { Judgment = "exact" }, Path.Combine(directory, "older.sim"), x => { var search = x["behavior"]!["autonomy"]!["minds"]![0]!["search"]!; search["frontier"] = There; search["cursor"] = Place; }, game =>
         {
             int turns = 0; while (turns < 380) { _ = Does(game, 21 + turns, 21 + turns); turns++; if (game.ReadAutonomy(new("ada")).Actor!.Search!.Cursor == null) break; }
             Require(turns == 126, $"She starts again and is through after {turns} turns.");

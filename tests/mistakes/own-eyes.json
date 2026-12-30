@@ -1,0 +1,349 @@
+{
+ "tests": [
+  "OwnEyesContract"
+ ],
+ "mistakes": [
+  {
+   "name": "taste 20",
+   "file": "Hosting/Outlook.cs",
+   "old": "Taste = 15",
+   "new": "Taste = 20"
+  },
+  {
+   "name": "taste 11",
+   "file": "Hosting/Outlook.cs",
+   "old": "Taste = 15",
+   "new": "Taste = 11"
+  },
+  {
+   "name": "own moment: up to a fifth",
+   "file": "Hosting/Outlook.cs",
+   "old": "Unrest = 10;",
+   "new": "Unrest = 5;"
+  },
+  {
+   "name": "own moment: up to a twentieth",
+   "file": "Hosting/Outlook.cs",
+   "old": "Unrest = 10;",
+   "new": "Unrest = 20;"
+  },
+  {
+   "name": "world does not matter",
+   "file": "Hosting/Outlook.cs",
+   "old": "[world, purpose, who, what]",
+   "new": "[purpose, who, what]"
+  },
+  {
+   "name": "goes into danger to taste",
+   "file": "Hosting/Outlook.cs",
+   "old": "        if (top.Danger > 0) return top.What;\n",
+   "new": ""
+  },
+  {
+   "name": "likes dangerous things",
+   "file": "Hosting/Outlook.cs",
+   "old": "i.Danger == 0 && ",
+   "new": ""
+  },
+  {
+   "name": "any worth",
+   "file": "Hosting/Outlook.cs",
+   "old": "(Int128)i.Worth * 100_00 >= (Int128)top.Worth * (100_00 - leeway) && ",
+   "new": ""
+  },
+  {
+   "name": "same worth only",
+   "file": "Hosting/Outlook.cs",
+   "old": "(100_00 - leeway)",
+   "new": "100_00"
+  },
+  {
+   "name": "any time",
+   "file": "Hosting/Outlook.cs",
+   "old": " && AboutAsFar(i.Ticks, top.Ticks)",
+   "new": ""
+  },
+  {
+   "name": "fetches what is here",
+   "file": "Hosting/Outlook.cs",
+   "old": "        good.RemoveAll(i => !AboutAsFar(i.Way, nearest[i.Does]));\n",
+   "new": ""
+  },
+  {
+   "name": "forgets where they go",
+   "file": "Hosting/Outlook.cs",
+   "old": "        if (setOff != null && good.FindIndex(i => setOff(i.What)) is >= 0 and var on) return good[on].What;\n",
+   "new": ""
+  },
+  {
+   "name": "only what",
+   "file": "Hosting/Outlook.cs",
+   "old": " + Own(\"goes\", who, i.Where, 1_000)",
+   "new": ""
+  },
+  {
+   "name": "only where",
+   "file": "Hosting/Outlook.cs",
+   "old": "Own(\"does\", who, i.Does, 1_000) + ",
+   "new": ""
+  },
+  {
+   "name": "twice as far",
+   "file": "Hosting/Outlook.cs",
+   "old": "way * 2 <= nearest * 3",
+   "new": "way <= nearest * 2"
+  },
+  {
+   "name": "strictly nearer",
+   "file": "Hosting/Outlook.cs",
+   "old": "way * 2 <= nearest * 3",
+   "new": "way * 2 < nearest * 3"
+  },
+  {
+   "name": "as picky as the least urgent",
+   "file": "Hosting/Outlook.cs",
+   "old": "left = Math.Min(left,",
+   "new": "left = Math.Max(left == 100 ? 0 : left,"
+  },
+  {
+   "name": "always as picky",
+   "file": "Hosting/Outlook.cs",
+   "old": "return Taste * left;",
+   "new": "return Taste * 100;"
+  },
+  {
+   "name": "costs count as urgent",
+   "file": "Hosting/Outlook.cs",
+   "old": "if (e.Delta > 0 && actor",
+   "new": "if (actor"
+  },
+  {
+   "name": "100 is not always",
+   "file": "Hosting/Outlook.cs",
+   "old": "told == 100 || most == 0",
+   "new": "most == 0"
+  },
+  {
+   "name": "may be 100",
+   "file": "Hosting/Outlook.cs",
+   "old": "Math.Min(99, told",
+   "new": "Math.Min(100, told"
+  },
+  {
+   "name": "same for each need",
+   "file": "Hosting/Outlook.cs",
+   "old": "Own(\"bothers\", profile.ActorId, need,",
+   "new": "Own(\"bothers\", profile.ActorId, \"\","
+  },
+  {
+   "name": "picky in danger",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "bool picky = Judges && hereHazardScore == 0;",
+   "new": "bool picky = Judges;"
+  },
+  {
+   "name": "danger anywhere",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "bool picky = Judges && hereHazardScore == 0;",
+   "new": "bool picky = Judges && !hazardActive;"
+  },
+  {
+   "name": "never picky",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "bool picky = Judges && hereHazardScore == 0;",
+   "new": "bool picky = false;"
+  },
+  {
+   "name": "best stays the best",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "            best = liked.Plan;\n",
+   "new": ""
+  },
+  {
+   "name": "danger of the first step only",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "Math.Max(First.Route.Danger, Between)",
+   "new": "First.Route.Danger"
+  },
+  {
+   "name": "the first step counts",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "Lasts(now) - Walk, (Second ?? First).Rule.ActionId, (Second ?? First).Target.TargetId,",
+   "new": "Lasts(now) - Walk, First.Rule.ActionId, First.Target.TargetId,"
+  },
+  {
+   "name": "way counts twice",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "Lasts(now) - Walk, (Second",
+   "new": "Lasts(now), (Second"
+  },
+  {
+   "name": "needs of the first step only",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "Second == null ? First.Rule.Effects : First.Rule.Effects.Concat(Second.Rule.Effects)",
+   "new": "First.Rule.Effects"
+  },
+  {
+   "name": "liked is not first",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "found!.OrderByDescending(f => ReferenceEquals(f.First, liked)).ThenByDescending(f => f.First.Gain)",
+   "new": "found!.OrderByDescending(f => f.First.Gain)"
+  },
+  {
+   "name": "on the way: compares with the best",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "null : liked ?? found!",
+   "new": "null : found!"
+  },
+  {
+   "name": "looks at dangerous places to taste",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "Open(r) is { Danger: 0 } way)",
+   "new": "Open(r) is { } way)"
+  },
+  {
+   "name": "looks anywhere",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "AboutAsFar(turn.Way, near.Way) && ",
+   "new": ""
+  },
+  {
+   "name": "looks where they have been",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "if (!turn.Later && AboutAsFar",
+   "new": "if (AboutAsFar"
+  },
+  {
+   "name": "looks at what they know",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "if (draws <= most || known.ContainsKey(r.Place)) continue;",
+   "new": "if (draws <= most) continue;"
+  },
+  {
+   "name": "a choice at once: no way",
+   "file": "Hosting/Behavior.cs",
+   "old": "offer.Cost, rule.Duration, rule.ActionId",
+   "new": "0, rule.Duration, rule.ActionId"
+  },
+  {
+   "name": "a choice at once: always as picky",
+   "file": "Hosting/Behavior.cs",
+   "old": "Leeway(actor, order[0].Rule.Effects, request.Tick)",
+   "new": "Taste * 100"
+  },
+  {
+   "name": "a choice at once: exact",
+   "file": "Hosting/Behavior.cs",
+   "old": "if (Judges && best != null)",
+   "new": "if (false && best != null)"
+  },
+  {
+   "name": "free time: exact",
+   "file": "Hosting/Discretionary.cs",
+   "old": "if (bestIntent != null && Judges)",
+   "new": "if (false && bestIntent != null)"
+  },
+  {
+   "name": "free time: anything",
+   "file": "Hosting/Discretionary.cs",
+   "old": "Taste * 100);",
+   "new": "10_000);"
+  },
+  {
+   "name": "free time: how long does not matter",
+   "file": "Hosting/Discretionary.cs",
+   "old": "intent.ActionId == null ? policy.DwellTicks : actions[intent.ActionId].Duration",
+   "new": "policy.DwellTicks"
+  },
+  {
+   "name": "free time: only the kind",
+   "file": "Hosting/Discretionary.cs",
+   "old": "intent.ActionId ?? intent.PeerActorId ?? intent.Kind",
+   "new": "intent.Kind"
+  },
+  {
+   "name": "old saves get it",
+   "file": "Hosting/BehaviorCheckpoint.cs",
+   "old": "image.Judgment != null",
+   "new": "true"
+  },
+  {
+   "name": "saves lose it",
+   "file": "Hosting/BehaviorCheckpoint.cs",
+   "old": "image.Judgment != null",
+   "new": "false"
+  },
+  {
+   "name": "any number",
+   "file": "Hosting/BehaviorCheckpoint.cs",
+   "old": "        Require(image.Judgment is null or 1, \"Invalid saved judgment.\");\n",
+   "new": ""
+  },
+  {
+   "name": "cannot be switched",
+   "file": "Hosting/EngineSession.cs",
+   "old": "behavior.Judges = judgment == \"own\";",
+   "new": "{ }"
+  },
+  {
+   "name": "everybody looks at the nearest",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "if (Judges && first is { Later: false } near &&",
+   "new": "if (false && first is { Later: false } near &&"
+  },
+  {
+   "name": "looking around: they choose again at every step",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " further.Distance)) return further;",
+   "new": " further.Distance)) { }"
+  },
+  {
+   "name": "looking around: they go on into danger",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " is { Danger: 0 } further &&",
+   "new": " is { } further &&"
+  },
+  {
+   "name": "looking around: they go on although nothing is there",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "society?.Avoid(id, aim, tick) == true).Later && Open(on)",
+   "new": "society?.Avoid(id, aim, tick) == true).Later | true && Open(on)"
+  },
+  {
+   "name": "looking around: picky with nothing left",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " && !Array.Exists(actors[id].Levels, l => Level(l, tick) == 0) &&",
+   "new": " &&"
+  },
+  {
+   "name": "looking around: picky in danger",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "(!hazardActive || PerceivedHazardSeverity(mind.Place, known, out _) == 0))",
+   "new": "true)"
+  },
+  {
+   "name": "own moment: much later for low ones",
+   "file": "Hosting/Outlook.cs",
+   "old": "most = told / Unrest;",
+   "new": "most = 8;"
+  },
+  {
+   "name": "own moment: later than the bed helps",
+   "file": "Hosting/Outlook.cs",
+   "old": "if (own > told && sustainedRulesByVersion.Count > 0)",
+   "new": "if (false && own > told)"
+  },
+  {
+   "name": "looking around: they go on however far it has become",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " && AboutAsFar(further.Distance, mind.Lookout.Way ?? further.Distance)) return",
+   "new": ") return"
+  },
+  {
+   "name": "own moment: a new bed changes nothing",
+   "file": "Hosting/SustainedActivities.cs",
+   "old": "        sustainedRulesByVersion[(normalized.ActivityId, normalized.Version)] = normalized;\n        restsUntil = null;\n",
+   "new": "        sustainedRulesByVersion[(normalized.ActivityId, normalized.Version)] = normalized;\n"
+  }
+ ]
+}

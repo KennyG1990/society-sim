@@ -31,7 +31,7 @@ internal static class HabitatRolloverContract
 
     private static HostManifest Manifest(int? retain = Retain) =>
         new(1, "roads", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             CheckpointEncoding = "br2",
             Compaction = new CompactionPolicy(8, 8, 8) { RetainHabitatChanges = retain }
         };

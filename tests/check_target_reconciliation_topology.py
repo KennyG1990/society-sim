@@ -33,6 +33,7 @@ def _cfg(
 ) -> tuple[Path, Path]:
     manifest: dict = {
         "version": 1,
+        "judgment": "exact",
         "world": world or name,
         "provides": ["actorIds", "opportunities", "actionOutcomes"],
         "enable": ["identity", "behavior"],

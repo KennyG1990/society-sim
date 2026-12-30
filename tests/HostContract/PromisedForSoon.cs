@@ -7,7 +7,7 @@ internal static partial class PromisedOnceContract
     /// <summary>One person with a table for lunch, and snacks, work and a toy where there are any. A lunch gives 50, a snack 30.</summary>
     private sealed class Room : IDisposable
     {
-        private readonly HostManifest manifest = new(1, "room", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]);
+        private readonly HostManifest manifest = new(1, "room", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]) { Judgment = "exact" };
         private readonly string slot;
         internal readonly List<LifeEvent> Log = [];
         internal EngineSession Game { get; private set; }

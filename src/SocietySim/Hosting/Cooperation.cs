@@ -74,7 +74,7 @@ internal sealed partial class Behavior
 
     internal int Surplus(string actor,string need)
     {
-        var cutoff = (minds[actor].Profile.Threshold * needs[need].Capacity + 99)/100;
+        var cutoff = (Bothers(minds[actor].Profile, need) * needs[need].Capacity + 99)/100;
         return Level(actors[actor].Levels.First(l=>l.NeedId==need),tick)-cutoff;
     }
 

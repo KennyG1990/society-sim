@@ -243,7 +243,7 @@ if __name__=="__main__":
         sys.path.insert(0,tmp)
         from client import GameConnection
         path=root/"config.json"
-        path.write_text(json.dumps(base))
+        path.write_text(json.dumps(base | dict(judgment="exact")))
         old="--baseline" in sys.argv
         for mode in (["facility","blind","local","shift"] if old else ["facility","lead"]):
             run(root,GameConnection,path,mode,old)

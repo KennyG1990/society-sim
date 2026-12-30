@@ -52,7 +52,7 @@ internal static partial class PromisedOnceContract
         internal House(string directory, int level, int decay = 5, bool bread = false, string? encoding = null, int duration = 1, bool away = false, int threshold = 75)
         {
             slot = Path.Combine(directory, $"house-{Guid.NewGuid():N}.sim");
-            manifest = new(1, "house", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
+            manifest = new(1, "house", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact", CheckpointEncoding = encoding };
             Game = EngineSession.Connect(manifest, slot);
             Game.DefineNeed(new("food", 100, decay));
             Game.DefineResource(new("meal", 1_000));
@@ -243,7 +243,7 @@ internal static partial class PromisedOnceContract
     // The recipe in docs/decision-packet.md: a one-off commitment to the chosen action itself.
     private static void CarriesOutChoices(string directory)
     {
-        using var game = EngineSession.Connect(new(1, "choices", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]), Path.Combine(directory, "choices.sim"));
+        using var game = EngineSession.Connect(new(1, "choices", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]) { Judgment = "exact" }, Path.Combine(directory, "choices.sim"));
         foreach (string need in new[] { "food", "fun" }) game.DefineNeed(new(need, 100, need == "food" ? 10 : 15));
         game.DefineResource(new("stew", 1_000)); game.DefineResource(new("ball", 1_000));
         game.DefineAction(new("eat", 1, "stew", 1, 1, [new("food", 50)])); game.DefineAction(new("play", 1, "ball", 1, 1, [new("fun", 30)]));

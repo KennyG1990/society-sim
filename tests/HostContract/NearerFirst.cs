@@ -45,7 +45,7 @@ internal static class NearerFirstContract
 
     private static EngineSession Open(string root, string name, bool mood = false) =>
         EngineSession.Connect(new(1, "near", ["actorIds", "opportunities", "actionOutcomes", "witnesses"],
-                ["identity", "memory", "retrieval", "behavior", "deliberation", .. mood ? new[] { "affect" } : []]),
+                ["identity", "memory", "retrieval", "behavior", "deliberation", .. mood ? new[] { "affect" } : []]) { Judgment = "exact" },
             Path.Combine(root, $"near-{name}-{Guid.NewGuid():N}.sim"));
 
     /// <summary>

@@ -28,7 +28,7 @@ internal static class WindowReleaseContract
 
     private static HostManifest MakeManifest(string world, string? encoding = null) =>
         new(1, world, ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"])
-        {
+        { Judgment = "exact",
             CheckpointEncoding = encoding
         };
 

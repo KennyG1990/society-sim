@@ -36,6 +36,7 @@ def _cfg(
 ) -> tuple[Path, Path]:
     manifest: dict = {
         "version": 1,
+        "judgment": "exact",
         "world": world or name,
         "provides": provides if provides is not None else ["actorIds", "opportunities", "actionOutcomes"],
         "enable": enable if enable is not None else ["identity", "behavior"],

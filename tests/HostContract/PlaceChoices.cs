@@ -53,7 +53,7 @@ internal static partial class PlaceChoicesContract
 
     private static HostManifest Manifest(string? encoding = null, int? retain = null) =>
         new(1, "places", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"])
-        {
+        { Judgment = "exact",
             CheckpointEncoding = encoding,
             Compaction = encoding == "br2" ? new CompactionPolicy(8, 8, 8) { RetainHabitatChanges = retain } : null
         };

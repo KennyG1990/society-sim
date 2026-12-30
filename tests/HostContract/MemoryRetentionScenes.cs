@@ -344,7 +344,7 @@ internal static class MemoryRetentionScenesContract
                 string slot = Path.Combine(directory, $"v6same-{encoding}-{seed}.sim");
                 var manifest = new HostManifest(1, $"same-{seed}", ["actorIds", "witnesses", "opportunities", "actionOutcomes", "reportIntents", "significantEvents"],
                     ["identity", "memory", "retrieval", "witnessReports", "behavior", "social"])
-                { CheckpointEncoding = encoding, Compaction = encoding == "br2" ? new(dice.Next(5), 1, 1) : null };
+                { Judgment = "exact", CheckpointEncoding = encoding, Compaction = encoding == "br2" ? new(dice.Next(5), 1, 1) : null };
                 var game = EngineSession.Connect(manifest, slot);
                 try
                 {

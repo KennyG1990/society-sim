@@ -7,7 +7,7 @@ using SocietySim.Hosting;
 internal static class LookedInVainContract
 {
     private const string Who = "ann";
-    private static HostManifest World(string? encoding = null) => new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
+    private static HostManifest World(string? encoding = null) => new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact", CheckpointEncoding = encoding };
 
     public static void Check(string directory)
     {

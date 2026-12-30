@@ -123,7 +123,7 @@ internal static class HostThroughputAndBatching
             HostManifest Cfg() => new(1, "parity-w",
                 ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
                 ["identity", "memory", "behavior"])
-            {
+            { Judgment = "exact",
                 CheckpointEncoding = enc,
                 Compaction = comp,
                 RequiresCapabilities = new Dictionary<string, int>
@@ -265,7 +265,7 @@ internal static class HostThroughputAndBatching
         var cfg = new HostManifest(1, "hf-atom",
             ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
             ["identity", "memory", "behavior"])
-        {
+        { Judgment = "exact",
             CheckpointEncoding = "br2",
             Compaction = new() { RetainNeedDeltas = 2 }
         };
@@ -388,7 +388,7 @@ internal static class HostThroughputAndBatching
         }
 
         // Disabled-module checks (minimal identity + behavior without memory)
-        var minCfg = new HostManifest(1, "hf-min", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+        var minCfg = new HostManifest(1, "hf-min", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(minCfg, Path.Combine(root, "hf-min.sim")))
         {
             Reject<InvalidOperationException>(() => s.ApplyHostFrame(new(0, Observations: [new("ob-x", 0, "x", ["a"])])), "memory");
@@ -403,7 +403,7 @@ internal static class HostThroughputAndBatching
 
     private static void CheckZeroAllocScalarLookups(string root)
     {
-        var cfg = new HostManifest(1, "zero-alloc", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+        var cfg = new HostManifest(1, "zero-alloc", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" };
         using var s = EngineSession.Connect(cfg, Path.Combine(root, "zero-alloc.sim"));
         s.BindActor(new("hk-z1", "z1", "worker"));
         s.DefineNeed(new("focus", 100, 2, Weight: 2));
@@ -464,7 +464,7 @@ internal static class HostThroughputAndBatching
     private static void CheckClampAndSafeResponses(string root)
     {
         // 1. Standalone Choice/ResolveAction underflow clamp in "sim" + wrongExecutionMode checks
-        var simManualCfg = new HostManifest(1, "clamp-man", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+        var simManualCfg = new HostManifest(1, "clamp-man", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" };
         using (var s = EngineSession.Connect(simManualCfg, Path.Combine(root, "clamp-man.sim")))
         {
             s.BindActor(new("hk-m1", "m1", "worker"));
@@ -498,7 +498,7 @@ internal static class HostThroughputAndBatching
             string hSlot = Path.Combine(root, $"clamp-host-{tag}.sim");
             var hCfg = new HostManifest(1, "clamp-host",
                 ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])
-            {
+            { Judgment = "exact",
                 CheckpointEncoding = enc,
                 RequiresCapabilities = new Dictionary<string, int> { ["safeResponse"] = 1 }
             };
@@ -702,7 +702,7 @@ internal static class HostThroughputAndBatching
         // 3. Mixed execution: TryRespondExecution staleOwnership + passageClosed + targetDetached + ClampNeedUnderflow roundtrip
         string mSlot = Path.Combine(root, "clamp-mixed.sim");
         var mCfg = new HostManifest(1, "clamp-mixed", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             CheckpointEncoding = "br2"
         };
         using (var s = EngineSession.Connect(mCfg, mSlot))
@@ -817,7 +817,7 @@ internal static class HostThroughputAndBatching
     private static void CheckBatchStatusesAndPlacementDeltas(string root)
     {
         var cfg = new HostManifest(1, "batch-place", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])
-        {
+        { Judgment = "exact",
             RequiresCapabilities = new Dictionary<string, int>
             {
                 ["batchStatus"] = 1,
