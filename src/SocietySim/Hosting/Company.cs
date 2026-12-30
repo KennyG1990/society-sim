@@ -12,6 +12,8 @@ internal sealed partial class Behavior
     private readonly Dictionary<string, SortedSet<string>> company = new(StringComparer.Ordinal);
     private readonly HashSet<string> companions = new(StringComparer.Ordinal);
 
+    private static readonly HashSet<string> Nobody = [];
+
     private static bool SeeksCompany(Mind m) => m.RetiredAt == null && m.Discretionary is { Policy: { Enabled: true, CompanyWeight: > 0 } };
 
     private static void Index(Dictionary<string, SortedSet<string>> index, string key, string actor, bool present)
@@ -96,31 +98,24 @@ internal sealed partial class Behavior
     private Wake InFront(Wake first)
     {
         if (first.Stage != 2 || !SeeksCompany(minds[first.Actor])) return first;
+        var here = occupants![minds[first.Actor].Place].Select(id => minds[id]).Where(m => !m.Waiting).Select(Key).Where(k => k.Stage == 2 && k.Due == first.Due).ToDictionary(k => k.Actor, StringComparer.Ordinal);
+        // Those who haven't been asked yet, in the usual order. In a crowd, a few of them know a lot of others, or everybody knows everybody, so the shorter list is searched each time.
+        var rest = here.Values.Order().ToList();
         // The ones who wait, each for the next one, with the farthest back in this row that they wait for as well.
-        var row = new List<(Wake Key, IEnumerator<Wake> For, int Back)>(); var open = new List<Wake>(); var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-        void Add(Wake key)
+        var row = new List<(Wake Key, IReadOnlySet<string> Likes, int Back)>(); var asked = new List<Wake>(); var place = new Dictionary<string, int>(StringComparer.Ordinal);
+        void Ask(Wake key)
         {
-            seen.Add(key.Actor, open.Count); row.Add((key, WaitFor(key).GetEnumerator(), open.Count)); open.Add(key);
+            var likes = SeeksCompany(minds[key.Actor]) ? society?.LikedBy(key.Actor, tick) ?? Nobody : Nobody;
+            int own = asked.Count, back = likes.Count < own ? likes.Select(w => place.GetValueOrDefault(w, own)).DefaultIfEmpty(own).Min() : asked.FindIndex(a => likes.Contains(a.Actor));
+            rest.RemoveAt(rest.BinarySearch(key)); place.Add(key.Actor, own); asked.Add(key); row.Add((key, likes, back < 0 ? own : back));
         }
-        IEnumerable<Wake> WaitFor(Wake key)
+        for (Ask(first); ;)
         {
-            var mind = minds[key.Actor];
-            if (!SeeksCompany(mind)) yield break;
-            var likes = new List<Wake>();
-            foreach (string other in society?.LikedBy(key.Actor, tick) ?? [])
-                if (minds.TryGetValue(other, out var m) && m.Place == mind.Place && !m.Waiting && Key(m) is { Stage: 2 } then && then.Due == first.Due) likes.Add(then);
-            likes.Sort();
-            foreach (var other in likes) yield return other;
-        }
-        for (Add(first); ;)
-        {
-            var (key, others, back) = row[^1];
-            if (others.MoveNext())
-            {
-                if (seen.TryGetValue(others.Current.Actor, out int at)) row[^1] = (key, others, Math.Min(back, at));
-                else Add(others.Current);
-            }
-            else if (back == seen[key.Actor]) return open.Skip(back).Min();
+            var (key, likes, back) = row[^1];
+            int next = likes.Count >= rest.Count ? rest.FindIndex(k => likes.Contains(k.Actor))
+                : likes.Where(w => here.ContainsKey(w) && !place.ContainsKey(w)).Select(w => rest.BinarySearch(here[w])).DefaultIfEmpty(-1).Min();
+            if (next >= 0) Ask(rest[next]);
+            else if (back == place[key.Actor]) return asked.Skip(back).Min();
             else
             {
                 row.RemoveAt(row.Count - 1);

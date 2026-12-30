@@ -501,11 +501,11 @@ internal sealed partial class Social
     }
 
     // Whom somebody likes at this moment, kept until something changes that. In a crowd it's asked again and again. What a coalition's norms do to it can change anywhere, so then it isn't kept.
-    private readonly Dictionary<string, (long At, string[] Whom)> liked = new(StringComparer.Ordinal);
-    internal string[] LikedBy(string who, long at)
+    private readonly Dictionary<string, (long At, HashSet<string> Whom)> liked = new(StringComparer.Ordinal);
+    internal IReadOnlySet<string> LikedBy(string who, long at)
     {
         if (NormImpact == null && liked.TryGetValue(who, out var kept) && kept.At == at) return kept.Whom;
-        string[] whom = [.. KnownPeers(who).Where(other => EffectiveEdge(who, other, at).Affinity > 0)];
+        var whom = KnownPeers(who).Where(other => EffectiveEdge(who, other, at).Affinity > 0).ToHashSet(StringComparer.Ordinal);
         liked[who] = (at, whom);
         return whom;
     }
