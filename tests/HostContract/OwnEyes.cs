@@ -7,7 +7,7 @@ internal static class OwnEyesContract
 {
     internal static void Check(string directory)
     {
-        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, ThirtyLives, ClearlyBetter, NothingLeft, HowPicky, RightHere, GoesOn, TwoSteps, LooksAround, FreeTime, InDanger, OwnMoment, SameAsTold, AlwaysTheSame, () => Kept(directory), Refused);
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, ThirtyLives, ClearlyBetter, NothingLeft, HowPicky, RightHere, GoesOn, TwoSteps, CupForNothing, LooksAround, FreeTime, InDanger, OwnMoment, SameAsTold, AlwaysTheSame, () => Kept(directory), Refused);
     }
 
     private static void Require(bool ok, string why)
@@ -129,23 +129,41 @@ internal static class OwnEyesContract
                 foreach (var (does, effects) in new (string, NeedEffect[])[] { ("fetch", [new("cup", 10)]), ("tea", [new("warmth", 48), new("cup", -90)]), ("broth", [new("warmth", 44)]) }) { game.DefineResource(new(does, 1_000)); game.DefineAction(new(does, 1, does, 1, does == "broth" ? 2 : 1, effects)); game.SupplyTarget(new(does, does, 900, 1)); }
                 game.SetupAutonomy(new([new("home", [], ["fetch", "tea", "broth"])])); game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "warmth", warm)); game.AddNeed(new(w, "cup", 85)); game.EnrollActor(new(w, "home", 60)); return string.Join(" ", Play(game, 12).Where(e => e.Kind == "completed").Take(2).Select(e => e.Step!.TargetId).TakeWhile((t, i) => i == 0 || t != "fetch"));
             });
-            Console.WriteLine($"{warm}: {JsonSerializer.Serialize(did)}");
             Require(did.Keys.Where(k => k.StartsWith("fetch")).All(k => k == "fetch tea") && did.GetValueOrDefault("fetch tea") > 8 && did.Keys.Any(k => k.StartsWith("broth")) == some, $"With {warm} left: {JsonSerializer.Serialize(did)}");
+        }
+    }
+
+    // If the tea is where it burns a little, nobody even fetches the cup for it. Broth is just as good.
+    private static void CupForNothing()
+    {
+        foreach (bool burns in new[] { false, true })
+        {
+            var did = Count(w =>
+            {
+                using var game = Knows(w, [new("stove", 0, "broth", 48, 3), new("inn", 1, "tea", 45)], 50); game.DefineNeed(new("cup", 10, 0, 1)); game.AddNeed(new(w, "cup", 3)); game.DefineResource(new("shelf", 1_000)); game.SupplyTarget(new("shelf", "shelf", 900, 1)); game.ReviseHabitat(new(3, "attach", "home", "shelf"));
+                game.DefineAction(new("fetch", 1, "shelf", 1, 1, [new("cup", 2)])); game.DefineAction(new("eat-tea", 2, "tea", 1, 1, [new("food", 45), new("cup", -5)])); if (burns) game.ReportHazard(new("fire", "site", 1, "fire", game.ReadAutonomy(new()).Tick, 1, "sky", ["inn-yard"]));
+                return Eats(game);
+            });
+            Require(did.ContainsKey("shelf") == !burns && did.ContainsKey("stove"), $"{(burns ? "With" : "Without")} a fire at the inn: {JsonSerializer.Serialize(did)}");
         }
     }
 
     // Nobody knows where there's food. Everybody begins with one of the near places, never with the far one or the one that burns, and nobody looks twice at the same place before they've seen all of them.
     private static void LooksAround()
     {
-        var first = Count(w =>
+        // The same for people who soon forget what they've seen, as long as they know that they've looked there.
+        foreach (int memory in new[] { 5_000, 12 })
         {
-            using var game = EngineSession.Connect(World("taste", "own")); game.DefineNeed(new("food", 100, 0)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("bread", 1, "bread", 1, 1, [new("food", 60)])); game.SupplyTarget(new("bread", "bread", 900, 1)); int map = 0;
-            (string Place, int Far)[] places = [("barn", 4), ("cove", 4), ("den", 5), ("elm", 5), ("fen", 9), ("glen", 5)]; game.SetupAutonomy(new([new("home", [.. places.Select(p => p.Place)], []), .. places.Select(p => new Site(p.Place, ["home"], p.Place == "fen" ? ["bread"] : []))], Retention: 5_000));
-            foreach (var (place, far) in places) { game.ReviseHabitat(new(++map, "connect", "home", place, far)); game.ReviseHabitat(new(++map, "connect", place, "home", far)); }
-            game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "food", 50)); game.EnrollActor(new(w, "home", 80)); game.ReportHazard(new("fire", "site", 1, "fire", 0, 1, "sky", ["glen"]));
-            string[] went = [.. Play(game, 90).Where(e => e.Kind == "arrived" && e.SiteId != "home").Select(e => e.SiteId!)]; int all = Array.IndexOf(went, "fen"); Require(all >= 4 && went.Take(all).Distinct().Count() == all, $"{w} goes to {string.Join(", ", went)}."); return went[0];
-        });
-        Require(first.Count == 4 && !first.ContainsKey("fen") && !first.ContainsKey("glen"), JsonSerializer.Serialize(first));
+            var first = Count(w =>
+            {
+                using var game = EngineSession.Connect(World("taste", "own")); game.DefineNeed(new("food", 100, 0)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("bread", 1, "bread", 1, 1, [new("food", 60)])); game.SupplyTarget(new("bread", "bread", 900, 1)); int map = 0;
+                (string Place, int Far)[] places = [("barn", 4), ("cove", 4), ("den", 5), ("elm", 5), ("fen", 9), ("glen", 4)]; game.SetupAutonomy(new([new("home", [.. places.Select(p => p.Place)], []), .. places.Select(p => new Site(p.Place, ["home"], p.Place == "fen" ? ["bread"] : []))], Retention: memory));
+                foreach (var (place, far) in places) { game.ReviseHabitat(new(++map, "connect", "home", place, far)); game.ReviseHabitat(new(++map, "connect", place, "home", far)); }
+                game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "food", 50)); game.EnrollActor(new(w, "home", 80)); game.ReportHazard(new("fire", "site", 1, "fire", 0, 1, "sky", ["glen"]));
+                string[] went = [.. Play(game, 90).Where(e => e.Kind == "arrived" && e.SiteId != "home").Select(e => e.SiteId!)]; int all = Array.IndexOf(went, "fen"); Require(all >= 4 && went.Take(all).Distinct().Count() == all, $"{w} goes to {string.Join(", ", went)}."); return went[0];
+            });
+            Require(first.Count == 4 && !first.ContainsKey("fen") && !first.ContainsKey("glen"), $"With a memory of {memory}: {JsonSerializer.Serialize(first)}");
+        }
     }
 
     // Taste only decides between things that are about as good. Everybody takes what's clearly better, and nobody goes twice as far for the same.
