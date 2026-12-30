@@ -240,6 +240,9 @@ internal sealed partial class StoryWriter
         var row = type == null ? [] : Row(type, op);
         // What a place has of something is a count with a name of its own, and not a person.
         if (op == "reviseHabitat" && (string?)row["kind"] is "measure" or "unmeasure") (row["other"], row["value"]) = (One(Words["attribute"]), (string?)row["kind"] == "measure" ? dice.Next(0, 13) : null);
+        // What one place is to another only goes with "relate". A rubric asks for it by the same few names.
+        if (op == "reviseHabitat" && (string?)row["kind"] == "relate") (row["siteId"], row["other"], row["relation"], row["value"]) = (One(places), One(places), One(Words["relation"]), One([0, 1, 300, 1_000]));
+        else if (op == "reviseHabitat") row.Remove("relation");
         return new(op, row);
     }
 
