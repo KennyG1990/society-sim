@@ -15,7 +15,7 @@ internal static class BothChoresContract
     /// <summary>Places in a row with so many ticks between them. Somebody lives at one of them, and wherever they do something they leave as much as they find.</summary>
     private sealed class Row : IDisposable
     {
-        internal readonly EngineSession Game = EngineSession.Connect(new(1, "row", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        internal readonly EngineSession Game = EngineSession.Connect(new(1, "row", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" });
         internal readonly List<(string Did, long Begun)> Did = [];
         internal readonly List<string> Been = [];
         private readonly int[] roads; private readonly string who, home; private long batch; private int promises, map;
@@ -211,7 +211,7 @@ internal static class BothChoresContract
     {
         foreach (bool asks in new[] { false, true })
         {
-            using var game = EngineSession.Connect(new(1, "asleep", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])); game.DefineNeed(new("energy", 100, 0)); game.DefineNeed(new("duty", 100, 0)); game.DefineResource(new("slot", 1_000));
+            using var game = EngineSession.Connect(new(1, "asleep", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" }); game.DefineNeed(new("energy", 100, 0)); game.DefineNeed(new("duty", 100, 0)); game.DefineResource(new("slot", 1_000));
             foreach (var (action, target) in new[] { ("guard", "post"), ("sweep", "broom") }) { game.DefineAction(new(action, 1, "slot", 1, 1, [new("duty", 1)])); game.SupplyTarget(new(target, "slot", 900, 1)); }
             game.SetupAutonomy(new([new("home", ["yard"], ["broom"]), new("yard", ["home"], ["post"])], Retention: 500)); game.ReviseHabitat(new(1, "connect", "home", "yard", 5)); game.ReviseHabitat(new(2, "connect", "yard", "home", 5));
             game.BindActor(new("ada", "ada", "person")); game.AddNeed(new("ada", "energy", 90)); game.AddNeed(new("ada", "duty", 90)); game.EnrollActor(new("ada", "home", 50)); long batch = 0; void To(long tick) => game.AdvanceAutonomy(new(tick, 64, ++batch)); To(2);
@@ -236,6 +236,8 @@ internal static class BothChoresContract
             var days = new string[int.Parse(to) - int.Parse(from)]; Parallel.For(0, days.Length, new ParallelOptions { MaxDegreeOfParallelism = 2 }, i => { var day = RandomDays.Play(int.Parse(from) + i); days[i] = $"{int.Parse(from) + i}|{day.World}|{day.Did}"; }); foreach (string day in days) Console.WriteLine(day);
             return;
         }
+        // It's not about any single day. But over many of them they keep more than they would by always doing the biggest one first.
+        int[] kept = new int[240]; Parallel.For(0, kept.Length, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i => kept[i] = RandomDays.Play(i).Kept); Require(kept.Sum() >= 28_300, $"They keep promises worth {kept.Sum()}.");
         foreach (var (seed, did) in new (int, string)[] { (995, "w4@3 w0@4") })
         {
             var day = RandomDays.Play(seed); Require(day.Did == did, $"Day {seed}: {day.Did}. {day.World}");

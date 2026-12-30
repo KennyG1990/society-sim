@@ -9,7 +9,8 @@ internal static class RandomDays
 {
     /// <param name="World">Everything that was drawn, to read it.</param>
     /// <param name="Did">What they did, and when it was done, counted from when they've looked around and the promises begin.</param>
-    internal sealed record Day(string World, string Did);
+    /// <param name="Kept">The importance of all the promises they kept, together. Work for a group isn't in it.</param>
+    internal sealed record Day(string World, string Did, int Kept);
 
     internal static Day Play(int seed)
     {
@@ -44,7 +45,7 @@ internal static class RandomDays
             if (i != home && d.Next(4) == 0) continue;
             game.SetCommitment(new("ada", "look" + i, "guild", 1, "look" + i, Now(), Now() + 40, 90, "view" + i)); game.ReportDirection(new("ada", "look" + i, 1, 1, Now(), Now() + 100, "p" + i, "view" + i, "town", "reported")); To(Now() + 40, 0);
         }
-        long zero = Now(); did.Clear(); int promises = d.Next(2, 6);
+        long zero = Now(); did.Clear(); int promises = d.Next(2, 6); var promised = new List<(string Id, int From, int Until, int Importance)>();
         if (d.Next(5) < 2) foreach (string group in d.Next(2) == 0 ? new[] { "north" } : ["north", "south"])
         {
             var chore = chores[d.Next(5)]; int importance = d.Next(1, 10) * 10, within = d.Next(8, 30); world.Add($"{group}: {chore.Id} every {within} for {importance}");
@@ -53,10 +54,12 @@ internal static class RandomDays
         for (int i = 0; i < promises; i++)
         {
             var chore = chores[d.Next(5)]; int start = d.Next(2) == 0 ? 0 : d.Next(1, 40), end = start + chore.Duration + d.Next(0, 26), importance = d.Next(1, 10) * 10; end = Math.Max(end, (int)(Now() - zero) + chore.Duration + 1); string goal = "g" + (seed % 3 == 0 ? promises - i : i);
-            game.SetCommitment(new("ada", goal, "guild", 1, "do-" + chore.Id, zero + start, zero + end, importance, chore.Id)); world.Add($"{chore.Id} {start}-{end} for {importance}");
+            game.SetCommitment(new("ada", goal, "guild", 1, "do-" + chore.Id, zero + start, zero + end, importance, chore.Id)); world.Add($"{chore.Id} {start}-{end} for {importance}"); promised.Add((chore.Id, start + chore.Duration, end, importance));
             if (d.Next(3) == 0) { int place = d.Next(4) == 0 ? d.Next(n) : chore.Place; game.ReportDirection(new("ada", goal, 1, 1, Now(), zero + 200, "p" + place, chore.Id, "town", "reported")); world.Add($"told it's at {place}"); }
             if (d.Next(4) == 0) To(Now() + d.Next(1, 6), zero);
         }
-        To(zero + 90, zero); return new(string.Join("; ", world), string.Join(" ", did));
+        To(zero + 90, zero); int kept = 0; var done = did.Select(e => e.Split('@')).Select(e => (Id: e[0], At: int.Parse(e[1]))).ToList();
+        foreach (var p in promised.OrderByDescending(p => p.Importance).ThenBy(p => p.Until)) { int i = done.FindIndex(e => e.Id == p.Id && e.At >= p.From && e.At <= p.Until); if (i >= 0) { done.RemoveAt(i); kept += p.Importance; } }
+        return new(string.Join("; ", world), string.Join(" ", did), kept);
     }
 }

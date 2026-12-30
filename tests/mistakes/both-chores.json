@@ -1,0 +1,147 @@
+{
+ "tests": [
+  "BothChoresContract",
+  "CompanyContract",
+  "GroupWorkContract"
+ ],
+ "mistakes": [
+  {
+   "name": "a tip about something they know counts like a promise of its own",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "a.Remembered || a.Value <= value",
+   "new": "a.Value <= value"
+  },
+  {
+   "name": "a tip about something they know comes before others",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "!b.Remembered && b.Rule.GoalId",
+   "new": "b.Rule.GoalId"
+  },
+  {
+   "name": "a tip that leads them away still counts",
+   "file": "Hosting/Commitments.cs",
+   "old": "(own==null || !LeadsAway(own,lead,known))",
+   "new": "(own==null || tick>=0)"
+  },
+  {
+   "name": "they follow a tip that leads them away",
+   "file": "Hosting/Commitments.cs",
+   "old": "if (LeadsAway(own,tip,known)) return true;",
+   "new": "if (LeadsAway(own,tip,known)) return false;"
+  },
+  {
+   "name": "they drop what they were about to do for a tip",
+   "file": "Hosting/Commitments.cs",
+   "old": "if (before!=null && LeavesTimeFor(own,before",
+   "new": "if (tick<0 && before!=null && LeavesTimeFor(own,before"
+  },
+  {
+   "name": "they miss another promise for a tip",
+   "file": "Hosting/Commitments.cs",
+   "old": "return later.Any(a=>a.Rule.GoalId!=tip.Rule.GoalId &&",
+   "new": "return later.Any(a=>tick<0 &&"
+  },
+  {
+   "name": "a tip can never wait",
+   "file": "Hosting/Directions.cs",
+   "old": " || ahead!=null && CanWait(lead,ahead(),before,known)",
+   "new": ""
+  },
+  {
+   "name": "the group expects the big one first",
+   "file": "Hosting/Commitments.cs",
+   "old": "if (first.What.Start<=at && can.Where(",
+   "new": "if (tick<0 && can.Where("
+  },
+  {
+   "name": "the group overlooks what the order costs",
+   "file": "Hosting/Commitments.cs",
+   "old": "KeepAsMuch(can.Select(b=>b.What).Where(b=>Worth(b)>Worth(other.What)),first.What,first.Begins,then,at,known)",
+   "new": "tick>=0"
+  },
+  {
+   "name": "too late for the big one",
+   "file": "Hosting/Commitments.cs",
+   "old": "if (begins>best.What.Latest || Apply",
+   "new": "if (begins<0 || Apply"
+  },
+  {
+   "name": "no strength for both",
+   "file": "Hosting/Commitments.cs",
+   "old": " && left.All(Strength)",
+   "new": ""
+  },
+  {
+   "name": "no strength for the rest",
+   "file": "Hosting/Commitments.cs",
+   "old": "each.Sum(rule=>Takes(rule,level.NeedId))",
+   "new": "0"
+  },
+  {
+   "name": "not enough for both",
+   "file": "Hosting/Commitments.cs",
+   "old": "other.How.Target.Available>=taken && ",
+   "new": ""
+  },
+  {
+   "name": "not enough for the rest",
+   "file": "Hosting/Commitments.cs",
+   "old": "+more.Where(a=>a.Rule.TargetId==shelf).DistinctBy(a=>a.Rule.GoalId).Sum(a=>(long)actions[a.Rule.ActionId].Units)",
+   "new": ""
+  },
+  {
+   "name": "the small one first costs something bigger",
+   "file": "Hosting/Commitments.cs",
+   "old": " && KeepAsMuch(more,best.What,tick+best.What.Route.Distance,begins,tick,known)",
+   "new": ""
+  },
+  {
+   "name": "what they miss anyway holds them back",
+   "file": "Hosting/Commitments.cs",
+   "old": " || !g.Any(a=>InTime(a,now))",
+   "new": ""
+  },
+  {
+   "name": "the small one first even if it can wait",
+   "file": "Hosting/Commitments.cs",
+   "old": "Any(now=>BeginsAfter(most.What,now,known)<=now.Latest)",
+   "new": "Any(now=>tick<0)"
+  },
+  {
+   "name": "the small one first although they'd rather eat",
+   "file": "Hosting/Commitments.cs",
+   "old": "sooner?.What.Value??need) is {} other",
+   "new": "sooner?.What.Value??0) is {} other"
+  },
+  {
+   "name": "never the small one first",
+   "file": "Hosting/Commitments.cs",
+   "old": "&& GoesFirst(other,most,actor,Rest,known)) sooner=other",
+   "new": "&& tick<0) sooner=other"
+  },
+  {
+   "name": "tips keep them from an open promise",
+   "file": "Hosting/Commitments.cs",
+   "old": "later.All(a=>a.Remembered || !ComesFirst(a,now",
+   "new": "later.All(a=>!ComesFirst(a,now"
+  },
+  {
+   "name": "tips wake them up",
+   "file": "Hosting/SustainedActivities.cs",
+   "old": "b.Remembered || b.Rule.GoalId == d.GoalId || !ComesFirst(",
+   "new": "b.Rule.GoalId == d.GoalId || !ComesFirst("
+  },
+  {
+   "name": "tips keep them from going to bed",
+   "file": "Hosting/SustainedActivities.cs",
+   "old": "b.Remembered || b.Rule.ProjectId != null",
+   "new": "b.Rule.ProjectId != null"
+  },
+  {
+   "name": "the small one is worth as much as the big one",
+   "file": "Hosting/Commitments.cs",
+   "old": "{ Own=first.What.Value,Best=plan }",
+   "new": "{ Best=plan }"
+  }
+ ]
+}
