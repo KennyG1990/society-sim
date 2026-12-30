@@ -9,7 +9,7 @@ internal static class PlacePlanModelContract
 
     internal static void Check(string directory)
     {
-        Model(500); Choose(300);
+        Model(500); Choose(300); WhatLookingAgainBrings();
         Console.WriteLine("PASS: #742 plans are right by an independent model");
     }
 
@@ -188,6 +188,19 @@ internal static class PlacePlanModelContract
     }
 
     // The same question to choosePlace afterwards, for one planner, with the parts and `other`. Relations with empty spots are left out, as the guide says that they don't count yet.
+    // Lands where a step of the search matters that hardly ever does. The first two get better when everything moves more than once after the rest has got a place.
+    // On the next two, more of the later things find a place if somebody would rather leave room than have a slightly better place. On the last one, something else gets a place because the others
+    // make way after everything has been filled up.
+    private static void WhatLookingAgainBrings()
+    {
+        foreach (var (seed, now, later, least) in new[] { (839, 4, 0, 423_054), (153, 1, 4, 45_422), (2889, 0, 1, 89_254), (1439, 0, 1, -30_549), (457, 1, 0, -160_946) })
+        {
+            var w = new World(seed, 6 + seed % 13, 1 + seed % 6, seed % 4 != 0); w.Prepare(); using var g = w.Start(); var p = g.PlanPlaces(w.Query(true));
+            int Without(bool then) => p.Things.Count(t => t.OptionId == null && (t.Later == true) == then);
+            Require(Without(false) <= now && Without(true) <= later && p.Score >= least, $"Land {seed}: {Without(false)} and later {Without(true)} without a place, {p.Score} points. There's a plan with {now}, {later} and {least}.");
+        }
+    }
+
     private static void Choose(int many)
     {
         int same = 0; var wrong = new List<string>();

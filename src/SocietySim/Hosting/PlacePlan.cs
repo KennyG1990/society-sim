@@ -188,6 +188,7 @@ internal sealed partial class Behavior
             public static Effect operator -(Effect a, Effect b) => new(a.Broken - b.Broken, a.Score - b.Score);
         }
 
+        private readonly Behavior world;
         private readonly PlanThing[] things;
         private readonly Candidate[] spots;
         private readonly string[] who;
@@ -218,7 +219,7 @@ internal sealed partial class Behavior
 
         internal Layout(Behavior world, string[] who, Social? society, PlanThing[] things, Candidate[] spots, Dictionary<string, int> names, string[]?[] blocks)
         {
-            (this.who, this.things, this.spots, tick) = (who, things, spots, world.tick);
+            (this.world, this.who, this.things, this.spots, tick) = (world, who, things, spots, world.tick);
             int n = spots.Length;
             (holds, blocked, room, broken, score, far, wishes) = ([.. Enumerable.Repeat(-1, n)], new int[n], new int[n], new int[n], new long[n], new short[n][], new int[things.Length][]);
             var overlap = spots.Select(_ => new SortedSet<int>()).ToArray();
@@ -447,7 +448,7 @@ internal sealed partial class Behavior
         }
 
         // The best free spot for a thing that has none at the moment. If it had one, only a better one will do.
-        private bool Settle(int thing, int before, bool whole, bool sparing = false)
+        private bool Settle(int thing, int before, bool whole, bool sparing = false, bool toTaste = false)
         {
             int kind = kinds[thing];
             Array.Clear(broken);
@@ -492,8 +493,23 @@ internal sealed partial class Behavior
                 if (best is not { } b || (effect.Broken == b.Effect.Broken && takes != b.Takes ? takes < b.Takes : effect.Beats(b.Effect))) best = (s, takes, effect);
             }
             if (best is not { } found) return false;
+            if (toTaste) found.Spot = Liked(thing, before, found.Effect.Score);
             Put(thing, found.Spot);
             return found.Spot != before;
+        }
+
+        // Nobody plans a village to the last step. Once there's a good plan, each thing in turn gets one of the best places left for it that are about as good, and of those the one that somebody likes.
+        private void Loosen(int[] order)
+        {
+            foreach (int t in order) if (at[t] >= 0) Settle(t, Take(t), whole: true, toTaste: true);
+        }
+
+        private int Liked(int thing, int before, long best)
+        {
+            var free = Enumerable.Range(0, spots.Length).Where(s => s == before || holds[s] < 0 && blocked[s] == 0 && fits[kinds[thing]][s] && broken[s] == 0).OrderByDescending(s => score[s]).ToArray();
+            long least = best - (best - (long)(free.Aggregate(Int128.Zero, (sum, s) => sum + score[s]) / free.Length)) * LooseShare / 100;
+            // They take turns, so everybody has a say.
+            return free.TakeWhile(s => score[s] >= least).Take(LooseSpots).MaxBy(s => world.Own("plans", who[thing % who.Length], $"{things[kinds[thing]].ThingId} {spots[s].Id}", 1_000));
         }
 
         private bool Swap(int a, int b)
@@ -543,6 +559,7 @@ internal sealed partial class Behavior
                 int still = now.Count(t => at[t] < 0);
                 if (still > missing || still == missing && !Rated(all).Beats(rated)) Return(all, together);
             }
+            if (world.Judges) Loosen(all);
             return Answer(explain);
         }
 
