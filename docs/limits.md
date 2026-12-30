@@ -58,7 +58,7 @@ The last sentence only appears when a setting would help and is off. To turn it 
 | `groupPlans` | 1,024 | Nothing. A group keeps its plan, but it can have an empty one. |
 | `groupProjects` | 64 per group | Nothing. Offer something new under the ID of a project that's over. |
 | `siteAttributes` | 32 per site | Remove one with `unmeasure`. |
-| `siteRelations` | 128 per site, both ends count | Remove one with `relate` and the value 0. |
+| `siteRelations` | 128 per site | Remove one with `relate` and the value 0. It counts at both ends. |
 | `habitatChanges` | 65,536 | `retainHabitatChanges`. |
 | `procedures` | 256 | Nothing. Each version takes a place. |
 | `facilityReports` | 8,192 | Nothing. Each pair of actor and site takes one. |
