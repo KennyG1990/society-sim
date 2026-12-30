@@ -182,7 +182,7 @@ internal static class ComebacksContract
     private static void KnownFromElsewhere()
     {
         using var game = Bushes(2, far: 5, food: 100); long t = 0; void To(long until) { Play(game, t = until); } To(120); Require(Did([], "eat") == 0 && game.ReadAutonomy(new(Who)).Actor!.Sightings.Count(s => s.SiteId != "home") == 2, "Setup: they know both.");
-        game.SupplyTarget(new("b0", "berry", 1, 2)); To(500); var known = game.ReadAutonomy(new(Who)).Actor!; Require(known.Comebacks is [{ ResourceId: "berry" }], "Setup: they've seen one come back."); game.SupplyTarget(new("b1", "berry", 1, 2)); long wait = known.Comebacks[0].Within; var log = Play(game, 500 + 2 * wait + 20);
+        game.SupplyTarget(new("b0", "berry", 1, 2)); To(500); var known = game.ReadAutonomy(new(Who)).Actor!; Require(known.Comebacks is [{ ResourceId: "berry" }], "Setup: they've seen one come back."); game.SupplyTarget(new("b1", "berry", 1, 2)); long wait = known.Comebacks![0].Within; var log = Play(game, 500 + 2 * wait + 20);
         Require(Did(log, "eat") == 1 && log.Where(e => e.Kind == "completed").All(e => e.Step!.TargetId == "b1"), $"They look at the other one within {wait} ticks or so.");
     }
 
