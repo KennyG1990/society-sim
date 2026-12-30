@@ -8,19 +8,19 @@
    "name": "walks past a bite on the way to something they know",
    "file": "Hosting/AutonomyPlanning.cs",
    "old": "if (bite == null || hereHazardScore > 0 ||",
-   "new": "if (true || hereHazardScore > 0 ||"
+   "new": "if (true || bite == null || hereHazardScore > 0 ||"
   },
   {
    "name": "a slow meal in passing",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": " || now.First.Route.Distance < BiteShare * bite.First.Rule.Duration) return (all, now);",
-   "new": ") return (all, now);"
+   "old": "way.Distance >= BiteShare * bite.Duration && bite.Effects",
+   "new": "bite.Effects"
   },
   {
    "name": "a bite for what the way is for",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": " && !gives.Any(g => g.NeedId == e.NeedId && g.Delta > 0)))",
-   "new": "))"
+   "old": " && !goingFor.Any(g => g.NeedId == e.NeedId && g.Delta > 0));",
+   "new": ");"
   },
   {
    "name": "a bite where it burns",
@@ -43,8 +43,8 @@
   {
    "name": "bites again and again",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": " && !NeverWorked(mind, option.Rule, option.Target) &&\n        !(mind.LastResult is { Kind: \"completed\", Step: { } did } last && last.Tick == tick && did.ActionId == option.Rule.ActionId);",
-   "new": " && !NeverWorked(mind, option.Rule, option.Target);"
+   "old": " && last.Tick == tick && Array.Exists(actor.Levels, l => Level(l, tick) > 0 && Level(l, tick + option.Rule.Duration) == 0));",
+   "new": " && last.Tick < 0);"
   },
   {
    "name": "bites into what never worked",
@@ -141,6 +141,30 @@
    "file": "Hosting/Lookout.cs",
    "old": "BiteShare = 3;",
    "new": "BiteShare = 12;"
+  },
+  {
+   "name": "walks past a bite on the way to bed",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "hereHazardScore == 0 && BiteBefore(bestSus) is",
+   "new": "hereHazardScore < 0 && BiteBefore(bestSus) is"
+  },
+  {
+   "name": "a bite before bed where it burns",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "hereHazardScore == 0 && BiteBefore(bestSus) is",
+   "new": "BiteBefore(bestSus) is"
+  },
+  {
+   "name": "only ever one bite",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " && last.Tick == tick && Array.Exists(actor.Levels, l => Level(l, tick) > 0 && Level(l, tick + option.Rule.Duration) == 0));",
+   "new": " && last.Tick == tick);"
+  },
+  {
+   "name": "a bite before bed for what the bed is for",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "IsBite(mind, actor, o) && IsInPassing(actor, o.Rule, bed.Route, bed.Rule.EffectsPerInterval)",
+   "new": "IsBite(mind, actor, o)"
   }
  ]
 }
