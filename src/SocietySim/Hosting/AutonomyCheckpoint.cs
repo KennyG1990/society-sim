@@ -222,6 +222,11 @@ internal sealed partial class Behavior
             Validate(mind.Profile);
             NormalizeEnrollment(mind.Profile, restoring: true);
             Require(mind.RetiredAt!=null || !retiredSites.Contains(mind.Place),"Occupant of a retired site.");
+            if (mind.Moved is { } moved)
+            {
+                ModuleCatalog.CheckId(moved.Home, "home");
+                Require(moved.Revision > 0 && sites.ContainsKey(moved.Home), "Invalid saved home.");
+            }
             ValidateGoals(mind);
             ValidateDirections(mind);
             ValidateProgress(mind);

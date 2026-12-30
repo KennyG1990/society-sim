@@ -324,6 +324,7 @@ internal static class ModuleCommands
                 "recordFamilyExperience" => new { applied = session.RecordFamilyExperience(Data<FamilyExperienceReport>(value)) },
                 "inclinationStatus" => session.InclinationStatus(OptData<InclinationQuery>(value)),
                 "setPassage" => new { applied = session.SetPassage(Data<Passage>(value)) },
+                "moveHome" => new { applied = session.MoveHome(Data<HomeMove>(value)) },
                 "reviseHabitat" => new { applied = session.ReviseHabitat(Data<HabitatChange>(value)) },
                 "knownSite" => session.KnownSite(Data<SiteQuery>(value)),
                 "defineLadder" => new { applied = session.DefineLadder(Data<Ladder>(value)) },

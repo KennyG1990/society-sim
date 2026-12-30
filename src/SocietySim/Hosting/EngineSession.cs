@@ -3745,6 +3745,12 @@ public sealed partial class EngineSession : IDisposable
             Decisions.BookLabor(enrollment.ActorId);
         return RecordApplied(added, Decisions.Now, "behavior", "enrollActor", actorId: enrollment.ActorId, siteId: enrollment.Home);
     }
+    public bool MoveHome(HomeMove move)
+    {
+        ArgumentNullException.ThrowIfNull(move);
+        CheckForkMutation();
+        return RecordApplied(Decisions.MoveHome(move), Decisions.Now, "behavior", "moveHome", actorId: move.ActorId, siteId: move.Home);
+    }
     public bool SetPassage(Passage passage)
     {
         ArgumentNullException.ThrowIfNull(passage);

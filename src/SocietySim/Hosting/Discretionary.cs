@@ -1234,8 +1234,8 @@ internal sealed partial class Behavior
                 {
                     if (!peerLocations.ContainsKey(peerId) &&
                         minds.TryGetValue(peerId, out var pm) && pm.RetiredAt == null &&
-                        known.ContainsKey(pm.Profile.Home))
-                        peerLocations[peerId] = (pm.Profile.Home, 0);
+                        LivesAt(id, pm) is var home && known.ContainsKey(home))
+                        peerLocations[peerId] = (home, 0);
                 }
             }
             foreach (var kv in rememberedPeerSite)

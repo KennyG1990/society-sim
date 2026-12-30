@@ -1001,7 +1001,7 @@ internal sealed partial class Behavior
             .OrderBy(r => r.Distance)
             .ThenBy(r => r.Preference)
             .ThenBy(r => known.TryGetValue(r.Place, out var ks) && ks.Sheltered == true ? 0 : 1)
-            .ThenBy(r => r.Place == mind.Profile.Home ? 0 : 1)
+            .ThenBy(r => r.Place == mind.Home ? 0 : 1)
             .ThenBy(r => r.Place, StringComparer.Ordinal)
             .FirstOrDefault();
 

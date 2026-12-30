@@ -169,7 +169,13 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public DiscretionaryState? Discretionary { get; init; }
     public ActionSuppression[]? Suppressions { get; init; }
     public DelayedOutcomes? Delayed { get; init; }
+    /// <summary>Where they return to since they moved. The profile still says where they were enrolled.</summary>
+    public MovedHome? Moved { get; init; }
+    internal string Home => Moved?.Home ?? Profile.Home;
 }
+/// <summary>From now on somebody returns to another place when there's nothing to do.</summary>
+public sealed record HomeMove(string ActorId, string Home, long Revision);
+public sealed record MovedHome(string Home, long Revision);
 public sealed record WaitingPlace(string SiteId, string OrderId)
 {
     /// <summary>The roads at places they've passed since and would have forgotten by now, so that they find the way back.</summary>

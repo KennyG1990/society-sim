@@ -670,7 +670,7 @@ internal sealed partial class Behavior
         bool StepBack(string place, string? target) =>
             (Routes(place, known, id).FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue) >
             (routes.FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue);
-        if (plan is { First.Route: { Distance: > 0 } first } && probe.Place != probe.Profile.Home &&
+        if (plan is { First.Route: { Distance: > 0 } first } && probe.Place != probe.Home &&
             bigger.Worth > Leaves(plan) && StepBack(first.Place, bigger.Place))
             plan = null;
         plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later, routes, promised);

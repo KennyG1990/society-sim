@@ -994,7 +994,7 @@ internal sealed partial class Behavior
             foreach (var a in later()) yield return a;
             // If they don't know the place of a later one, they want to be at home when it opens, so that they have all the time to look for it.
             // If they've seen every place, there's nothing left to look for.
-            if (routes.FirstOrDefault(r=>r.Place==m.Profile.Home) is {} home && routes.Any(r=>!known.ContainsKey(r.Place)))
+            if (routes.FirstOrDefault(r=>r.Place==m.Home) is {} home && routes.Any(r=>!known.ContainsKey(r.Place)))
                 foreach (var g in m.Goals.Where(g=>g.Rule.ProjectId==null && !KnowsPlaceFor(m,g.Rule,known,routes)))
                 {
                     long start=Window(g.Rule,tick);
@@ -1004,7 +1004,7 @@ internal sealed partial class Behavior
                         yield return new(g.Rule,home,start,start,Score(actor,rule,start,0,g.Rule.Family)+g.Rule.Importance*100L-g.Rule.EstimatedCost,false);
                 }
         }
-        return new(m.Place,m.Profile.Home,Everything,rule=>KnowsPlaceFor(m,rule,known,routes));
+        return new(m.Place,m.Home,Everything,rule=>KnowsPlaceFor(m,rule,known,routes));
     }
 
     // They won't follow a lead either if a share for their group comes first. Then it doesn't keep them from anything.

@@ -194,6 +194,31 @@ def spatial():
     print("PASS unseen stock invariance, interrupted travel, local replanning and reopened route")
 
 
+def moving():
+    # The example in docs/autonomy-rules.md.
+    with connect("moving") as g:
+        define(g)
+        g.call("setupAutonomy", sites=[site("west", ["east"], ["t"]), site("east", ["west"])])
+        add_actor(g, "ada", "unit", "n", 100, home="west")
+        advance(g, 5)
+        assert status(g, "ada")["place"] == "west"
+        text = (folder / "autonomy-rules.md").read_text(encoding="utf-8")
+        example = json.loads(next(l for l in text.splitlines() if l.startswith('{"op":"moveHome"')))
+        assert g.call(example["op"], **example["data"]) == {"applied": True}
+        assert g.call(example["op"], **example["data"]) == {"applied": False}
+        reject(g, "moveHome", actorId="ada", home="west", revision=1)
+        reject(g, "moveHome", actorId="ada", home="moon", revision=2)
+        assert not g.call("enrollActor", actorId="ada", home="west")["applied"]
+        advance(g, 40)
+        ada = status(g, "ada")
+        assert ada["moved"] == {"home": "east", "revision": 1} and ada["profile"]["home"] == "west"
+        assert ada["place"] == "east"
+        g.call("save")
+    with connect("moving") as g:
+        assert status(g, "ada")["moved"]["home"] == "east"
+    print("PASS somebody moves")
+
+
 def host():
     who = "u00000"
     with connect("host") as g:
@@ -531,6 +556,7 @@ if __name__ == "__main__":
         setup_checks()
         fairness()
         spatial()
+        moving()
         tradeoff()
         host()
         host_boundary()

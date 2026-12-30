@@ -4,9 +4,23 @@
 
 Use [the adapter walkthrough](autonomy.md) to connect. Time comes from the host. Each scheduled wake produces one decision, settlement or request for a host receipt. Due ticks come first, then settlements before new choices. For the same stage and tick, the larger priority wins. Priority for a decision is the largest weighted missing fraction in thousandths plus the enrollment's optional `importance` (0–1,000). Ties use ordinal actor ID. If anybody likes company, those with free time decide after the others ([Going along](#going-along)), and until then their priority is below 0. A deferred wake stays in the queue. A work budget counts events and does not guarantee a fixed number of milliseconds.
 
-An enrollment starts at `home`. An individual seeks relief when any level falls below its `threshold` percentage (1–100, default 75). Satisfied individuals try to return home and wake at the next threshold crossing or within 16 ticks. An unsatisfied individual with no viable option checks again after one tick. Needs decay on the same behavior clock as manual v1. When an enrolled idle actor receives `reportNeedDelta`, its queue urgency refreshes and, with `wake: true`, negative drains tighten the sleep wake tick toward the updated `threshold` or active goal-duty `helpPolicy.below` crossing (waking immediately at the current tick once below); positive adjustments above `helpPolicy.below` resolve an active help episode without disturbing pending work.
+An enrollment starts at `home`. An individual seeks relief when any level falls below its `threshold` percentage (1–100, default 75). Satisfied individuals try to return home and wake at the next threshold crossing or within 16 ticks. Homes [can move](#moving-home). An unsatisfied individual with no viable option checks again after one tick. Needs decay on the same behavior clock as manual v1. When an enrolled idle actor receives `reportNeedDelta`, its queue urgency refreshes and, with `wake: true`, negative drains tighten the sleep wake tick toward the updated `threshold` or active goal-duty `helpPolicy.below` crossing (waking immediately at the current tick once below); positive adjustments above `helpPolicy.below` resolve an active help episode without disturbing pending work.
 
 The habitat supports 1–2,048 sites, 64 outgoing neighbors and 256 distinct target IDs per site. In a map that changes, these [limits count what is in use](habitat.md). Declare both directions for a two-way route. A target can occupy one site. Supply it before or after setup. The topology is fixed unless revised dynamically via `reviseHabitat`. To close an existing directed edge, send `setPassage` with `from`, `to`, `open:false` and `revision:1`. Increase that edge's revision for each later change. Repeating its last change is safe.
+
+## Moving home
+
+`moveHome` changes where somebody returns to when they've nothing else to do. It takes `actorId`, the new `home` and a `revision` that starts at 1 and goes up by one each time:
+
+```json
+{"op":"moveHome","data":{"actorId":"ada","home":"east","revision":1}}
+```
+
+- It takes effect at the current tick. If they were only waiting for something to do, they set off at once. A step they've begun, what they've promised and what they know stay as they are.
+- They have to know the way to the new home: they've been there, or a road leads there from a place that they remember. If not, they stay where they are when they've nothing to do, until they find it.
+- Whoever has a free-time policy and visits people they know looks for them at the new home. While [news about homes](place-choices.md) is on, they go by what they've heard instead. So send [`reportHome`](place-choices.md) as well if your game uses it.
+- `autonomyStatus` shows the new home in `moved`. `profile.home` still says where they were enrolled, so the same `enrollActor` again changes nothing.
+- A place that is retired can't become a home. If a home is retired later, they stay where they are until you move them again.
 
 ## Transient hazards and shelter-seeking (`transientHazardsVersion: 1`)
 

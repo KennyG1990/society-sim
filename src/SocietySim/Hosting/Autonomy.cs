@@ -136,6 +136,26 @@ internal sealed partial class Behavior
         return true;
     }
 
+    public bool MoveHome(HomeMove move)
+    {
+        _ = World;
+        ArgumentNullException.ThrowIfNull(move);
+        ModuleCatalog.CheckId(move.ActorId, "actorId");
+        ModuleCatalog.CheckId(move.Home, "home");
+        Require(minds.TryGetValue(move.ActorId, out var mind), "Unknown autonomous actor.");
+        if (mind!.Moved is { } last && last == new MovedHome(move.Home, move.Revision)) return false;
+        Require(move.Revision > 0 && move.Revision - 1 == (mind.Moved?.Revision ?? 0), "Expected next home revision.");
+        Require(mind.RetiredAt == null, "Actor has departed.");
+        Require(sites.ContainsKey(move.Home) && !retiredSites.Contains(move.Home), "Unknown or retired home.");
+        // Whatever they're doing goes on. If they only wait for something to do, they can set off now.
+        WakeDecision(mind, mind with { Moved = new(move.Home, move.Revision) });
+        return true;
+    }
+
+    // Where somebody thinks that a person lives. Whoever follows the news about homes goes by that. Otherwise everybody knows.
+    private string LivesAt(string who, Mind person) =>
+        person.Moved == null || !FollowsHomes ? person.Home : HomeFor(who, person.Profile.ActorId) is { } heard && sites.ContainsKey(heard) ? heard : person.Profile.Home;
+
     public bool ChangePassage(Passage change)
     {
         _ = World;
@@ -187,7 +207,7 @@ internal sealed partial class Behavior
             if (activeSustainedByActor.TryGetValue(id, out var susOcc) && susOcc.State == "releasing") continue;
             bool relevant =
                 affectedSites.Contains(m.Place) ||
-                affectedSites.Contains(m.Profile.Home) ||
+                affectedSites.Contains(m.Home) ||
                 carrying.ContainsKey(id) ||
                 HasBorrowedAsset(id) ||
                 m.Goals != null ||
@@ -260,7 +280,7 @@ internal sealed partial class Behavior
             if (activeSustainedByActor.TryGetValue(id, out var susOcc) && susOcc.State == "releasing") continue;
             bool relevant = wakeAllAffiliationSites || affectedSites.Count == 0 ||
                 affectedSites.Contains(m.Place) ||
-                affectedSites.Contains(m.Profile.Home) ||
+                affectedSites.Contains(m.Home) ||
                 m.Sightings.Any(s => affectedSites.Contains(s.SiteId));
             if (!relevant) continue;
             if (m.Step == null && !m.Waiting && DecidesAt(m) > wakeAt && queue.Contains(Key(m)))
@@ -288,7 +308,7 @@ internal sealed partial class Behavior
             bool relevant =
                 affectedActors.Contains(id) ||
                 affectedSites.Contains(m.Place) ||
-                affectedSites.Contains(m.Profile.Home) ||
+                affectedSites.Contains(m.Home) ||
                 m.Sightings.Any(s => affectedSites.Contains(s.SiteId));
             if (!relevant) continue;
             if (m.Step == null && !m.Waiting && DecidesAt(m) > wakeAt && queue.Contains(Key(m)))
@@ -343,7 +363,7 @@ internal sealed partial class Behavior
                 wakeActors.Contains(id) ||
                 affMatch ||
                 wakeSites.Contains(m.Place) ||
-                wakeSites.Contains(m.Profile.Home);
+                wakeSites.Contains(m.Home);
             if (!relevant) continue;
             if (m.Step == null && !m.Waiting && DecidesAt(m) > wakeAt && queue.Contains(Key(m)))
             {
@@ -369,7 +389,7 @@ internal sealed partial class Behavior
             bool relevant =
                 wakeActors.Contains(id) ||
                 wakeSites.Contains(m.Place) ||
-                wakeSites.Contains(m.Profile.Home);
+                wakeSites.Contains(m.Home);
             if (!relevant) continue;
             if (m.Step == null && !m.Waiting && DecidesAt(m) > wakeAt && queue.Contains(Key(m)))
             {

@@ -715,7 +715,7 @@ internal sealed partial class Behavior
         long Leaves(Plan p) => p.FollowUp is { } next && actions.TryGetValue(next, out var rest) && !rest.Effects.Any(b => b.Delta < 0 && p.First.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))
             ? Score(actor, p.First.Rule, tick + p.First.Route.Distance, p.First.Route.Distance, p.First.FamilyOverride) : p.Value;
         bool StepBack(string place, string? target) => (Routes(place, known, id).FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue) > (routes.FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue);
-        if (plan is { First.Route: { Distance: > 0 } first } && mind.Place != mind.Profile.Home && bigger.Worth > Leaves(plan) && StepBack(first.Place, bigger.Place)) forGoal = plan = null;
+        if (plan is { First.Route: { Distance: > 0 } first } && mind.Place != mind.Home && bigger.Worth > Leaves(plan) && StepBack(first.Place, bigger.Place)) forGoal = plan = null;
         if (mind.Goals!=null)
         {
             var options=Options(mind,identity,known,routes,true);
@@ -1054,7 +1054,7 @@ internal sealed partial class Behavior
         bool HasLeftFor(Appointment a) => previous.Choice is { Reason: "investigate" } going && going.GoalId == a.Rule.GoalId && going.WindowEnd == EndOf(a);
         long LeavesAt(Appointment a) =>
             (holds || hereSeverity > 0 && a.Route.Distance > 0) && HasLeftFor(a) ? tick
-                : LeaveAt(a, mind.Place, a.Route.Distance, holds || mind.Shelter != null ? mind.Place : mind.Profile.Home);
+                : LeaveAt(a, mind.Place, a.Route.Distance, holds || mind.Shelter != null ? mind.Place : mind.Home);
         // For an order that's worth more they'd turn back as soon as they can go on with it. If that's before they could start there, they don't leave.
         // They don't either if they wouldn't get as far with the order afterwards as if they stayed. A lead isn't compared with the order (#500).
         bool InTimeForOrder(Appointment a)
@@ -1197,7 +1197,7 @@ internal sealed partial class Behavior
             var kept = Kept(then: true);
             long leave = kept.Select(LeavesAt).Append(depart).Min();
             // From a place they don't know yet, they reckon with the roads they know lead there, as if those went both ways.
-            bool InTime(Route way, long stay) => kept.All(a => Between(way.Place, a, known, 0).Any(back => tick + way.Distance + stay <= LeaveAt(a, way.Place, back, mind.Profile.Home)));
+            bool InTime(Route way, long stay) => kept.All(a => Between(way.Place, a, known, 0).Any(back => tick + way.Distance + stay <= LeaveAt(a, way.Place, back, mind.Home)));
             // It also ends if they only have to be close to something by then that they may not begin yet.
             if (leave <= tick || ToLeaveFor() != null) mind = ClearDiscretionaryForPreemption(mind, "commitment");
             else if (companions.Count > 0 && previous.Priority >= 0)
@@ -1228,8 +1228,8 @@ internal sealed partial class Behavior
         {
             var upcoming = Later();
             // Whoever only waits here until it's calm for long enough stays, unless home isn't any farther from that.
-            if (mind.Place != mind.Profile.Home && !staysPut && !soon && !thinking && (waitsFor.Worth == 0 || !StepBack(mind.Profile.Home, waitsFor.Place)))
-                route = routes.Where(r => r.Place == mind.Profile.Home).SelectMany(r => Ways(r, mind.Place, known, id, hazardActive)).FirstOrDefault(r => r.Danger == 0);
+            if (mind.Place != mind.Home && !staysPut && !soon && !thinking && (waitsFor.Worth == 0 || !StepBack(mind.Home, waitsFor.Place)))
+                route = routes.Where(r => r.Place == mind.Home).SelectMany(r => Ways(r, mind.Place, known, id, hazardActive)).FirstOrDefault(r => r.Danger == 0);
             // They can be far from home, or close to where they have to be next. Going home first could make them late.
             if (route != null && upcoming.Any(a => !CanGoHome(a, route, known))) route = null;
             route ??= LeaveForLater();
@@ -1241,7 +1241,7 @@ internal sealed partial class Behavior
                 : searchGoalId != null ? "explore"
                 : plan != null || carryingRoute != null ? "seek"
                 : exploreNeedId != null ? "explore"
-                : route.Place == mind.Profile.Home ? "return"
+                : route.Place == mind.Home ? "return"
                 : "explore";
             if (stuck && (lacks || mind.Choice?.Reason == "need")) mind = mind with { WaitsAt = mind.WaitsAt ?? new(mind.Place, key!) };
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,

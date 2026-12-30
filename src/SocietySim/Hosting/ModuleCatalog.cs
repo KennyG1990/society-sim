@@ -215,7 +215,7 @@ public static class ModuleCatalog
             ["identity"]) { DiplomacyVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget", "reconcileTarget", "reportNeedDelta", "reconcileNeedLevel",
-             "chooseAction", "resolveAction", "setActionMemory", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
+             "chooseAction", "resolveAction", "setActionMemory", "behaviorStatus", "setupAutonomy", "enrollActor", "moveHome", "setPassage", "setCommitment",
              "reportDirection", "setHelpPolicy", "setHelpConcern", "helpIntent", "respondHelp", "reportReach",
              "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution",
              "interruptActivity", "continueActivity", "reviseHabitat", "knownSite", "setRouteLearning", "routeStatus", "stopJourney", "retireActor",
