@@ -9,18 +9,26 @@ Check `judgmentVersion: 1` on `behavior`. New worlds work like this from the sta
 - **They like some things more than others.** Everybody has favourites, for what they do and for where they do it. It has nothing to do with what it's good for.
 - **Favourites only decide between things that are about the same.** That's when one is worth at most 15 % less than the best, and it takes at most half as long again with the way there. What's clearly better or clearly nearer still wins, and nobody walks for the same thing that they have right here.
 - **The more urgent it is, the less picky they are.** With half of a need left, the 15 % become 7.5 %. With nothing left, they take what's best. The same goes while they're in danger themselves, and if the way there is dangerous.
-- **Everybody gets up at a moment of their own.** Each need bothers somebody up to 8 points earlier or later than the `threshold` you enroll them with. At 100 it's always.
-- **They look around in different directions.** Of the places they've never seen, everybody begins with another one, as long as that one is at most half as far again as the nearest and there's no danger on the way.
+- **Everybody gets up at a moment of their own.** Each need bothers somebody up to a tenth earlier or later than the `threshold` you enroll them with. So at 70 that's from 63 to 77, and at 10 from 9 to 11. At 100 it's always. `autonomyStatus` still says the number that you've set.
+- **They look around in different directions.** If they need something and don't know where to find it, everybody begins with another place that they've never seen, as long as it's at most half as far again as the nearest and there's no danger on the way. They go all the way there before they choose again.
 - **They stay with what they've set off for,** as long as it's still about as good as anything else.
 - **What works becomes a habit.** Each success makes the same thing worth more to them next time. So people who begin differently go on differently.
 
 It's the same for what they need, for what they do in their free time, and for `chooseAction`.
 
+## Where everybody still does the same
+
+If nothing else makes a difference between them, people still choose alike here:
+
+- which bed they take, or any other [long activity](sustained-activities.md) of two that are equally good,
+- where they look around in their free time (`allowExplore`), or for a place to keep a promise,
+- how they go about an [ambition](deliberation.md).
+
 ## What stays exact
 
 - The worth of everything. `score` says the same as before, and only the choice between similar ones is up to them.
 - Promises, orders and agreements. How important something is counts in full.
-- Whatever decides about life and death: with nothing left, and while they're in danger.
+- Whatever decides about life and death. With nothing left, and while they're in danger, they take the best and look at the nearest place.
 
 ## It's no chance
 
