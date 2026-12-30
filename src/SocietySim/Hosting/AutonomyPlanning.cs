@@ -239,7 +239,13 @@ internal sealed partial class Behavior
             Consider(Alone(option));
         }
         // Consider enabling actions even when the first step alone has negative utility.
-        var alone = new Dictionary<Option, bool>(ReferenceEqualityComparer.Instance);
+        // Whether something is worth it to them with what they have: right now, and if it weren't for the danger.
+        var alone = new Dictionary<Option, (bool Now, bool Calm)>(ReferenceEqualityComparer.Instance);
+        (bool Now, bool Calm) Works(Option option)
+        {
+            if (!alone.TryGetValue(option, out var works)) alone.Add(option, works = (Alone(option).Any(), Alone(option, checkDanger: false).Any()));
+            return works;
+        }
         foreach (var first in beam)
         {
             Dictionary<string, Route>? onward = null;
@@ -247,10 +253,9 @@ internal sealed partial class Behavior
             {
                 if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
                     first.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))) continue;
-                // If the second one is worth it to them right away with what they have, even leaving danger aside, they don't need the first (#612, #644).
-                // Only if both of them are good for something by themselves can they be worth the danger together, and neither of them alone.
-                if (!alone.TryGetValue(second, out bool can)) alone.Add(second, can = Alone(second, checkDanger: false).Any());
-                if (can && (Alone(second).Any() || !Alone(first, checkDanger: false).Any())) continue;
+                // If the second one is worth it to them right away with what they have, they don't need the first (#612). Nor if only the danger on the safest way speaks against it, or they'd prepare again and again (#644).
+                // But if the first is good for something by itself as well, both together can be worth the danger.
+                if (Works(second) is var works && (works.Now || works.Calm && !Works(first).Calm)) continue;
                 onward ??= Routes(first.Route.Place, known,mind.Profile.ActorId).ToDictionary(p => p.Place);
                 if (onward.TryGetValue(second.Route.Place, out var next)) Consider(Both(first, second, next));
             }
