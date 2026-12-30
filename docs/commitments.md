@@ -53,11 +53,11 @@ Until then they can do other things. These give way to every later commitment th
 - **Going home:** only if they get there before they'd have to leave again. Otherwise they wait where they are and leave early enough.
 - **A smaller commitment** that starts sooner or is already open, or a smaller lead: only if it leaves time for the better one.
 
-**If two are open at the same time,** the one that's worth more to them comes first, and of two worth the same the nearer one. But if they'd be too late for the other one after that, and could do the other one first and still be in time for this one, they do it that way round and get both done. They need the strength for both, and enough has to be there if both use the same thing up. They don't do it if it would cost them something later that's worth more than the smaller one, or if there's something else that they'd rather do now than the smaller one, such as eating.
+**If two are open at the same time,** the one that's worth more to them comes first, and of two worth the same the nearer one. But if they'd be too late for the other one after that, wherever they could do it, and could do the other one first and still be in time for this one, they do it that way round and get both done. They need the strength for both, and enough has to be there if both use the same thing up. They don't do it if it would cost them something later that's worth more than the smaller one, or if there's something else that they'd rather do now than the smaller one, such as eating.
 
 What counts as a later commitment, and how the way is measured:
 
-- They remember a place for it or have directions, could work there, and have the strength for it as things are now. If they remember a place, directions don't change when they leave for it, even if they name another one. But in a long activity they still get up by them, see below.
+- They remember a place for it or have directions, could work there, and have the strength for it as things are now. If they have both, they go by what they remember: they don't give up anything for the directions that they could do first and still be on time, even if the directions name another place. If they've nothing else to do, they're there when it opens, as with directions alone. And in a long activity they still get up by them, see below.
 - It's worth as much as it will be once it's open. If the work went well or badly there before, that counts.
 - A lead doesn't count if following it would make them miss a commitment that is worth more. They won't follow it anyway.
 - Directions only help until they expire. With them, an actor has to be there before that.

@@ -185,7 +185,6 @@ internal sealed partial class Behavior
             }
             var (_,route,start,_,value,_)=lead;
             if (value<=best || unmet?.Invoke(actions[lead.Rule.ActionId])>=value) continue;
-            if (start>tick && ahead!=null && NeedsNoTip(ahead(),lead)) continue;
             if (tick+route.Distance<start)
             {
                 // A short leg can still strand the worker on the wrong side of the map.
@@ -195,7 +194,7 @@ internal sealed partial class Behavior
                 depart=Math.Min(depart,start-route.Distance);
                 continue;
             }
-            if (!Keeps(lead)) continue;
+            if (!Keeps(lead) || ahead!=null && CanWait(lead,ahead(),before,known)) continue;
             // It's time to leave by the way they like best. In danger another one can still leave them time for what they were about to do.
             if (hazardActive && before!=null && LeavesTimeFor(lead,before.First.Route,known,before.Own??before.Value,before.First.Rule.Duration)) continue;
             chosen=route;

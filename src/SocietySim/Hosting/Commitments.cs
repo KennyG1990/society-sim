@@ -816,6 +816,8 @@ internal sealed partial class Behavior
         internal Dictionary<string,List<(int Distance,long Danger)>>? From;
         /// <summary>What it would be worth to them without the promise, for whoever waits for it with nothing left.</summary>
         internal long Itself { get; init; }
+        /// <summary>A lead to something they remember a place for as well. So it's enough for them to be on time there.</summary>
+        internal bool Remembered { get; init; }
         /// <summary>What else they wait for.</summary>
         internal Appointment[] Also { get; init; } = [];
         internal IEnumerable<Appointment> All => Also.Prepend(this);
@@ -885,7 +887,7 @@ internal sealed partial class Behavior
         var leads=new List<Appointment>();
         foreach (var row in m.Directions??[])
             if (ReadLead(m,row,identity,actor,known,routes,out _,out _,evenHere:true,hazardActive ? a=>HazardAllows(a.Route,a.Value,hereHazardScore) : null) is {} lead &&
-                lead.Start>tick && lead.Value>0 && !NeedsNoTip(all,lead)) leads.Add(lead);
+                lead.Start>tick && lead.Value>0 && Remembered(all,lead) is var own && (own==null || !LeadsAway(own,lead,known))) leads.Add(lead with { Remembered=own!=null });
         // They won't follow a lead that makes them miss something worth more, so it doesn't keep them from anything either. For work for a group, see Followed.
         foreach (var lead in leads.OrderByDescending(l=>l.Value))
         {
@@ -894,8 +896,23 @@ internal sealed partial class Behavior
         return all;
     }
 
-    // They know where it is themselves. With a tip they'd want to be there when it opens, because they may have to look around first.
-    private static bool NeedsNoTip(List<Appointment> known,Appointment tip) => known.Any(a=>!a.Lead && a.Rule.GoalId==tip.Rule.GoalId);
+    // The same commitment at a place that they remember. With a tip they want to be there when it opens, because they may have to look around first. If they know their way, they still do so when they've nothing else to do, but whatever else is worth something to them doesn't have to give way to that.
+    private static Appointment? Remembered(List<Appointment> later,Appointment tip) => later.FirstOrDefault(a=>!a.Lead && a.Rule.GoalId==tip.Rule.GoalId);
+
+    // The tip names another place. If it isn't there, they'd be too late for the one they remember.
+    private bool LeadsAway(Appointment own,Appointment tip,Dictionary<string,Sighting> known) => own.Route.Place!=tip.Route.Place &&
+        !Between(tip.Route.Place,own,known,tip.Value).Any(way=>Math.Max(tip.Start,tick+tip.Route.Distance)+way<=own.Latest);
+
+    // Following the tip right away would cost them something that they could do first and still be in time, because they know their way.
+    private bool CanWait(Appointment tip,List<Appointment> later,Plan? before,Dictionary<string,Sighting> known)
+    {
+        if (tip.Start<=tick || Remembered(later,tip) is not {} own) return false;
+        if (LeadsAway(own,tip,known)) return true;
+        if (before!=null && LeavesTimeFor(own,before.First.Route,known,before.Own??before.Value,before.First.Rule.Duration)) return true;
+        long Stay(Appointment a) => actions[a.Rule.ActionId].Duration;
+        return later.Any(a=>a.Rule.GoalId!=tip.Rule.GoalId && !LeavesTimeFor(a,tip.Route.Place,Math.Max(tip.Start,tick+tip.Route.Distance),known,tip.Value,Stay(tip)) &&
+            LeavesTimeFor(own,a.Route.Place,Math.Max(a.Start,tick+a.Route.Distance),known,a.Value,Stay(a)));
+    }
 
     private bool MayWorkAt(Mind m,Commitment c,Route r) =>
         (r.Distance==0 || society?.Avoid(c.ActorId,r.Place,tick)!=true) && RegionOperationBlocked?.Invoke(c.ActorId,r.Place)!=true &&
@@ -1035,8 +1052,8 @@ internal sealed partial class Behavior
             if (first.What==null) return done;
             // Of two that are open, they may do the other one first. See GoesFirst.
             long After((Appointment What,long Begins) one,Appointment then) => Begins(then,one.What.Route.Place,one.Begins+actions[one.What.Rule.ActionId].Duration);
-            bool GoesFirst((Appointment What,long Begins) other) => other.What.Rule.GoalId!=first.What.Rule.GoalId && After(first,other.What)>other.What.Latest && After(other,first.What) is var then && then<=first.What.Latest &&
-                can.All(b=>b.What.Start<=at || Worth(b.What)<=Worth(other.What) || KeepsAsMuch(b.What,first.What,first.Begins,then,known));
+            bool GoesFirst((Appointment What,long Begins) other) => other.What.Rule.GoalId!=first.What.Rule.GoalId && can.All(o=>o.What.Rule.GoalId!=other.What.Rule.GoalId || After(first,o.What)>o.What.Latest) && After(other,first.What) is var then && then<=first.What.Latest &&
+                KeepAsMuch(can.Select(b=>b.What).Where(b=>Worth(b)>Worth(other.What)),first.What,first.Begins,then,at,known);
             if (first.What.Start<=at && can.Where(o=>o.What.Start<=at && Leaves(o) && GoesFirst(o)).OrderByDescending(o=>Worth(o.What)).FirstOrDefault() is { What: not null } sooner) first=sooner;
             place=first.What.Route.Place;
             at=first.Begins+actions[first.What.Rule.ActionId].Duration;
@@ -1080,28 +1097,35 @@ internal sealed partial class Behavior
         return (now,now || lost.All(a=>!promised.KnowsPlace(a.What.Rule)));
     }
 
+    // When they'd begin the second one if they do the first one now.
+    private long BeginsAfter(Appointment first,Appointment second,Dictionary<string,Sighting> known) =>
+        Between(first.Route.Place,second,known,second.Value).Select(way=>tick+first.Route.Distance+actions[first.Rule.ActionId].Duration+way).FirstOrDefault(MaxTick);
+
     // They'd be too late for the other one if they did the best one first, but in time for the best one after the other. So they do the other one first and get both done.
-    // They need the strength for both, enough has to be there for both, and it must not cost them anything later that's worth more than the other one.
-    private bool GoesFirst((Appointment What,Option How) other,(Appointment What,Option How) best,Participant actor,List<Appointment>? later,Dictionary<string,Sighting> known)
+    // It must not cost them anything else that's worth more than the other one, whether that's open already or comes later. So there has to be strength for all of it, and enough on the shelf.
+    private bool GoesFirst((Appointment What,Option How) other,(Appointment What,Option How) best,Participant actor,Func<IEnumerable<Appointment>> rest,Dictionary<string,Sighting> known)
     {
-        long Begins(Appointment then,Appointment first) => Between(first.Route.Place,then,known,then.Value).Select(way=>tick+first.Route.Distance+actions[first.Rule.ActionId].Duration+way).FirstOrDefault(MaxTick);
-        long begins=Begins(best.What,other.What), finish=begins+best.How.Rule.Duration;
-        return Begins(other.What,best.What)>other.What.Latest && begins<=best.What.Latest &&
-            (other.How.Target.TargetId!=best.How.Target.TargetId || other.How.Target.Available>=other.How.Rule.Units+best.How.Rule.Units) &&
-            ApplyNeedEffects(actor.Levels,other.How.Rule.Effects,tick+other.What.Route.Distance+other.How.Rule.Duration) is {} left &&
-            best.How.Rule.Effects.All(e=>e.Delta>=0 || Level(left.First(l=>l.NeedId==e.NeedId),finish)+e.Delta>=0) &&
-            later?.Any(a=>a.Value>other.What.Value && !KeepsAsMuch(a,best.What,tick+best.What.Route.Distance,begins,known))!=true;
+        long begins=BeginsAfter(other.What,best.What,known), finish=begins+best.How.Rule.Duration;
+        if (begins>best.What.Latest || ApplyNeedEffects(actor.Levels,other.How.Rule.Effects,tick+other.What.Route.Distance+other.How.Rule.Duration) is not {} left) return false;
+        var more=rest().Where(a=>a.Value>other.What.Value && a.Rule.GoalId!=other.What.Rule.GoalId && a.Rule.GoalId!=best.What.Rule.GoalId).ToArray();
+        var each=more.DistinctBy(a=>a.Rule.GoalId).Select(a=>actions[a.Rule.ActionId]).ToArray();
+        long Takes(ActionRule rule,string need) => rule.Effects.Where(e=>e.NeedId==need && e.Delta<0).Sum(e=>(long)-e.Delta);
+        bool Strength(LevelState level) => (Takes(best.How.Rule,level.NeedId)+(Takes(other.How.Rule,level.NeedId)>0 ? each.Sum(rule=>Takes(rule,level.NeedId)) : 0)) is var takes && (takes==0 || Level(level,finish)>=takes);
+        string shelf=other.How.Target.TargetId;
+        long taken=other.How.Rule.Units+(best.How.Target.TargetId==shelf ? best.How.Rule.Units : 0)+more.Where(a=>a.Rule.TargetId==shelf).DistinctBy(a=>a.Rule.GoalId).Sum(a=>(long)actions[a.Rule.ActionId].Units);
+        return other.How.Target.Available>=taken && left.All(Strength) && KeepAsMuch(more,best.What,tick+best.What.Route.Distance,begins,tick,known);
     }
 
-    // Whether they still make it to the later one if they begin this one then instead of now, or wouldn't have anyway.
-    private bool KeepsAsMuch(Appointment later,Appointment what,long now,long then,Dictionary<string,Sighting> known)
+    // Whether they still make it to all the others if they begin this one then instead of now, apart from those that they'd miss anyway.
+    private bool KeepAsMuch(IEnumerable<Appointment> others,Appointment what,long now,long then,long at,Dictionary<string,Sighting> known)
     {
-        bool InTime(long arrival) => LeavesTimeFor(later,what.Route.Place,arrival,known,what.Value,actions[what.Rule.ActionId].Duration);
-        return later.Rule.GoalId==what.Rule.GoalId || InTime(then) || !InTime(now);
+        long stay=actions[what.Rule.ActionId].Duration;
+        bool InTime(Appointment a,long arrival) => a.Start>at ? LeavesTimeFor(a,what.Route.Place,arrival,known,what.Value,stay) : Between(what.Route.Place,a,known,what.Value).Any(way=>arrival+stay+way<=a.Latest);
+        return others.Where(a=>a.Rule.GoalId!=what.Rule.GoalId).GroupBy(a=>a.Rule.GoalId,StringComparer.Ordinal).All(g=>g.Any(a=>InTime(a,then)) || !g.Any(a=>InTime(a,now)));
     }
 
     // They won't miss any later one that comes first.
-    private bool KeepsAll(IEnumerable<Appointment>? later,Appointment now,Promises? promised,Dictionary<string,Sighting> known) => later==null || later.All(a=>!ComesFirst(a,now,promised,known) ||
+    private bool KeepsAll(IEnumerable<Appointment>? later,Appointment now,Promises? promised,Dictionary<string,Sighting> known) => later==null || later.All(a=>a.Remembered || !ComesFirst(a,now,promised,known) ||
         LeavesTimeFor(a,now.Route.Place,Math.Max(now.Start,tick+now.Route.Distance),known,now.Value,actions[now.Rule.ActionId].Duration));
 
     // At home they wait until it opens if that's early enough. Everywhere else they leave so that they arrive when it opens.
@@ -1237,13 +1261,19 @@ internal sealed partial class Behavior
         }
         long need=ordinary?.Value??0;
         (Appointment What,Option How)? best=null, sooner=null;
-        var all=options.ToArray();
+        var all=options.ToArray(); Appointment[]? rest=null;
         foreach (var option in all)
             foreach (var g in goals) best=Now(option,g,best?.What.Value??need)??best;
-        if (best is {} most && goals.Length>1)
-            foreach (var option in all)
-                foreach (var g in goals.Where(g=>g.Rule.GoalId!=most.What.Rule.GoalId))
-                    if (Now(option,g,sooner?.What.Value??need) is {} other && GoesFirst(other,most,actor,later?.Invoke(),known)) sooner=other;
+        if (best is {} most)
+            foreach (var g in goals.Where(g=>g.Rule.GoalId!=most.What.Rule.GoalId))
+            {
+                // If there's still time for it afterwards, here or somewhere else, it can wait.
+                if (all.Any(o=>Chances(mind,actor,identity,known,routes,o,g,hazardActive,hereHazardScore).Any(now=>BeginsAfter(most.What,now,known)<=now.Latest))) continue;
+                foreach (var option in all)
+                    if (Now(option,g,sooner?.What.Value??need) is {} other && GoesFirst(other,most,actor,Rest,known)) sooner=other;
+            }
+        // Everything else they could do now, and what comes later.
+        IEnumerable<Appointment> Rest() => rest??=[.. all.SelectMany(o=>goals.SelectMany(g=>Chances(mind,actor,identity,known,routes,o,g,hazardActive,hereHazardScore))).Concat(later?.Invoke()??[])];
         if ((sooner??best) is not {} chosen)
         {
             m=m with { Choice=new(tick,ordinary==null?"noFeasibleGoal":"need",Value:ordinary?.Own??ordinary?.Value) };

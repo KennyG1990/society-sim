@@ -8,7 +8,7 @@ internal static class BothChoresContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new Action[] { TheFarOneFirst, OnlyTimeForOne, WhatComesLater, StrengthForBoth, EnoughForBoth, HungryFirst, ToldWhatTheyKnow, ToldOfAnotherPlace, ToldOfAPlace, EveryPair }) scene();
+        foreach (var scene in new Action[] { TheFarOneFirst, OnlyTimeForOne, TheBiggerOther, WhatComesLater, WhatElseIsOpen, StrengthForBoth, EnoughForBoth, HungryFirst, ToldWhatTheyKnow, ToldOfAnotherPlace, ToldOfAPlace, AsleepWithTips, EveryPair, SomeDays }) scene();
         Console.WriteLine("PASS: #738 #739 whoever has time for both does both");
     }
 
@@ -17,6 +17,7 @@ internal static class BothChoresContract
     {
         internal readonly EngineSession Game = EngineSession.Connect(new(1, "row", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
         internal readonly List<(string Did, long Begun)> Did = [];
+        internal readonly List<string> Been = [];
         private readonly int[] roads; private readonly string who, home; private long batch; private int promises, map;
         internal long Now => Game.ReadAutonomy(new()).Tick;
 
@@ -45,23 +46,26 @@ internal static class BothChoresContract
             {
                 long next = Now + 1; bool caught;
                 do { var done = Game.AdvanceAutonomy(new(next, 512, ++batch)); caught = done.CaughtUp; Did.AddRange(done.Events.Where(e => e.Kind == "completed" && e.Step?.ActionId?.StartsWith("do-", StringComparison.Ordinal) == true).Select(e => (e.Step!.ActionId![3..], e.Tick))); } while (!caught);
+                if (Been.LastOrDefault()?.Split('@')[0] != Place) Been.Add($"{Place}@{Now}");
             }
         }
 
         internal string Promise(string work, long from, long until, int importance = 50, bool anywhere = false) { string goal = $"g{++promises}-{work}"; Require(Game.SetCommitment(new(who, goal, "guild", 1, "do-" + work, from, until, importance, anywhere ? null : work)), $"Setup: {work}."); return goal; }
+        internal string? For => Game.ReadAutonomy(new(who)).Actor!.Choice?.GoalId;
         internal string Place => Game.ReadAutonomy(new(who)).Actor!.Place;
         internal string What => string.Join(" ", Did.Select(d => d.Did));
         public void Dispose() => Game.Dispose();
     }
 
-    // One chore is right here and has lots of time left. The other one is five ticks away and ends soon. If they did the near one first, they'd be too late for it.
+    // One chore is right here and has lots of time left. The other one is five ticks away and ends soon. If they did the near one first, they'd be too late for it. From 123 on there's still
+    // time for it after the near one. Then they do first what's worth more, as always, or what's nearer.
     private static void TheFarOneFirst()
     {
         foreach (int until in new[] { 119, 121, 122, 123, 130 }) foreach (int importance in new[] { 40, 50, 60 }) foreach (var (near, far) in new[] { ("a", "b"), ("b", "a") }) foreach (bool nearFirst in new[] { false, true })
         {
             using var row = new Row([5], 0, [(near, 0, 4), (far, 1, 4)]); row.LookAround(); long now = row.Now; row.To(now + 10); now += 10;
-            void Near() => row.Promise(near, now, now + 31); void Far() => row.Promise(far, now, now + until - 110, importance); if (nearFirst) { Near(); Far(); } else { Far(); Near(); }
-            row.To(now + 60); bool either = until >= 123; Require(row.Did.Count == 2 && (either || row.What == $"{far} {near}"), $"The far one until {until}, importance {importance}, {far} is far, listed first {nearFirst}: {row.What}");
+            string goal = ""; void Near() => row.Promise(near, now, now + 31); void Far() => goal = row.Promise(far, now, now + until - 110, importance); if (nearFirst) { Near(); Far(); } else { Far(); Near(); }
+            row.To(now + 1); Require(until >= 123 || row.For == goal, $"They say what they're leaving for: {row.For}."); row.To(now + 60); Require(row.What == (until >= 123 && importance <= 50 ? $"{near} {far}" : $"{far} {near}"), $"The far one until {until}, importance {importance}, {far} is far, listed first {nearFirst}: {row.What}");
         }
     }
 
@@ -75,6 +79,17 @@ internal static class BothChoresContract
         }
     }
 
+    // There are two others that end soon, in opposite directions. There's only time for one of them before the near one, so they do the one that's worth more.
+    private static void TheBiggerOther()
+    {
+        foreach (bool swap in new[] { false, true }) foreach (var (left, right, does) in new[] { (60, 50, "left near"), (50, 60, "right near") })
+        {
+            using var row = new Row([5, 5], 1, [("left", 0, 4), ("near", 1, 4), ("right", 2, 4)]); row.LookAround(); long now = row.Now; row.Promise("near", now, now + 40, 80);
+            void Left() => row.Promise("left", now, now + 9, left); void Right() => row.Promise("right", now, now + 9, right); if (swap) { Right(); Left(); } else { Left(); Right(); }
+            row.To(now + 60); Require(row.What == does, $"Left {left}, right {right}, the right one first {swap}: {row.What}");
+        }
+    }
+
     // If they did both of them, they'd miss something later that's worth more than the far one. So they leave the far one. If it's worth less, they do the two.
     private static void WhatComesLater()
     {
@@ -82,6 +97,28 @@ internal static class BothChoresContract
         {
             using var row = new Row([5, 5], 1, [("near", 1, 4), ("far", 2, 4), ("later", 0, 2)]); row.LookAround(); long now = row.Now; row.Promise("near", now, now + 40, 80); row.Promise("far", now, now + 9, 50); row.Promise("later", now + 12, now + 15, later); row.To(now + 60);
             Require(row.What == does, $"The later one has {later}: {row.What}");
+        }
+        // The later one is where the far one is. They'd have time for it after the near one, and after the far one, but not after both.
+        foreach (var (later, does) in new[] { (70, "near later"), (30, "far near") })
+        {
+            using var row = new Row([5], 0, [("near", 0, 4), ("far", 1, 4), ("later", 1, 2)]); row.LookAround(); long now = row.Now; row.Promise("near", now, now + 40, 80); row.Promise("far", now, now + 9, 50); row.Promise("later", now + 20, now + 24, later); row.To(now + 60);
+            Require(row.What == does, $"The later one over there has {later}: {row.What}");
+        }
+        // They'd miss the later one after the near one, too. So it doesn't keep them from the far one, and after that they're there for it.
+        using (var row = new Row([5], 0, [("near", 0, 4), ("far", 1, 2), ("later", 1, 2)]))
+        {
+            row.LookAround(); long now = row.Now; row.Promise("near", now, now + 40, 80); row.Promise("far", now, now + 8, 50); row.Promise("later", now + 6, now + 10, 70); row.To(now + 60);
+            Require(row.What == "far later near", $"The later one is lost after the near one: {row.What}");
+        }
+    }
+
+    // Something else is open as well, in the other direction. They have time for it after the near one, but not after both. So they only do the far one first if that's worth more.
+    private static void WhatElseIsOpen()
+    {
+        foreach (var (third, does) in new[] { (70, "near third"), (30, "far near") })
+        {
+            using var row = new Row([5, 5], 1, [("near", 1, 4), ("far", 2, 4), ("third", 0, 4)]); row.LookAround(); long now = row.Now; row.Promise("near", now, now + 40, 80); row.Promise("far", now, now + 9, 50); row.Promise("third", now, now + 16, third); row.To(now + 60);
+            Require(row.What == does, $"The third one has {third}: {row.What}");
         }
     }
 
@@ -93,6 +130,12 @@ internal static class BothChoresContract
             using var row = new Row([5], 0, [("near", 0, 4), ("far", 1, 4)], strength: strength, uses: 30); row.LookAround(); long now = row.Now; row.Promise("near", now, now + 31, 60); row.Promise("far", now, now + 11, 50); row.To(now + 60);
             Require(row.What == does, $"Strength {strength}: {row.What}");
         }
+        // They have the strength for two of three. That's for the two that are worth more, whether the third one is open already or comes later.
+        foreach (int from in new[] { 0, 35 }) foreach (var (strength, does) in new[] { (90, "far near third"), (89, "near third") })
+        {
+            using var row = new Row([5], 0, [("near", 0, 4), ("far", 1, 4), ("third", 0, 4)], strength: strength, uses: 30); row.LookAround(); long now = row.Now; row.Promise("near", now, now + 31, 60); row.Promise("far", now, now + 11, 50); row.Promise("third", now + from, now + 60, 55); row.To(now + 70);
+            Require(row.What == does, $"Strength {strength}, the third one from {from}: {row.What}");
+        }
     }
 
     // Both use up what's on the same shelf, and one of them can't wait. If there's only enough for one, it's for the one that's worth more.
@@ -103,6 +146,15 @@ internal static class BothChoresContract
             using var row = new Row([5], 0, [("near", 0, 4)], stock: stock); row.Game.DefineAction(new("do-quick", 1, "near", 1, 4, [new("use", 1)])); row.LookAround(); long now = row.Now;
             row.Promise("near", now, now + 31, 60); Require(row.Game.SetCommitment(new("ada", "quick", "guild", 1, "do-quick", now, now + 5, 50, "near")), "Setup: the quick one."); row.To(now + 60);
             Require(row.What == does, $"{stock} on the shelf: {row.What}");
+        }
+        // Each has its own shelf, with enough for one. That's enough for both.
+        using var two = new Row([5], 0, [("near", 0, 4), ("far", 1, 4)], stock: 1); two.LookAround(); long then = two.Now; two.Promise("near", then, then + 31, 60); two.Promise("far", then, then + 11, 50); two.To(then + 60);
+        Require(two.What == "far near", $"One on each shelf: {two.What}");
+        // They'll need the last one over there for something that's worth more.
+        foreach (var (stock, does) in new[] { (2, "far near far"), (1, "near far") })
+        {
+            using var row = new Row([5], 0, [("near", 0, 4), ("far", 1, 4)], stock: stock); row.LookAround(); long now = row.Now; row.Promise("near", now, now + 31, 80); row.Promise("far", now, now + 11, 50); row.Promise("far", now + 30, now + 60, 70); row.To(now + 70);
+            Require(row.What == does, $"{stock} over there: {row.What}");
         }
     }
 
@@ -136,6 +188,12 @@ internal static class BothChoresContract
             using var row = new Row([4, 5, 5], 1, [("chest", 0, 2), ("far", 3, 2)]); row.LookAround(); long now = row.Now; row.Promise("far", now + 10, now + 12, 30); string goal = row.Promise("chest", now + 30, now + 50, 80); if (told) row.Tell(goal, "p3", "chest");
             row.To(now + 100); Require(row.What == "far chest", $"Told {told}: {row.What}");
         }
+        // They've nothing else to do. But if they looked in the other place first, they'd be too late for the chest.
+        foreach (int until in new[] { 14, 40 })
+        {
+            using var row = new Row([5, 5], 1, [("chest", 2, 2)]); row.LookAround(); long now = row.Now; row.Tell(row.Promise("chest", now + 6, now + until), "p0", "chest"); row.To(now + 60);
+            Require(row.What == "chest", $"Until {until}, and somebody tells them the wrong place: {row.What}, by way of {string.Join(" ", row.Been.TakeLast(4))} from {now}");
+        }
     }
 
     // If they've never been there, the tip counts as before: they're there when it opens, and leave the other one for it if it's worth less.
@@ -145,6 +203,42 @@ internal static class BothChoresContract
         {
             using var row = new Row([6, 4], 1, [("far", 0, 2), ("yard", 2, 4)]); row.LookAround(upTo: know ? null : 1); long now = row.Now; row.Promise("far", now + 20, now + 23); string goal = row.Promise("yard", now + 28, now + 50, 90); row.Tell(goal, "p2", "yard");
             row.To(now + 100); Require(row.What == (know ? "far yard" : "yard"), $"They know the yard {know}: {string.Join(" ", row.Did.Select(d => $"{d.Did} {d.Begun - now}"))}");
+        }
+    }
+
+    // They're asleep. They have to be in the yard at 30, and somebody has told them where that is. At 32 they want to sweep at home, for which there's lots of time. Somebody has told them about that as well, but they know it themselves. So they get up for the yard and sweep afterwards.
+    private static void AsleepWithTips()
+    {
+        foreach (bool asks in new[] { false, true })
+        {
+            using var game = EngineSession.Connect(new(1, "asleep", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])); game.DefineNeed(new("energy", 100, 0)); game.DefineNeed(new("duty", 100, 0)); game.DefineResource(new("slot", 1_000));
+            foreach (var (action, target) in new[] { ("guard", "post"), ("sweep", "broom") }) { game.DefineAction(new(action, 1, "slot", 1, 1, [new("duty", 1)])); game.SupplyTarget(new(target, "slot", 900, 1)); }
+            game.SetupAutonomy(new([new("home", ["yard"], ["broom"]), new("yard", ["home"], ["post"])], Retention: 500)); game.ReviseHabitat(new(1, "connect", "home", "yard", 5)); game.ReviseHabitat(new(2, "connect", "yard", "home", 5));
+            game.BindActor(new("ada", "ada", "person")); game.AddNeed(new("ada", "energy", 90)); game.AddNeed(new("ada", "duty", 90)); game.EnrollActor(new("ada", "home", 50)); long batch = 0; void To(long tick) => game.AdvanceAutonomy(new(tick, 64, ++batch)); To(2);
+            game.DefineSustainedActivity(new("nap", 1, "home", IntervalTicks: 10, MinDuration: 1, MaxDuration: 200, [new("energy", 1)], StopThreshold: 100, CheckInterval: 1, SafeInterruptInterval: 1, Importance: 30, SafeToInterruptBeforeMin: true)); game.ReportNeedDelta(new("asleep", "tired", "ada", "energy", -80, 2, "test", "test"));
+            foreach (var (goal, action, target, place, from, until, importance) in new[] { ("yard", "guard", "post", "yard", 30, 34, 40), ("home", "sweep", "broom", "home", 32, 90, 60) }) { game.SetCommitment(new("ada", goal, "guild", 1, action, from, until, importance, target)); game.ReportDirection(new("ada", goal, 1, 1, 2, until, place, target, "town", "reported")); }
+            To(3); string nap = game.SustainedActivityStatus(new("ada")).Active.Single().OccurrenceId; game.ReportSustainedActivity(new("asleep", "in", "ada", nap, "nap", "entered", 3)); long up = 0;
+            for (int t = 4; t <= 70; t++)
+            {
+                To(t); if (up > 0 || !asks && game.SustainedActivityStatus(new("ada")).Active.Single().PendingReleaseReason == null) continue;
+                if (game.ReportSustainedActivity(new("asleep", $"at-{t}", "ada", nap, "nap", "occupied", t, Elapsed: t - 3, SafeInterrupt: true)).Decision == "continue") continue;
+                up = t; game.ReportSustainedActivity(new("asleep", "out", "ada", nap, "nap", "released", t, Elapsed: t - 3)); To(t);
+            }
+            var goals = game.ReadAutonomy(new("ada")).Actor!.Goals!; Require(up == 25 && goals.Single(g => g.Rule.GoalId == "yard").Fulfilled == 30 && goals.Single(g => g.Rule.GoalId == "home").Fulfilled == 32, $"Asked {asks}: up at {up}. {string.Join(" ", goals.Select(g => $"{g.Rule.GoalId} {g.Fulfilled}"))}");
+        }
+    }
+
+    // Days on which one of these rules decides. DAYS=0-2000 writes down what happens on so many of them, to compare it with and without a change.
+    private static void SomeDays()
+    {
+        if (Environment.GetEnvironmentVariable("DAYS")?.Split('-') is [var from, var to])
+        {
+            var days = new string[int.Parse(to) - int.Parse(from)]; Parallel.For(0, days.Length, new ParallelOptions { MaxDegreeOfParallelism = 2 }, i => { var day = RandomDays.Play(int.Parse(from) + i); days[i] = $"{int.Parse(from) + i}|{day.World}|{day.Did}"; }); foreach (string day in days) Console.WriteLine(day);
+            return;
+        }
+        foreach (var (seed, did) in new (int, string)[] { (995, "w4@3 w0@4") })
+        {
+            var day = RandomDays.Play(seed); Require(day.Did == did, $"Day {seed}: {day.Did}. {day.World}");
         }
     }
 

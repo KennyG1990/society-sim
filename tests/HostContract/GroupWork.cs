@@ -980,8 +980,9 @@ internal static class GroupWorkContract
         Require(camp.Game.OfferProject(new("south", "wood", 1, ["rest"]) { ActionId = "pick", TargetId = "wood-lake", Within = 8 }), "Setup: other work.");
         camp.To(120);
         var did = camp.Log.Where(e => e.Kind == "completed" && e.Step?.ActionId is "raise" or "pick").Select(e => (e.Tick, Action: e.Step!.ActionId!)).ToArray();
+        // The building takes her 15 ticks, with the way there.
         for (long from = 38; from < 110; from += 8)
-            Require(did.Any(d => d.Action == "pick" && d.Tick > from && d.Tick <= from + 8) || did.Any(d => d.Action == "raise" && d.Tick > from - 8 && d.Tick <= from + 8), $"Wood in each eight ticks from {from}: {string.Join(" ", did)}");
+            Require(did.Any(d => d.Action == "pick" && d.Tick > from && d.Tick <= from + 8) || did.Any(d => d.Action == "raise" && d.Tick > from - 8 && d.Tick - 15 < from + 8), $"Wood in each eight ticks from {from}: {string.Join(" ", did)}");
         Require(did.Count(d => d.Action == "raise") is 2 or 3, $"And the building: {string.Join(" ", did)}");
         // Now building is at home and takes eight ticks. The next wood only opens in a moment, but if she built first, she'd miss it. She does what's worth more to her.
         foreach (int wood in new[] { 20, 90 })
@@ -993,9 +994,10 @@ internal static class GroupWorkContract
             foreach (var (group, importance) in new[] { (North, 50), ("south", wood) }) Require(both.Game.SetGroupPlan(FoodAndRest(importance: importance, pressing: importance) with { AffiliationId = group, Lacks = [new("rest", "places", 60) { Enough = 9 }] }), "Setup: a plan.");
             Require(both.Game.OfferProject(new("south", "wood", 1, ["rest"]) { ActionId = "pick", TargetId = "wood-lake", Within = 8 }), "Setup: wood.");
             both.To(26).Offer("build", 1, "rest", "stack", "plot-camp", within: 20);
-            both.To(60);
+            both.To(67);
             int Did(string action) => both.Log.Count(e => e.Kind == "completed" && e.Tick > 26 && e.Step!.ActionId == action);
-            Require(wood == 90 ? Did("stack") == 0 && Did("pick") == 5 : Did("stack") == 2, $"Wood {wood}: {Did("stack")} times built, {Did("pick")} times wood");
+            string log = string.Join(" ", both.Log.Where(e => e.Kind == "completed").Select(e => $"{e.Tick}:{e.Step!.ActionId}"));
+            Require(wood == 90 ? Did("stack") == 0 && Did("pick") == 5 : Did("stack") == 2, $"Wood {wood}: {Did("stack")} times built, {Did("pick")} times wood. {log}");
         }
     }
 
