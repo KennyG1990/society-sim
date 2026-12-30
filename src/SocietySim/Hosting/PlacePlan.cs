@@ -360,7 +360,7 @@ internal sealed partial class Behavior
             {
                 if (s == before || holds[s] >= 0 || blocked[s] > 0 || !fits[kind][s]) continue;
                 var effect = With(kind, s, touched);
-                if (whole && effect.Broken > 0) continue;
+                if (whole && (effect.Broken > 0 || Own(kind, s).Broken > 0)) continue;
                 if (best is not { } b || effect.Beats(b.Effect)) best = (s, effect);
             }
             if (best is not { } found) return false;
@@ -453,11 +453,12 @@ internal sealed partial class Behavior
                 int now = Whole().Broken, worst = -1, least = now;
                 foreach (int t in order.Reverse())
                 {
-                    int spot = Take(t);
-                    if (spot < 0) continue;
-                    int left = Whole().Broken;
+                    if (at[t] < 0) continue;
+                    bool outside = Own(kinds[t], at[t]).Broken > 0;
+                    int spot = Take(t), left = Whole().Broken;
                     Put(t, spot);
-                    if (left < least) (worst, least) = (t, left);
+                    // What's outside its own limits has to go, even if something else needs it there.
+                    if (left < least || outside && worst < 0) (worst, least) = (t, Math.Min(left, least));
                 }
                 if (worst < 0) break;
                 Take(worst);
