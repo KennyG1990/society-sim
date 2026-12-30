@@ -303,8 +303,7 @@ internal static class PrepareInDangerContract
 
     private static void MultiRouteCheckDanger(string directory)
     {
-        // Fast gorge route (dist 2, fire 100 = 20,000 > Score 13,998 at cup=60) lets drink succeed without fetch at cup=60..50, whereas safe camp-inn:5 needs fetch+drink.
-        // Without Ways(..., hazardActive), Alone sees only safe camp-inn:5 (dist 5 -> 60-50-20<0) and falsely fetches on tick 1 (catches M3).
+        // The short way leads through a fire that nothing is worth. With the cup they have they could drink there, but on the safe way it wears out too much. So they fetch another one right away, and don't wait until this one wouldn't even do for the short way.
         using var s = new Scene(Path.Combine(directory, "multi-route-danger.sim"), "camp-gorge:1 gorge-inn:1 camp-inn:5", ["camp", "inn"],
             ["shelf-camp=camp", "pot-inn=inn"],
             [("warmth", 100, 0, 2), ("cup", 100, 10, 1)],
@@ -316,13 +315,30 @@ internal static class PrepareInDangerContract
 
         int fetchesTick1 = 0, fetchesTotal = 0, drinksTotal = 0;
         s.To(s.Now + 1, onAct: (aid, _) => { if (aid == "fetch") { fetchesTick1++; fetchesTotal++; } else if (aid == "drink") drinksTotal++; });
-        Require(fetchesTick1 == 0 && s.Mind.Step == null,
-            $"MultiRouteCheckDanger tick 1 (cup started at 60): expected idle (no fetch yet), got fetchesTick1={fetchesTick1}, step={JsonSerializer.Serialize(s.Mind.Step)}.");
+        Require(fetchesTick1 == 1,
+            $"MultiRouteCheckDanger tick 1 (cup started at 60): expected another cup right away, got fetchesTick1={fetchesTick1}, step={JsonSerializer.Serialize(s.Mind.Step)}.");
 
-        for (int i = 0; i < 20; i++)
+        for (int i = 0; i < 7; i++)
             s.To(s.Now + 1, onAct: (aid, _) => { if (aid == "fetch") fetchesTotal++; else if (aid == "drink") drinksTotal++; });
         Require(fetchesTotal >= 1 && drinksTotal >= 1,
             $"MultiRouteCheckDanger tick 2+: expected fetch and drink via safe camp-inn:5, got fetches={fetchesTotal}, drinks={drinksTotal}.");
+    }
+
+    // Two errands out in a storm that doesn't stop. Neither of them is worth it alone, but both together are, and the cup and the drink are each good for something by themselves.
+    private static void TwoErrands(string directory)
+    {
+        using var s = new Scene(Path.Combine(directory, "two-errands.sim"), "home-yard:2 yard-inn:2", ["home"], ["shelf-yard=yard", "pot-inn=inn"], [("warmth", 100, 1, 2), ("cup", 100, 0, 1)],
+            [("fetch", "shelf", 1, [new("cup", 40)], 0), ("drink", "pot", 1, [new("warmth", 70), new("cup", -40)], 0)]);
+        s.SetNeed("warmth", 5);
+        s.SetNeed("cup", 45);
+        Require(s.Game.ReportHazard(new("storm", "global", 65, "storm", s.Now, s.Now + 2_000, 1, "sky")), "steady storm 65");
+        int cold = 0, fetches = 0, drinks = 0;
+        for (int i = 0; i < 400; i++)
+        {
+            s.To(s.Now + 1, onAct: (aid, _) => { if (aid == "fetch") fetches++; else if (aid == "drink") drinks++; });
+            if (s.Level("warmth") == 0) cold++;
+        }
+        Require(cold < 40 && drinks > 3 && fetches <= drinks + 1, $"TwoErrands: cold for {cold} of 400 ticks, {fetches} cups and {drinks} drinks.");
     }
 
     private static void EatingWithoutEndControl(string directory)
@@ -376,6 +392,7 @@ internal static class PrepareInDangerContract
             SiteHazardAndPositiveControls(root);
             NotWithThisCupInStorm(root);
             MultiRouteCheckDanger(root);
+            TwoErrands(root);
             EatingWithoutEndControl(root);
             SaveReopenParity(root);
             Console.WriteLine("PASS: #644 nobody prepares again in danger when the second step already works without danger");

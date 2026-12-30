@@ -215,12 +215,16 @@ internal sealed partial class Behavior
         // Every way to do it that's of use to them and worth its danger. The one they like best comes first.
         IEnumerable<Start> Alone(Option option, bool checkDanger = true)
         {
-            foreach (var way in Ways(option.Route, mind.Place, known, mind.Profile.ActorId, hazardActive))
+            IEnumerable<Route> ways = Ways(option.Route, mind.Place, known, mind.Profile.ActorId, hazardActive);
+            if (!checkDanger) ways = [.. ways];
+            // Leaving danger aside, only the safest ways count. If one leads through a fire and the other doesn't, they wouldn't take the first one anyway.
+            long safest = checkDanger ? 0 : ways.Min(w => w.Danger);
+            foreach (var way in ways)
             {
                 long arrival = tick + way.Distance;
                 if (arrival + option.Rule.Duration > MaxTick) continue;
                 long gain = Expected(mind, option, Score(actor, option.Rule, arrival, way.Distance, option.FamilyOverride));
-                if (gain <= 0 || checkDanger && hazardActive && !HazardAllows(way, gain, hereHazardScore) || !Keeps(option, way)) continue;
+                if (gain <= 0 || hazardActive && (checkDanger ? !HazardAllows(way, gain, hereHazardScore) : way.Danger > safest) || !Keeps(option, way)) continue;
                 yield return new(By(option, way), null, arrival, gain, way.Distance);
             }
         }
@@ -244,8 +248,9 @@ internal sealed partial class Behavior
                 if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
                     first.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))) continue;
                 // If the second one is worth it to them right away with what they have, even leaving danger aside, they don't need the first (#612, #644).
+                // Only if both of them are good for something by themselves can they be worth the danger together, and neither of them alone.
                 if (!alone.TryGetValue(second, out bool can)) alone.Add(second, can = Alone(second, checkDanger: false).Any());
-                if (can) continue;
+                if (can && (Alone(second).Any() || !Alone(first, checkDanger: false).Any())) continue;
                 onward ??= Routes(first.Route.Place, known,mind.Profile.ActorId).ToDictionary(p => p.Place);
                 if (onward.TryGetValue(second.Route.Place, out var next)) Consider(Both(first, second, next));
             }
