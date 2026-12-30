@@ -14,7 +14,7 @@ def setup(g, local=False, shift=0, rest="rest", execution="host", energy=90, nar
     for n in ("task","energy"):
         g.call("defineNeed",needId=n,capacity=100,weight=3 if n=="energy" else 1,decay=0)
         g.call("defineResource",resourceId=n,capacity=10)
-        g.call("supplyTarget",targetId=n,resourceId=n,units=10,revision=1)
+        g.call("supplyTarget",targetId=n,resourceId=n,units=1 if narrow else 10,revision=1)
     g.call("defineAction",actionId="work",version=1,resourceId="task",units=1,duration=2,
            effects=[dict(needId="task",delta=100),dict(needId="energy",delta=-8)])
     g.call("defineAction",actionId=rest,version=1,resourceId="energy",units=1,duration=2,
@@ -145,7 +145,7 @@ def revisit(root,client,path):
             if mode=="revoked":
                 g.call("reportFacility",**(facility|dict(tick=5,access=False)))
             step(g,8)
-            assert g.call("behaviorStatus",targetId="energy")["stock"]["units"]==10-(mode=="early")
+            assert g.call("behaviorStatus",targetId="energy")["stock"]["units"]==1-(mode=="early")
             if mode=="reassign": assert g.call("behaviorStatus",targetId="second")["stock"]["units"]==0
     print("PASS narrow duty after early visit, access lost in transit and actual target reassignment")
 
@@ -170,7 +170,7 @@ def connected(root,client,path):
             if mode=="reopen": g.call("reportFacility",**(facility|dict(tick=5,revision=2)))
             step(g,8)
             assert "directions" not in actor(g,"c") and all(s["siteId"]=="A" for s in actor(g,"c")["sightings"])
-            assert g.call("behaviorStatus",targetId="energy")["stock"]["units"]==10-(mode!="closed")
+            assert g.call("behaviorStatus",targetId="energy")["stock"]["units"]==1-(mode!="closed")
             signal=g.call("helpIntent",actorId="a").get("intent")
             if mode=="closed": assert signal and signal["reason"]=="missedDuty",actor(g)["help"]
             else: assert not signal and actor(g)["help"]["state"]=="resolved"

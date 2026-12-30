@@ -49,7 +49,7 @@ internal static partial class PromisedOnceContract
         internal long Now => Game.ReadAutonomy(new()).Tick;
         internal int Level => Game.ReadBehavior(new("ada")).Levels!.Single(l => l.NeedId == "food").Level;
 
-        internal House(string directory, int level, int decay = 5, bool bread = false, string? encoding = null, int duration = 1, bool away = false)
+        internal House(string directory, int level, int decay = 5, bool bread = false, string? encoding = null, int duration = 1, bool away = false, int threshold = 75)
         {
             slot = Path.Combine(directory, $"house-{Guid.NewGuid():N}.sim");
             manifest = new(1, "house", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
@@ -63,7 +63,7 @@ internal static partial class PromisedOnceContract
             Game.SetupAutonomy(new(away ? [new("home", ["hall"], []), new("hall", ["home"], food)] : [new("home", [], food)]));
             Game.BindActor(new("ada", "ada", "person"));
             Game.AddNeed(new("ada", "food", level));
-            Game.EnrollActor(new("ada", "home"));
+            Game.EnrollActor(new("ada", "home", Threshold: threshold));
         }
 
         internal bool Promise(long start, long end, int period = 0, string? target = "stew", int revision = 1, bool active = true, int cost = 0) =>
@@ -129,20 +129,30 @@ internal static partial class PromisedOnceContract
         Require(both.Meals(5) is [0, ..] && both.Log.First(e => e.Kind == "act").Step!.TargetId == "bread", $"They eat the bread at once: {string.Join(" ", both.Meals(5))}.");
     }
 
-    // Lunch comes up again every day. Between two of them they only eat with nothing left, and after the last one whenever they like.
+    // Lunch comes up again every day. With enough stock for both, they eat between lunches instead of going hungry; with one share left, they still keep it for lunch.
     private static void EveryDay(string directory)
     {
         foreach (string? target in new[] { "stew", null })
         {
             using var house = new House(directory, 100, decay: 4);
             Require(house.Promise(10, 12, period: 40, target: target), "Setup: lunch every day.");
-            house.Meals(92);
+            long[] kept = house.Meals(92);
             Require(house.Promise(10, 12, period: 40, target: target, revision: 2, active: false), "Setup: no more lunch.");
             long[] meals = house.Meals(200);
-            // Lunch is at 10, 50 and 90. A meal lasts for 13 ticks, except for the first one, which fills them up.
-            long[] kept = [.. meals.Where(m => m < 92)];
-            Require(kept.SequenceEqual(new long[] { 10, 36, 50, 64, 78, 90 }), $"While it goes on, they eat at {string.Join(" ", kept)}.");
+            Require(house.Least(0) > 0 && new[] { 10L, 50L, 90L }.All(kept.Contains),
+                $"Abundant daily stock keeps all lunches without starving in between: least={house.Least(0)}, kept={string.Join(" ", kept)}.");
             Require(house.Least(96) >= 50, $"Afterwards they eat at {string.Join(" ", meals.Where(m => m >= 92))}.");
+
+            using var scarce = new House(directory, 60, decay: 2);
+            scarce.Game.ReconcileTarget(new("house", "stew", 1, 1, scarce.Now, "guild", "one share"));
+            Require(scarce.Promise(10, 12, period: 20, target: target), "Setup: scarce daily lunch.");
+            Require(scarce.Meals(9).Length == 0 && scarce.Meals(11).Contains(10),
+                $"Scarce lone share stays kept until lunch at 10: {string.Join(" ", scarce.Meals(11))}.");
+            scarce.Game.ReconcileTarget(new("house", "stew", 1, 2, scarce.Now, "guild", "next share"));
+            Require(scarce.Meals(25).All(m => m <= 12),
+                $"Replenished lone share stays kept for the next window while food > 0: {string.Join(" ", scarce.Meals(25))}.");
+            Require(scarce.Promise(10, 12, period: 20, target: target, revision: 2, active: false), "Setup: scarce lunch ended.");
+            Require(scarce.Meals(28).Contains(25), $"Once revoked, they take the remaining share: {string.Join(" ", scarce.Meals(28))}.");
         }
     }
 
@@ -151,8 +161,12 @@ internal static partial class PromisedOnceContract
     {
         foreach (var (duration, start, length, period, keep) in new[] { (2, 9, 2, 12, true), (3, 9, 3, 13, true), (3, 10, 3, 13, true), (3, 10, 4, 13, false), (2, 10, 2, 12, false), (3, 9, 2, 13, false) })
         {
-            using var house = new House(directory, 40, duration: duration);
+            using var house = new House(directory, 100, duration: duration);
             Require(house.Promise(start, start + length, period), "Setup: lunch.");
+            house.Meals(4);
+            house.Game.ReportNeedDelta(new("house", "topup", "ada", "food", 100 - house.Level, 4, "guild", "full"));
+            Require(house.Meals(8).Length == 0, "Setup: full before dropping to 0 at tick 8.");
+            house.Game.ReportNeedDelta(new("house", "empty", "ada", "food", -house.Level, 8, "guild", "empty"));
             long[] meals = house.Meals(start + 10 * period);
             long[] lunches = [.. Enumerable.Range(0, 10).Select(i => (long)start + i * period)];
             // They have nothing left from 8 on. They don't wait if they're done before lunch begins, if there's still time for it afterwards, or if it's over too soon anyway.
@@ -172,7 +186,7 @@ internal static partial class PromisedOnceContract
         empty.Game.ReconcileTarget(new("house", "stew", 900, 2, empty.Now, "guild", "cooked"));
         Require(empty.Meals(20)[0] == 14, $"They wait for the next one: {string.Join(" ", empty.Meals(20))}.");
         // They've had lunch early in its window, and run out again before it's over. The next one is a tick away, and there'd be no time for it afterwards.
-        using var early = new House(directory, 100, decay: 50, duration: 4);
+        using var early = new House(directory, 100, decay: 50, duration: 4, threshold: 50);
         Require(early.Promise(2, 8, period: 6) && early.Meals(9) is [2, 8], $"They eat at {string.Join(" ", early.Meals(9))}.");
         // Two lunches, and there's time for both, one after the other. They don't wait for the second, before the first and not while it's on either.
         foreach (int first in new[] { 8, 9 })
@@ -181,11 +195,17 @@ internal static partial class PromisedOnceContract
             Require(both.Game.SetCommitment(new("ada", "early", "guild", 1, "eat", first, first + 3, 50, "stew")) && both.Promise(first + 1, first + 6), "Setup: two lunches.");
             Require(both.Meals(20).Take(2).SequenceEqual([first, first + 3L]), $"Lunch at {first}: they eat at {string.Join(" ", both.Meals(20))}.");
         }
-        // The table is in the next room. They go there at once, and wait there until lunch.
-        using var far = new House(directory, 45, duration: 3, away: true);
+        // The table is in the next room. Once empty just before lunch, they go there and wait for it, then keep every recurring lunch.
+        using var far = new House(directory, 100, duration: 3, away: true);
         Require(far.Promise(10, 13, 14), "Setup: lunch next door.");
-        far.Meals(10);
-        Require(far.Meals(10 + 14 * 9).Skip(1).SequenceEqual(Enumerable.Range(1, 9).Select(i => 10L + 14 * i)), $"Next door they eat at {string.Join(" ", far.Meals(0))}. {string.Join(" ", far.Log.Select(e => $"{e.Tick}:{e.Kind}@{e.SiteId}"))}");
+        far.Meals(4);
+        far.Game.ReportNeedDelta(new("house", "topup", "ada", "food", 100 - far.Level, 4, "guild", "full"));
+        Require(far.Meals(8).Length == 0, "Setup: full before dropping to 0 at tick 8.");
+        far.Game.ReportNeedDelta(new("house", "empty", "ada", "food", -far.Level, 8, "guild", "empty"));
+        long[] farMeals = far.Meals(10 + 14 * 9);
+        Require(farMeals[0] == 10 &&
+            Enumerable.Range(0, 10).All(i => farMeals.Contains(10L + 14 * i)),
+            $"Next door they keep every recurring lunch: {string.Join(" ", farMeals)}. {string.Join(" ", far.Log.Select(e => $"{e.Tick}:{e.Kind}@{e.SiteId}"))}");
     }
 
     // Something people only do by agreement stays that way, also with nothing left.

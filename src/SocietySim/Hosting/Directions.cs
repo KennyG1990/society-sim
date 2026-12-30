@@ -167,7 +167,8 @@ internal sealed partial class Behavior
 
     private Route? Investigate(ref Mind m,ActorIdentity identity,Participant actor,
         Dictionary<string,Sighting> known,List<Route> routes,long best,ref long depart,Route? detour=null,
-        bool hazardActive=false,long hereHazardScore=0,Func<List<Appointment>>? ahead=null,Func<ActionRule,long>? unmet=null,Plan? before=null,Promises? promised=null)
+        bool hazardActive=false,long hereHazardScore=0,Func<List<Appointment>>? ahead=null,Func<ActionRule,long>? unmet=null,Plan? before=null,
+        long detourStay=0,long detourWorth=0,Promises? promised=null)
     {
         Route? chosen=null;
         foreach (var row in m.Directions!)
@@ -187,12 +188,9 @@ internal sealed partial class Behavior
             if (tick+route.Distance<start)
             {
                 // A short leg can still strand the worker on the wrong side of the map.
-                if (detour is { Distance: >0 })
-                {
-                    if (detour.First==route.First) continue;
-                    if (AllWays(detour.First,known,d.ActorId).GetValueOrDefault(d.SiteId)?.FirstOrDefault(w=>HazardAllows(w,value,0)) is {} onward &&
-                        tick+Travel(known[m.Place],detour.First)+onward.Distance<=start) continue;
-                }
+                if (detour is { Distance: >0 } &&
+                    Between(detour.Place,lead,known,detourWorth).Any(back=>tick+detour.Distance+detourStay+back<=start))
+                    continue;
                 depart=Math.Min(depart,start-route.Distance);
                 continue;
             }

@@ -16,7 +16,13 @@ internal static class StoryGridContract
         WhichWay();
         MadeUpInBoth();
         AFoundLink();
+        ByItself();
         BothWays();
+        InTheVillages();
+        TheSameStart();
+        TheVillageTable();
+        TimeAtZero();
+        NobodySeesTheShelf();
         Console.WriteLine("PASS: #727 the grid shows what a module changes");
     }
 
@@ -77,12 +83,13 @@ internal static class StoryGridContract
             }
     }
 
-    private static string[] Row(string grid, string module) => [.. grid.Split('\n').Single(r => r.StartsWith($"| `{module}`", StringComparison.Ordinal)).Split('|').Select(f => f.Trim())];
+    private static string[] Row(string grid, string module) => [.. grid.Split('\n').Single(r => r.StartsWith($"| {(module.Contains(' ') ? module : $"`{module}`")}", StringComparison.Ordinal) && r.Contains(" by itself", StringComparison.Ordinal) == module.Contains(' ')).Split('|').Select(f => f.Trim())];
     private static string Field(string grid, string module, string head) => Row(grid, module)[Array.IndexOf([.. grid.Split('\n').Single(r => r.StartsWith("| Switched off", StringComparison.Ordinal)).Split('|').Select(f => f.Trim())], head)];
 
     private static void WhatCantBeMeasured()
     {
         string grid = StoryGrid.Draw(["social", "memory", "identity"], 0, 12);
+        if (!grid.Contains("`social` by itself", StringComparison.Ordinal) || StoryGrid.Draw(["sensors"], 0, 1).Contains("by itself", StringComparison.Ordinal)) throw new Exception($"Only what takes others with it has a second line:\n{grid}");
         foreach (string head in new[] { "News heard", "Trust", "Affinity" })
             if (Field(grid, "social", head) != "" || Field(grid, "memory", head) == "") throw new Exception($"{head} can only be measured with social:\n{grid}");
         if (Field(grid, "social", "Deaths") == "" || Field(grid, "identity", "Deaths") != "") throw new Exception($"Nobody is known to have died without identity:\n{grid}");
@@ -117,18 +124,141 @@ internal static class StoryGridContract
     // Whoever plays these worlds makes everybody needier whenever there's a chronicle. Nothing in the engine does that. So only that row may show it, and only in what follows from it.
     private static void AFoundLink()
     {
-        string rows = StoryGrid.Draw(["chronicle", "sensors"], 0, 40, () => new Needier()), plain = StoryGrid.Draw(["chronicle", "sensors"], 0, 40);
+        string rows = StoryGrid.Draw(["chronicle", "sensors"], 0, 40, () => new Needier("chronicle")), plain = StoryGrid.Draw(["chronicle", "sensors"], 0, 40);
         if (Field(rows, "chronicle", "Empty needs") != "less" || Field(rows, "chronicle", "Low needs") == "more") throw new Exception($"The link isn't found:\n{rows}");
         foreach (var (grid, module) in new[] { (rows, "sensors"), (plain, "sensors"), (plain, "chronicle") })
             if (Row(grid, module).Any(f => f is "more" or "less")) throw new Exception($"There's nothing to find for {module}:\n{grid}");
-        if (StoryGrid.Draw(["chronicle"], 0, 40, () => new Needier()) != StoryGrid.Draw(["chronicle"], 0, 40, () => new Needier())) throw new Exception("The same worlds give another grid.");
+        if (StoryGrid.Draw(["chronicle"], 0, 40, () => new Needier("chronicle")) != StoryGrid.Draw(["chronicle"], 0, 40, () => new Needier("chronicle"))) throw new Exception("The same worlds give another grid.");
+    }
+
+    // Without memory there's no retrieval either. If retrieval is what matters, only the line in which it's gone from both worlds can show that it isn't memory.
+    private static void ByItself()
+    {
+        string grid = StoryGrid.Draw(["memory"], 0, 250, () => new Needier("retrieval"));
+        if (Field(grid, "memory", "Empty needs") != "less" || Row(grid, "`memory` by itself").Any(f => f is "more" or "less")) throw new Exception($"It's retrieval and not memory:\n{grid}");
+        grid = StoryGrid.Draw(["memory"], 0, 60, () => new Needier("memory"));
+        if (Field(grid, "memory", "Empty needs") != "less" || Field(grid, "`memory` by itself", "Empty needs") != "less") throw new Exception($"It's memory:\n{grid}");
     }
 
     // The same, but in every other world they get less needy from it. That makes a difference in most worlds, and still says nothing about where it leads.
     private static void BothWays()
     {
-        string grid = StoryGrid.Draw(["chronicle"], 0, 60, () => new Needier(bothWays: true));
+        string grid = StoryGrid.Draw(["chronicle"], 0, 60, () => new Needier("chronicle", bothWays: true));
         if (Row(grid, "chronicle").Any(f => f is "more" or "less") || int.Parse(Field(grid, "chronicle", "Act differently")) < 20) throw new Exception($"It goes both ways:\n{grid}");
+    }
+
+    // In a village everybody lives off what they do. There's enough for everybody until the field is gone, and with fish alone there isn't. The same village lives the same life every time, and it goes on without any of its modules.
+    // Two lives count as the same if everybody does the same, whatever the sums say.
+    private static void InTheVillages()
+    {
+        var hungry = new long[2]; var wrong = new System.Collections.Concurrent.ConcurrentQueue<string>(); int newPrices = 0, noDeal = 0;
+        StoryTable.Played Lives(int seed, bool fails, params string[] gone)
+        {
+            var acts = new List<string>(); var starving = new Starving(new StoryVillage(seed, fails).People); bool? sold = null;
+            var life = StoryTable.Village(seed, fails, [.. gone.SelectMany(StoryTable.Gone)], (step, answer) =>
+            {
+                // Whatever is sold goes on the shelf, and nothing else.
+                bool fills = step.Op == "supplyTarget" && (int)step.Data["revision"]! > 1;
+                if (sold != null && fills != sold) wrong.Enqueue($"{(sold == true ? "Sold, and it isn't on the shelf" : "Not sold, and it's on the shelf")}: {step.Op}");
+                sold = step.Op == "marketTrade" ? answer.Worked : null;
+                if (step.Op == "defineAction" && (int)step.Data["version"]! > 1 && answer.Worked) Interlocked.Increment(ref newPrices);
+                if (step.Op == "marketTrade" && answer.Text.Contains("Active boycott", StringComparison.Ordinal)) Interlocked.Increment(ref noDeal);
+                // A price can't change while somebody is eating, and nobody buys from somebody they have nothing to do with. The game takes both as they come. Everything else has to be right.
+                if (!answer.Accepted && !answer.Text.Contains("Action has pending intents.", StringComparison.Ordinal) && !answer.Text.Contains("Active boycott or ostracism blocks market trade.", StringComparison.Ordinal)) wrong.Enqueue($"{step.Op}: {answer.Text}");
+                if (answer.Accepted && step.Op == "advanceAutonomy") acts.AddRange(answer.Result!["events"]!.AsArray().Where(e => (string?)e!["kind"] is not ("idle" or "awaiting")).Select(e => StoryTable.Act(e!.AsObject())));
+            }, () => starving);
+            if (life.Sums.GetValueOrDefault("times food was at 0") != starving.Times) throw new Exception($"Village {seed}: {life.Sums.GetValueOrDefault("times food was at 0")} times without food, and it was {starving.Times}.");
+            if (life.Acts != StoryTable.All(acts)) throw new Exception($"Village {seed}: it doesn't go by what people do.");
+            return life;
+        }
+        Parallel.For(0, 16, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i => Interlocked.Add(ref hungry[i % 2], Lives(i / 2, i % 2 == 1).Sums.GetValueOrDefault("times food was at 0")));
+        if (hungry[1] < 500 || hungry[0] * 10 > hungry[1]) throw new Exception($"Nothing left to eat {hungry[0]} times in the quiet villages, {hungry[1]} times in the others.");
+        Parallel.ForEach(StoryVillage.Modules.Where(m => m is not ("identity" or "behavior")).Append(""), new ParallelOptions { MaxDegreeOfParallelism = 4 }, module =>
+        {
+            var life = module == "" ? Lives(3, true) : Lives(3, true, module);
+            if (module == "" ? life.Acts != StoryTable.Village(3, true, []).Acts : life.Sums["people: completed"] < 100) throw new Exception($"Village 3 without {module}: {string.Join(", ", life.Sums)}");
+        });
+        if (!wrong.IsEmpty) throw new Exception($"{wrong.Count} calls are wrong, such as {wrong.First()}");
+        if (newPrices == 0 || noDeal == 0) throw new Exception($"A meal has a new price {newPrices} times, and somebody doesn't deal with the shopkeeper {noDeal} times.");
+    }
+
+    // Whichever module is gone, the same village starts with the same calls, except for those that belong to what's gone.
+    private static void TheSameStart()
+    {
+        var owns = ModuleCatalog.Describe().ToDictionary(s => s.Id, s => s.Operations, StringComparer.Ordinal);
+        string[] Start(int seed, params string[] gone)
+        {
+            var calls = new List<string>(); bool begun = false; string[] without = [.. gone.SelectMany(StoryTable.Gone)], left = [.. without.SelectMany(m => owns[m])];
+            StoryTable.Village(seed, false, [.. without], (step, _) => { begun |= step.Op == "advanceAutonomy"; if (!begun) calls.Add($"{step.Op} {System.Text.RegularExpressions.Regex.Replace(step.Data.ToJsonString(), "\"([a-z]+)-[0-9]+\"", "$1")}"); }, null, 5);
+            return calls.Count > 0 && !calls.Any(c => left.Contains(c.Split(' ')[0])) ? [.. calls] : throw new Exception($"Village {seed} without {string.Join(", ", without)} still uses it.");
+        }
+        for (int seed = 0; seed < 5; seed++)
+        {
+            string[] all = Start(seed);
+            foreach (string module in StoryVillage.Modules.Where(m => m is not ("identity" or "behavior")))
+            {
+                string[] left = [.. StoryTable.Gone(module).SelectMany(m => owns[m])];
+                if (!Start(seed, module).SequenceEqual(all.Where(c => !left.Contains(c.Split(' ')[0])))) throw new Exception($"Village {seed} is another one without {module}.");
+            }
+        }
+    }
+
+    // The table of the villages says what comes out if they're played one by one.
+    private static void TheVillageTable()
+    {
+        const int From = 24, Many = 12; var differ = new List<int>();
+        foreach (bool fails in new[] { false, true })
+        {
+            string grid = StoryGrid.DrawVillages(["affect"], From, From + Many, fails);
+            var lives = new (StoryTable.Played With, StoryTable.Played Without)[Many];
+            Parallel.For(0, Many, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i => lives[i] = (StoryTable.Village(From + i, fails, []), StoryTable.Village(From + i, fails, ["affect"])));
+            int other = lives.Count(l => l.With.Acts != l.Without.Acts); differ.Add(other);
+            if (Field(grid, "affect", "Act differently") != other.ToString() || other is 0 or Many) throw new Exception($"In {other} villages people act differently:\n{grid}");
+        }
+        if (differ[0] == differ[1]) throw new Exception($"Setup: it has to make a difference that the field fails, or nobody would notice that the wrong villages are shown. {differ[0]} each.");
+        // Markets make everybody needier here, and nothing in the engine does that. So it's less without them, and the economy by itself has nothing to do with it.
+        string rows = StoryGrid.DrawVillages(["economy"], 0, Many, false, () => new Needier("markets"), 100);
+        if (Field(rows, "economy", "Low needs") != "less" || Row(rows, "`economy` by itself").Any(f => f is "more" or "less") || Field(rows, "economy", "Trades") != "") throw new Exception($"It's the markets:\n{rows}");
+        // Nobody is needy any more when it's over. So only what's counted on the way shows it.
+        string way = StoryGrid.DrawVillages(["markets"], 0, Many, false, () => new Needier("markets", early: true), 100);
+        if (Field(way, "markets", "Time at 0") != "less" || Field(way, "markets", "Empty needs") != "." || Field(way, "markets", "Low needs") != ".") throw new Exception($"It was on the way:\n{way}");
+        try { StoryGrid.DrawVillages(["social", "sensors"], 0, 1, false); } catch (ArgumentException) { return; }
+        throw new Exception("Villages have no sensors.");
+    }
+
+    // In random worlds the game often needs several calls to catch up. Only the last one of them counts.
+    private static void TimeAtZero()
+    {
+        int behind = 0;
+        for (int seed = 0; seed < 12; seed++)
+        {
+            string[] people = new StoryWriter(seed, with: "social").People; var rules = new List<Starving>();
+            Func<StoryRule> also = () => { rules.Add(new Starving(people, null)); return rules[^1]; };
+            var (with, without) = StoryTable.Both(seed, "social", StoryTable.Gone("social"), true, also);
+            foreach (var (life, own) in new[] { (with, rules[0]), (without, rules[1]) })
+                if (life.Sums.GetValueOrDefault("times a need was at 0") != own.Times) throw new Exception($"World {seed}: a need was at 0 {life.Sums.GetValueOrDefault("times a need was at 0")} times, and it was {own.Times}.");
+            behind += rules.Sum(r => r.Behind);
+        }
+        if (behind == 0) throw new Exception("Setup: some calls have to stop before the game has caught up.");
+    }
+
+    // Without behavior nobody can see what's left on the shelves. That's no shortage, so it doesn't make anything dearer.
+    private static void NobodySeesTheShelf()
+    {
+        long Away(params string[] gone) => Enumerable.Range(0, 3).Sum(seed => StoryTable.Village(seed, true, [.. gone.SelectMany(StoryTable.Gone)]).Sums.GetValueOrDefault("prices away from their base"));
+        if (Away() == 0 || Away("behavior") != 0) throw new Exception($"Prices are {Away()} away from their base, and {Away("behavior")} if nobody sees the shelves.");
+    }
+
+    private sealed class Starving(string[] people, string? need = "food") : StoryRule
+    {
+        internal long Times; internal int Behind;
+        internal override string Name => "starving";
+        internal override void After(Step step, Answer answer, StoryGame game)
+        {
+            if (step.Op != "advanceAutonomy" || !answer.Accepted) return;
+            if (!(bool)answer.Result!["caughtUp"]!) { Behind++; return; }
+            foreach (string who in people) Times += StoryGame.Peek(() => game.Session.ReadBehavior(new(who)))?.Levels?.Count(l => l.Level == 0 && (need == null || l.NeedId == need)) ?? 0;
+        }
     }
 
     private sealed class Deceit(string module) : StoryRule
@@ -147,7 +277,8 @@ internal static class StoryGridContract
         }
     }
 
-    private sealed class Needier(bool bothWays = false) : StoryRule
+    /// <param name="early">Only up to tick 50. After that everybody has all they need, whichever module there is.</param>
+    private sealed class Needier(string module, bool bothWays = false, bool early = false) : StoryRule
     {
         private HostManifest world = null!;
         private int times;
@@ -155,8 +286,9 @@ internal static class StoryGridContract
         internal override void Begin(HostManifest manifest) => world = manifest;
         internal override void After(Step step, Answer answer, StoryGame game)
         {
-            if (!world.Enable.Contains("chronicle") || !game.Lives || ++times % 5 != 0) return;
-            bool fill = bothWays && world.World.Sum(c => c) % 2 == 0;
+            bool late = early && game.Now > 50;
+            if (!world.Enable.Contains(module) && !late || !game.Lives || ++times % 5 != 0) return;
+            bool fill = late || bothWays && world.World.Sum(c => c) % 2 == 0;
             var most = game.Session.DescribeBehavior().Needs.ToDictionary(n => n.NeedId, n => n.Capacity);
             foreach (var who in StoryGame.Peek(() => game.Session.ReadAutonomyStatuses())?.Actors ?? [])
                 foreach (var need in StoryGame.Peek(() => game.Session.ReadBehavior(new(who.ActorId)))?.Levels ?? [])

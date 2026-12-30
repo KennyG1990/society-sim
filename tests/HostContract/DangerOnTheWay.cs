@@ -1549,8 +1549,8 @@ internal static partial class DangerOnTheWayContract
                 if (wait == 100) land.To(opens + 60);
             }
         }
-        // They've never been to the shop where they have an order, so they don't know how long it takes to come back from there. Without danger that's no different from before.
-        foreach (var (wait, first) in new[] { (7, "attic"), (8, "attic") })
+        // They've never been to the shop where they have an order. Returning the way they came plus sewing takes 3 + 2 + 3 + 2 = 10 ticks (#696).
+        foreach (var (wait, first) in new[] { (7, "attic"), (8, "attic"), (9, "attic"), (10, "shop") })
         {
             using var land = new Land(Path.Combine(root, $"back-new-{wait}.sim"), "home-attic:2 home-shop:3", "", execution: "host");
             land.Learn("attic");
@@ -1562,8 +1562,8 @@ internal static partial class DangerOnTheWayContract
             land.To(opens + 60);
             Require(land.First == first && land.Done("job") != null && land.Did("deliver", "shop"), $"An order in a new place first, opens in {wait}: {land}");
         }
-        // They have an order for the shop and were told about a job in the attic that's worth more. Can they go to the shop first?
-        foreach (var (severity, wait, first) in new[] { (0, 4, "attic"), (0, 5, "shop"), (100, 7, "attic"), (100, 8, "shop") })
+        // They have an order for the shop (sew takes 2) and were told about a job in the attic that's worth more. They only go to the shop first when travel plus sewing fits before departure (#696).
+        foreach (var (severity, wait, first) in new[] { (0, 6, "attic"), (0, 7, "shop"), (100, 9, "attic"), (100, 10, "shop") })
         {
             using var land = new Land(Path.Combine(root, $"back-order-{severity}-{wait}.sim"), "home-attic:2 home-shop:3 shop-bog:1 bog-attic:1", "", execution: "host") { Danger = "bog" };
             land.Learn("attic", "shop", "bog");
