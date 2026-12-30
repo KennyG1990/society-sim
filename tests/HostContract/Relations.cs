@@ -209,6 +209,30 @@ internal static class RelationsContract
         static string All(EngineSession game) => string.Join(" ", new[] { (Ada, Ben), (Ada, Cleo), (Ben, Ada), (Ben, "dan") }.Select(p => $"{p.Item1}-{p.Item2} {Of(game, p.Item1, p.Item2)!.Affinity}"));
     }
 
+    // An evening together or an argument moves the clock on, too. A notice that has come to its end by then doesn't keep the save from opening, and one that hasn't is still there.
+    private static void OldNews(string directory)
+    {
+        foreach (bool argue in new[] { false, true })
+            foreach (var (until, there) in new[] { (9L, false), (10L, false), (11L, true) })
+            {
+                string slot = Path.Combine(directory, $"news-{argue}-{until}.sim");
+                using (var game = Town(slot))
+                {
+                    Require(game.SetRelationRules(new(1) { Together = new(10, 1) }) && game.SetStandoffRules(new(1)) && game.AnnounceSocial(new("shut", 1, "square", "gate", "state", "closed", LearnUntil: until, PresentActors: [])).Applied, "Setup: a notice.");
+                    Require(argue ? game.RecordStandoff(new(Ben, Ada, "won") { Tick = 10 }) : game.RecordTogether(new([Ada, Ben], 10)) == 1, "Setup: something without an event of its own.");
+                    game.Save();
+                }
+                using (Open(slot)) { }
+                Require((SaveEdits.Read(slot)["social"]!["announcements"]?.AsArray().Count ?? 0) == (there ? 1 : 0), $"{(argue ? "An argument" : "An evening")} at 10, and the notice ends at {until}.");
+                // Saves from before this was right still have it. They open, and the next save is without it.
+                if (!there) continue;
+                string old = slot + ".old.sim";
+                File.WriteAllBytes(old, SaveEdits.Edited(File.ReadAllBytes(slot), save => save["social"]!["announcements"]![0]!["learnUntil"] = 9));
+                using (var game = Open(old)) game.Save();
+                Require(SaveEdits.Read(old)["social"]!["announcements"] == null, "What has ended is gone from an old save.");
+            }
+    }
+
     // Back at neutral they start all over again. The ticks before that don't count for what comes after.
     private static void BackToNeutral(string directory)
     {
@@ -793,7 +817,7 @@ internal static class RelationsContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new[] { Fades, LikeCounting, TimeTogetherCounts, ItIsOneNumber, BackToNeutral, WhoSuitsWhom, HowItStarts, Reasons, FriendsComeAbout, AnyStep, HistoryAgain, WithoutRules, WrongCalls, TheyKnowEachOther, EachWithItsOwnClock, WhatTheyThinkThen, OnTheMap, ALie, AnEveningIsMoreThanPoints, WithoutTheMap, BrokenSaves }) scene(directory);
+        foreach (var scene in new[] { Fades, LikeCounting, TimeTogetherCounts, ItIsOneNumber, OldNews, BackToNeutral, WhoSuitsWhom, HowItStarts, Reasons, FriendsComeAbout, AnyStep, HistoryAgain, WithoutRules, WrongCalls, TheyKnowEachOther, EachWithItsOwnClock, WhatTheyThinkThen, OnTheMap, ALie, AnEveningIsMoreThanPoints, WithoutTheMap, BrokenSaves }) scene(directory);
         Console.WriteLine("PASS: #441 relations change with time");
     }
 }

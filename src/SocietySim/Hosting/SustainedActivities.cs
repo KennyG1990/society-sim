@@ -415,6 +415,7 @@ internal sealed partial class Behavior
         SustainedRuleLimit.Require(sustainedRulesByVersion.Count);
         Require(!retiredSites.Contains(normalized.SiteId), "Sustained activity site is retired.");
         sustainedRulesByVersion[(normalized.ActivityId, normalized.Version)] = normalized;
+        restsUntil = null;
         latestSustainedVersion[normalized.ActivityId] = normalized.Version;
         return true;
     }
@@ -1993,6 +1994,7 @@ internal sealed partial class Behavior
                 sustainedRulesByVersion.TryAdd((norm.ActivityId, norm.Version), norm),
                 "Invalid, unordered, or duplicate saved sustained rule.");
             latestSustainedVersion[norm.ActivityId] = norm.Version;
+            restsUntil = null;
             prevRule = norm;
         }
 

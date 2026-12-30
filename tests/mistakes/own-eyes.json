@@ -16,16 +16,16 @@
    "new": "Taste = 11"
   },
   {
-   "name": "unrest 4",
+   "name": "own moment: up to a fifth",
    "file": "Hosting/Outlook.cs",
-   "old": "Unrest = 8",
-   "new": "Unrest = 4"
+   "old": "Unrest = 10;",
+   "new": "Unrest = 5;"
   },
   {
-   "name": "unrest 12",
+   "name": "own moment: up to a twentieth",
    "file": "Hosting/Outlook.cs",
-   "old": "Unrest = 8",
-   "new": "Unrest = 12"
+   "old": "Unrest = 10;",
+   "new": "Unrest = 20;"
   },
   {
    "name": "world does not matter",
@@ -120,20 +120,14 @@
   {
    "name": "100 is not always",
    "file": "Hosting/Outlook.cs",
-   "old": " || profile.Threshold == 100",
-   "new": ""
-  },
-  {
-   "name": "may be 0",
-   "file": "Hosting/Outlook.cs",
-   "old": "Unrest, 1, 99)",
-   "new": "Unrest, -9, 99)"
+   "old": "told == 100 || most == 0",
+   "new": "most == 0"
   },
   {
    "name": "may be 100",
    "file": "Hosting/Outlook.cs",
-   "old": "Unrest, 1, 99)",
-   "new": "Unrest, 1, 100)"
+   "old": "Math.Min(99, told",
+   "new": "Math.Min(100, told"
   },
   {
    "name": "same for each need",
@@ -168,7 +162,7 @@
   {
    "name": "danger of the first step only",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": "Math.Max(First.Route.Danger, Second?.Route.Danger ?? 0)",
+   "old": "Math.Max(First.Route.Danger, Between)",
    "new": "First.Route.Danger"
   },
   {
@@ -294,8 +288,62 @@
   {
    "name": "everybody looks at the nearest",
    "file": "Hosting/AutonomyPlanning.cs",
-   "old": "if (Judges && first is { Later: false } near)",
-   "new": "if (false && first is { Later: false } near)"
+   "old": "if (Judges && first is { Later: false } near &&",
+   "new": "if (false && first is { Later: false } near &&"
+  },
+  {
+   "name": "looking around: they choose again at every step",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " further.Distance)) return further;",
+   "new": " further.Distance)) { }"
+  },
+  {
+   "name": "looking around: they go on into danger",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " is { Danger: 0 } further &&",
+   "new": " is { } further &&"
+  },
+  {
+   "name": "looking around: they go on although nothing is there",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "society?.Avoid(id, aim, tick) == true).Later && Open(on)",
+   "new": "society?.Avoid(id, aim, tick) == true).Later | true && Open(on)"
+  },
+  {
+   "name": "looking around: picky with nothing left",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " && !Array.Exists(actors[id].Levels, l => Level(l, tick) == 0) &&",
+   "new": " &&"
+  },
+  {
+   "name": "looking around: picky in danger",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "(!hazardActive || PerceivedHazardSeverity(mind.Place, known, out _) == 0))",
+   "new": "true)"
+  },
+  {
+   "name": "own moment: much later for low ones",
+   "file": "Hosting/Outlook.cs",
+   "old": "most = told / Unrest;",
+   "new": "most = 8;"
+  },
+  {
+   "name": "own moment: later than the bed helps",
+   "file": "Hosting/Outlook.cs",
+   "old": "if (own > told && sustainedRulesByVersion.Count > 0)",
+   "new": "if (false && own > told)"
+  },
+  {
+   "name": "looking around: they go on however far it has become",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " && AboutAsFar(further.Distance, mind.Lookout.Way ?? further.Distance)) return",
+   "new": ") return"
+  },
+  {
+   "name": "own moment: a new bed changes nothing",
+   "file": "Hosting/SustainedActivities.cs",
+   "old": "        sustainedRulesByVersion[(normalized.ActivityId, normalized.Version)] = normalized;\n        restsUntil = null;\n",
+   "new": "        sustainedRulesByVersion[(normalized.ActivityId, normalized.Version)] = normalized;\n"
   }
  ]
 }
