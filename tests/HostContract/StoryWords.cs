@@ -7,12 +7,12 @@ internal sealed partial class StoryWriter
     // Words a command knows. Anything it doesn't know is refused, so a wrong word here only wastes a step.
     private static readonly Dictionary<string, string[]> Words = new(StringComparer.Ordinal)
     {
-        ["recordSocial.kind"] = ["see", "see", "see", "tell", "tell", "tell", "lie", "expose", "withdraw", "rival", "standDown", "talk", "help", "deception", "promise", "kept", "broken", "assemble", "found", "join", "support", "leave", "exit"],
+        ["recordSocial.kind"] = ["see", "see", "see", "tell", "tell", "tell", "lie", "expose", "withdraw", "rival", "standDown", "talk", "help", "deception", "promise", "bond", "kept", "broken", "assemble", "found", "join", "support", "leave", "exit"],
         ["trade.kind"] = ["stock", "stock", "give", "consume", "produce", "barter", "shortage", "satisfied", "supplyPolicy", "retirePolicy", "offer", "venture", "close", "buy", "buy", "pickup", "move", "handover", "deliver", "deliver", "cancel", "return", "loan", "deposit", "equity",
             "repay", "default", "dividend", "tax", "wage", "inherit", "openFirm", "addBranch", "grantLease", "payRent", "payRepair", "defaultLease", "workshop", "applyWork", "withdrawWork", "shutWorkshop", "procure", "freightBid", "withdrawBid", "stopProcurement", "source", "restock"],
         ["recordLifecycle.kind"] = ["seed", "birth", "arrive", "stage", "assignGuardian", "handoffCare", "migrate", "death"],
         ["recordHousehold.kind"] = ["form", "join", "leave", "relocate", "coverCare", "releaseCare", "missCare", "dissolve"],
-        ["reviseHabitat.kind"] = ["add", "retire", "connect", "connect", "disconnect", "attach", "detach", "shelter", "expose", "tag", "untag", "measure", "unmeasure"],
+        ["reviseHabitat.kind"] = ["add", "retire", "connect", "connect", "disconnect", "attach", "detach", "shelter", "expose", "tag", "untag", "measure", "unmeasure", "relate", "relate"],
         ["setActionMemory.mode"] = ["all", "failed", "none"],
         ["continueActivity.decision"] = ["resume", "abandon"], ["continueOperation.decision"] = ["resume", "abandon"],
         ["recordAffect.kind"] = ["bereavement", "insolvency", "betrayal", "hardship", "rescue", "recognition"],

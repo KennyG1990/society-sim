@@ -257,7 +257,7 @@ internal sealed partial class Behavior
     {
         if (!activeSustainedByActor.TryGetValue(actorId, out var occ) || occ.State == "releasing") return;
         long target = Math.Max(tick, wakeAt ?? tick);
-        if (minds.TryGetValue(actorId, out var m) && m.Step == null && !m.Waiting && m.RetiredAt == null && m.Due > target)
+        if (minds.TryGetValue(actorId, out var m) && m.Step == null && !m.Waiting && m.RetiredAt == null && DecidesAt(m) > target)
         {
             queue.Remove(Key(m));
             var updated = m with { Due = target, Priority = Urgency(m.Profile, target) };
@@ -481,6 +481,151 @@ internal sealed partial class Behavior
         return bestGoalId;
     }
 
+    private AssetReturnOffer? FindBestAssetReturnOffer(
+        Mind m,
+        ActorIdentities ids,
+        Dictionary<string, Sighting> known,
+        List<Route> routes,
+        bool hazardActive,
+        long hereHazardScore)
+    {
+        string who = m.Profile.ActorId;
+        if (!borrowedByHolder.TryGetValue(who, out var set) || set.Count == 0)
+            return null;
+        AssetReturnOffer? best = null;
+        foreach (var assetId in set.Order(StringComparer.Ordinal))
+        {
+            var a = assets[assetId];
+            if (!IsAssetReturnDue(a, who)) continue;
+            var offer = FindAssetReturn(m, a, ids, known, routes, out _, out _, out _, hazardActive, hereHazardScore);
+            if (offer != null && (best == null || offer.Score > best.Score ||
+                (offer.Score == best.Score &&
+                 (offer.Asset.ActiveLoan!.DueTick < best.Asset.ActiveLoan!.DueTick ||
+                  (offer.Asset.ActiveLoan.DueTick == best.Asset.ActiveLoan.DueTick &&
+                   StringComparer.Ordinal.Compare(assetId, best.AssetId) < 0)))))
+            {
+                best = offer;
+            }
+        }
+        return best;
+    }
+
+    private ref struct ReadOnlyStormProbe
+    {
+        private readonly Behavior host;
+        private readonly Mind? prevOutside;
+        private readonly (long Worth, string? Place) prevWaitsFor;
+        private readonly long? prevLookAgain;
+        private readonly long prevFledFrom;
+        private readonly long prevHereNow;
+        private readonly bool restoreRisky;
+        private readonly List<((string Place, int Distance) Key, (int Distance, string Place)[] Goals)>? savedRisky;
+
+        public ReadOnlyStormProbe(Behavior host, Mind m)
+        {
+            this.host = host;
+            prevOutside = host.outside;
+            prevWaitsFor = host.waitsFor;
+            prevLookAgain = host.lookAgain;
+            prevFledFrom = host.fledFrom;
+            prevHereNow = host.hereNow;
+            restoreRisky = m.Storm != null;
+            savedRisky = null;
+            if (restoreRisky && host.risky.Count > 0)
+            {
+                savedRisky = new List<((string, int), (int, string)[])>(host.risky.Count);
+                foreach (var kv in host.risky)
+                    savedRisky.Add((kv.Key, [.. kv.Value]));
+            }
+            host.outside = m;
+            host.waitsFor = default;
+            host.lookAgain = null;
+            if (prevOutside == null)
+            {
+                host.fledFrom = 0;
+                host.hereNow = 0;
+            }
+            if (restoreRisky) host.risky.Clear();
+        }
+
+        public void Dispose()
+        {
+            host.outside = prevOutside;
+            host.waitsFor = prevWaitsFor;
+            host.lookAgain = prevLookAgain;
+            host.fledFrom = prevFledFrom;
+            host.hereNow = prevHereNow;
+            if (restoreRisky)
+            {
+                host.risky.Clear();
+                if (savedRisky != null)
+                    foreach (var (k, vals) in savedRisky)
+                        host.risky[k] = [.. vals];
+            }
+        }
+    }
+
+    private string? FindReadySustainedLeadGoal(
+        Mind m,
+        Participant actor,
+        ActorIdentity identity,
+        Dictionary<string, Sighting> known,
+        List<Route> routes,
+        int ruleImportance,
+        bool hazardActive,
+        long hereHazardScore,
+        long competingValue,
+        Func<List<Appointment>> ahead,
+        Promises? promised,
+        Plan? before = null,
+        Func<ActionRule, long>? unmet = null)
+    {
+        if (m.Directions is not { Length: > 0 } || m.Goals == null || m.Goals.Length == 0) return null;
+        string? bestGoalId = null;
+        long bestValue = competingValue;
+        foreach (var row in m.Directions)
+        {
+            var d = row.Report;
+            GoalState? goalState = null;
+            foreach (var gs in m.Goals)
+            {
+                if (gs.Rule.GoalId == d.GoalId)
+                {
+                    goalState = gs;
+                    break;
+                }
+            }
+            if (goalState == null || goalState.Rule.Importance < ruleImportance) continue;
+
+            // If a promise that they keep right here comes first, and they'd get up for it anyway, they stay in bed until then.
+            bool Sleeps(Appointment a) => !MayBegin(a, promised, known) && promised!.All.Any(p =>
+                p.Start > tick && p.Route.Distance == 0 && p.Rule.Importance >= ruleImportance &&
+                !LeavesTimeFor(p, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
+            // Getting up isn't the same as beginning it. Once they're awake, they see whether they begin it or do something else first.
+            bool Keeps(Appointment a) => !Sleeps(a) && ahead().All(b =>
+                b.Rule.GoalId == d.GoalId || !ComesFirst(b, a, promised, known) ||
+                LeavesTimeFor(b, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
+
+            if (ReadLead(m, row, identity, actor, known, routes, out _, out _,
+                fits: hazardActive ? a => HazardAllows(a.Route, a.Value, hereHazardScore) && Keeps(a) : null) is not { } lead)
+                continue;
+
+            if (lead.Value <= competingValue ||
+                (bestGoalId != null && (lead.Value < bestValue || (lead.Value == bestValue && string.CompareOrdinal(d.GoalId, bestGoalId) >= 0))))
+                continue;
+            if (unmet?.Invoke(actions[lead.Rule.ActionId]) >= lead.Value) continue;
+            if (tick + lead.Route.Distance < lead.Start) continue;
+            if (!hazardActive && !Keeps(lead)) continue;
+            if (hazardActive && before != null &&
+                LeavesTimeFor(lead, before.First.Route, known, before.Own ?? before.Value, before.First.Rule.Duration))
+                continue;
+
+            bestGoalId = d.GoalId;
+            bestValue = lead.Value;
+        }
+        return bestGoalId;
+    }
+
     private string? FindActionableSustainedObligation(
         Mind m,
         Participant actor,
@@ -489,21 +634,28 @@ internal sealed partial class Behavior
         List<Route> routes,
         int ruleImportance,
         bool hazardActive,
-        long hereHazardScore)
+        long hereHazardScore,
+        ActorIdentities? ids = null)
     {
         if (m.Goals == null || m.Goals.Length == 0) return null;
         string? dueGoal = FindDueSustainedObligation(m, ruleImportance, identity);
-        if (dueGoal == null) return null;
+        if (dueGoal == null && m.Directions is not { Length: > 0 }) return null;
 
+        using var stormProbe = new ReadOnlyStormProbe(this, m);
         string id = m.Profile.ActorId;
         var probe = m;
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * probe.Profile.Threshold)
             || HasActiveNeedWatchBelow(probe, actor, tick);
         List<Appointment>? later = null;
-        List<Appointment> Later() => later ??= Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore);
+        List<Appointment>? ahead = null;
+        List<Appointment> All() => ahead ??= Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore);
+        var promised = PromisesOf(m, actor, identity, known, routes, All, hazardActive, hereHazardScore);
+        List<Appointment> Later() => later ??= Followed(All(), promised, known);
         var (bestForNeeds, plan) = wants ? PlanForNeeds(probe, actor, identity, known, routes, Later, hazardActive, hereHazardScore) : default;
+        var bigger = waitsFor;
         // If the best thing for a need waits for a later commitment, there is something to wait for. That's no reason to get up.
         bool waits = !ReferenceEquals(bestForNeeds, plan);
+        long waitingNeed = waits ? bestForNeeds!.Value : 0;
         if (Planner != null)
         {
             var project = Planner.Goal(id);
@@ -512,7 +664,16 @@ internal sealed partial class Behavior
                 plan = Extend(ref probe, actor, identity, known, routes, plan, Later, hazardActive, hereHazardScore);
             wants |= active;
         }
-        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later, routes);
+        long Leaves(Plan p) => p.FollowUp is { } next && actions.TryGetValue(next, out var rest) &&
+            !rest.Effects.Any(b => b.Delta < 0 && p.First.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))
+            ? Score(actor, p.First.Rule, tick + p.First.Route.Distance, p.First.Route.Distance, p.First.FamilyOverride) : p.Value;
+        bool StepBack(string place, string? target) =>
+            (Routes(place, known, id).FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue) >
+            (routes.FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue);
+        if (plan is { First.Route: { Distance: > 0 } first } && probe.Place != probe.Profile.Home &&
+            bigger.Worth > Leaves(plan) && StepBack(first.Place, bigger.Place))
+            plan = null;
+        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later, routes, promised);
         if (plan != null && probe.Choice?.Reason == "commitment" &&
             probe.Choice.GoalId is string cgId &&
             probe.Goals?.FirstOrDefault(g => g.Rule.GoalId == cgId)?.Rule is { } cgRule &&
@@ -520,22 +681,99 @@ internal sealed partial class Behavior
         {
             return cgId;
         }
-        if (plan == null && !waits && carrying.TryGetValue(id, out var key) && batches.TryGetValue(key, out var b))
+        if (probe.Directions is not { Length: > 0 })
         {
-            var required = new HashSet<string>(StringComparer.Ordinal);
-            long value = OrderValue(probe, identity, b);
-            var choice = FindWork(probe, b, identity, known, routes, out _, shortages: required, dares: hazardActive ? way => HazardAllows(way, value, hereHazardScore) : null);
-            if (choice == null && required.Count > 0)
+            if (plan == null && !waits && carrying.TryGetValue(id, out var key) && batches.TryGetValue(key, out var b))
+            {
+                var required = new HashSet<string>(StringComparer.Ordinal);
+                long value = OrderValue(probe, identity, b);
+                var choice = FindWork(probe, b, identity, known, routes, out _, shortages: required, dares: hazardActive ? way => HazardAllows(way, value, hereHazardScore) : null);
+                if (choice == null && required.Count > 0)
+                {
+                    plan = Search(probe, actor, Options(probe, identity, known, routes, includeRights: agreements.Count > 0)
+                        .Where(o => o.Rule.Effects.Any(e => e.Delta > 0 && required.Contains(e.NeedId))), known, hazardActive, hereHazardScore);
+                }
+            }
+            // Keep !waits (waitingNeed == 0, excluding lunch) so pre-lunch exploration for a due unlocated commitment still wakes (PromisedElsewhere.Asleep).
+            if (dueGoal != null && wants && plan == null && !waits && WouldExplore(probe, actor, identity, known, routes, Later, hazardActive, hereHazardScore))
+            {
+                return dueGoal;
+            }
+            return null;
+        }
+
+        // Directions leads follow the same Decide competing-value hierarchy (waitingNeed, lunch, assetOffer, order, PlaceSearch, Unmet).
+        var lunch = WaitsFor(probe, actor, identity, known, routes, Later);
+        long waiting = Math.Max(waitingNeed, lunch?.Value ?? 0), all = waiting;
+        long HoldsBack(AssetReturnOffer? offer) =>
+            offer != null && !KeepsFrom(lunch, offer.Score, offer.Path, (offer.SiteId, tick + offer.Path.Distance + 1), known) ? waitingNeed : all;
+        var assetOffer = ids != null && HasBorrowedAsset(id)
+            ? FindBestAssetReturnOffer(probe, ids, known, routes, hazardActive, hereHazardScore)
+            : null;
+        if (assetOffer != null && (plan != null || HoldsBack(assetOffer) > 0) &&
+            assetOffer.Score <= Math.Max(plan?.Value ?? 0, HoldsBack(assetOffer)))
+            assetOffer = null;
+        long assetValue = assetOffer?.Score ?? 0;
+
+        int hereSeverity = hazardActive ? PerceivedHazardSeverity(probe.Place, known, out _) : 0;
+        bool thinking = hereSeverity == 0 && Planner?.Goal(id)?.Rivals != null && probe.Search?.Cursor != null;
+        bool protectedChoice = (probe.Choice?.Tick == tick && probe.Choice.Reason is "commitment" or "right")
+            || plan?.First.Rule.AgreementOnly == true
+            || (Planner != null && plan != null && Outstanding(actor, Planner.Goal(id)));
+        long UnmetForLead(ActionRule? told) => wants && assetOffer == null && !thinking && !protectedChoice &&
+            FindUncoveredNeedExploration(probe, actor, identity, known, routes, plan, Later,
+                hazardActive, hereHazardScore, hereSeverity, out _, out long w, out _, out _, told) ? w : 0;
+
+        if (carrying.TryGetValue(id, out var ordKey) && batches.TryGetValue(ordKey, out var ordBatch))
+        {
+            var ordRequired = new HashSet<string>(StringComparer.Ordinal);
+            long ordVal = OrderValue(probe, identity, ordBatch);
+            var ways = probe.WaitsAt?.OrderId == ordKey && probe.WaitsAt.Roads is { } old ? With(known, old) : known;
+            var wayRoutes = ReferenceEquals(ways, known) ? routes : Routes(probe.Place, ways, id);
+            var ordTimes = new OrderTimes();
+            var ordChoice = FindWork(probe, ordBatch, identity, ways, wayRoutes, out string ordBlocker,
+                shortages: ordRequired, dares: hazardActive ? way => HazardAllows(way, ordVal, hereHazardScore) : null, times: ordTimes);
+            long ordWaiting = waiting;
+            if (ordChoice != null && !KeepsFrom(lunch, ordVal, probe, ordBatch, identity, ordChoice, ordTimes, ways, wayRoutes))
+                ordWaiting = waitingNeed;
+            if (ordBlocker == "capacityHeld" && ordBatch.Deposit == null && assetOffer == null)
+                return null;
+            if (ordChoice == null && plan == null && ordWaiting == 0 && ordRequired.Count > 0)
             {
                 plan = Search(probe, actor, Options(probe, identity, known, routes, includeRights: agreements.Count > 0)
-                    .Where(o => o.Rule.Effects.Any(e => e.Delta > 0 && required.Contains(e.NeedId))), known, hazardActive, hereHazardScore);
+                    .Where(o => o.Rule.Effects.Any(e => e.Delta > 0 && ordRequired.Contains(e.NeedId))), known, hazardActive, hereHazardScore);
             }
+            if (assetOffer != null && (plan != null || HoldsBack(assetOffer) > 0) &&
+                assetOffer.Score <= Math.Max(plan?.Value ?? 0, HoldsBack(assetOffer)))
+            {
+                assetOffer = null;
+                assetValue = 0;
+            }
+            if (dueGoal != null && wants && plan == null && !waits && WouldExplore(probe, actor, identity, known, routes, Later, hazardActive, hereHazardScore))
+                return dueGoal;
+            bool orderWorks = ordChoice != null && ordVal > Math.Max(Math.Max(plan?.Value ?? 0, ordWaiting), assetValue);
+            long leadFloor = Math.Max(Math.Max(Math.Max(plan?.Value ?? 0, ordWaiting), assetValue), ordChoice == null ? 0 : ordVal);
+            bool assignedIdle = !orderWorks && (plan != null || hereSeverity > 0 || (ordWaiting == 0 && ordBatch.Deposit != null) ||
+                (wants && assetOffer == null && !thinking && !protectedChoice &&
+                 FindUncoveredNeedExploration(probe, actor, identity, known, routes, plan, Later,
+                     hazardActive, hereHazardScore, hereSeverity, out _, out long lw, out _, out bool nothingLeft) &&
+                 nothingLeft && (lw > 0 || LookAnywhere(probe, known, routes, Later, true, hazardActive) != null)));
+            return FindReadySustainedLeadGoal(
+                probe, actor, identity, known, routes, ruleImportance, hazardActive, hereHazardScore, leadFloor, Later, promised,
+                hazardActive ? plan : null, told => orderWorks || !assignedIdle ? 0 : UnmetForLead(told));
         }
-        if (wants && plan == null && !waits && WouldExplore(probe, actor, identity, known, routes, Later, hazardActive, hereHazardScore))
-        {
+
+        if (dueGoal != null && wants && plan == null && !waits && WouldExplore(probe, actor, identity, known, routes, Later, hazardActive, hereHazardScore))
             return dueGoal;
-        }
-        return null;
+
+        long rival = Math.Max(plan?.Value ?? 0, assetValue);
+        var search = thinking ? null : FindPlaceSearch(probe, actor, identity, known, routes, rival, Later, hazardActive, hereHazardScore, promised);
+        if (search != null && UnmetForLead(null) >= search.Value)
+            search = null;
+        long unassignedFloor = search?.Value ?? rival;
+        return FindReadySustainedLeadGoal(
+            probe, actor, identity, known, routes, ruleImportance, hazardActive, hereHazardScore, unassignedFloor, Later, promised,
+            hazardActive ? plan : null, UnmetForLead);
     }
 
     private string? FindDueSustainedAsset(string actorId, int ruleImportance)
@@ -573,9 +811,21 @@ internal sealed partial class Behavior
     }
 
     private SustainedResumeView BuildSustainedResume(Mind m, Participant actor, ActorIdentity? identity,
-        int importance, string? releaseReason)
+        int importance, string? releaseReason, ActorIdentities? ids = null)
     {
-        string? goalId = FindDueSustainedObligation(m, 1, identity);
+        int minImportance = releaseReason == "obligation" ? importance : 1;
+        string? goalId = FindDueSustainedObligation(m, minImportance, identity);
+        if (goalId == null && identity != null && m.Directions is { Length: > 0 } && m.Goals is { Length: > 0 })
+        {
+            var looked = Look(m);
+            var known = BuildPlanningKnown(looked);
+            var routes = Routes(looked.Place, known, looked.Profile.ActorId);
+            bool hazardActive = hazards.Count > 0 && AnyActiveHazards();
+            long hereHazardScore = hazardActive ? DangerScore(looked, PerceivedHazardSeverity(looked.Place, known, out _)) : 0;
+            goalId = FindActionableSustainedObligation(looked, actor, identity, known, routes, minImportance, hazardActive, hereHazardScore, ids);
+        }
+        // If the one they got up for is over meanwhile, another one that's open now still counts, even if it isn't as important.
+        goalId ??= FindDueSustainedObligation(m, 1, identity);
         string? orderId = carrying.GetValueOrDefault(m.Profile.ActorId);
         string? progToken = m.Progress is { State: "paused" or "ready" } p ? p.Token : null;
         string? assetId = null;
@@ -608,14 +858,15 @@ internal sealed partial class Behavior
         Mind m,
         Participant actor,
         ActorIdentity? identity,
-        SustainedActivityRule rule)
+        SustainedActivityRule rule,
+        ActorIdentities? ids = null)
     {
         long? nextCheck = occ.State == "occupied"
             ? Math.Min(occ.LastReportTick + rule.CheckInterval,
                 Math.Min((long)occ.StartedAt + occ.MaxCreditableElapsed, SustainedWindowAt(rule, tick).End))
             : null;
         var custody = BuildSustainedCustody(occ.ActorId);
-        var resume = BuildSustainedResume(m, actor, identity, rule.Importance, occ.PendingReleaseReason ?? occ.DecisionReason);
+        var resume = BuildSustainedResume(m, actor, identity, rule.Importance, occ.PendingReleaseReason ?? occ.DecisionReason, ids);
         return new(
             applied,
             occ.ActorId,
@@ -701,10 +952,10 @@ internal sealed partial class Behavior
         long? waits = null;
         long Waiting() => waits ??= WaitingNeed(m, actor, identity, known, routes, hazardActive, hereHazardScore);
         // If they'd sleep through what they've promised, it's no reason to stay in bed.
-        Appointment? Lunch() => WaitsFor(m, actor, identity, known, routes, () => Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore)) is { } lunch
+        Appointment? Lunch() => WaitsFor(m, actor, identity, known, routes, () => Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore), hereHazardScore) is { } lunch
             ? AllOf(lunch.All.Where(l => !SleepsThrough(l, rule, occ.StartedAt, known))) : null;
         string? softReason = null;
-        if (FindActionableSustainedObligation(m, actor, identity, known, routes, rule.Importance, hazardActive, hereHazardScore) != null)
+        if (FindActionableSustainedObligation(m, actor, identity, known, routes, rule.Importance, hazardActive, hereHazardScore, ids) != null)
             softReason = "obligation";
         else if (FindActionableSustainedAsset(m, ids, known, routes, rule.Importance, hazardActive, hereHazardScore, Waiting, Lunch) != null)
             softReason = "borrowedAsset";
@@ -842,7 +1093,7 @@ internal sealed partial class Behavior
             (nextOcc, actor) = CompleteSustainedRelease(
                 occ, rule, m, actor, identity, known, elapsed ?? occ.ObservedElapsed, reason);
         }
-        return ToSustainedDecision(true, nextOcc, minds[occ.ActorId], actor, identity, rule);
+        return ToSustainedDecision(true, nextOcc, minds[occ.ActorId], actor, identity, rule, ids);
     }
 
     private void ArchiveSustainedOccurrence(SustainedOccurrenceState ended)
@@ -904,7 +1155,7 @@ internal sealed partial class Behavior
         var known = BuildPlanningKnown(Look(m));
         var routes = Routes(m.Place, known, m.Profile.ActorId);
         bool hazardActive = hazards.Count > 0 && AnyActiveHazards();
-        long hereHazardScore = hazardActive ? HazardScore(PerceivedHazardSeverity(m.Place, known, out _)) : 0;
+        long hereHazardScore = hazardActive ? DangerScore(m, PerceivedHazardSeverity(m.Place, known, out _)) : 0;
 
         if (!activeSustainedByActor.TryGetValue(report.ActorId, out var occ) ||
             occ.OccurrenceId != report.OccurrenceId || occ.ActivityId != report.ActivityId)
@@ -982,11 +1233,14 @@ internal sealed partial class Behavior
                     LastSafeInterrupt = report.SafeInterrupt && rule.SafeToInterruptBeforeMin
                 };
                 // They get up only for what they would really do then, and in a storm that depends on what they know about it.
-                outside = m;
-                var (initDec, initReason, pendingRel) = EvaluateSustainedOccupancy(
-                    nextOcc, rule, m, actor, identity, ids, known, routes, hazardActive, hereHazardScore,
-                    0, nextOcc.LastSafeInterrupt, false);
-                outside = null;
+                string initDec, initReason;
+                string? pendingRel;
+                using (new ReadOnlyStormProbe(this, m))
+                {
+                    (initDec, initReason, pendingRel) = EvaluateSustainedOccupancy(
+                        nextOcc, rule, m, actor, identity, ids, known, routes, hazardActive, hereHazardScore,
+                        0, nextOcc.LastSafeInterrupt, false);
+                }
                 if (initDec == "endEarly")
                 {
                     nextOcc = nextOcc with
@@ -1046,11 +1300,14 @@ internal sealed partial class Behavior
                 }
                 else
                 {
-                    outside = m;
-                    var (decKind, reason, pendingRel) = EvaluateSustainedOccupancy(
-                        creditedOcc, rule, m, actor, identity, ids, known, routes, hazardActive, hereHazardScore,
-                        creditedOcc.ObservedElapsed, report.SafeInterrupt, depleted);
-                    outside = null;
+                    string decKind, reason;
+                    string? pendingRel;
+                    using (new ReadOnlyStormProbe(this, m))
+                    {
+                        (decKind, reason, pendingRel) = EvaluateSustainedOccupancy(
+                            creditedOcc, rule, m, actor, identity, ids, known, routes, hazardActive, hereHazardScore,
+                            creditedOcc.ObservedElapsed, report.SafeInterrupt, depleted);
+                    }
                     nextOcc = decKind == "endEarly"
                         ? creditedOcc with { State = "releasing", Decision = "endEarly", DecisionReason = reason, PendingReleaseReason = null }
                         : creditedOcc with { Decision = "continue", DecisionReason = reason, PendingReleaseReason = pendingRel };
@@ -1098,7 +1355,7 @@ internal sealed partial class Behavior
                 throw new ArgumentException("Unknown sustained phase.");
         }
 
-        var resultDecision = ToSustainedDecision(true, nextOcc, minds[report.ActorId], actor, identity, rule);
+        var resultDecision = ToSustainedDecision(true, nextOcc, minds[report.ActorId], actor, identity, rule, ids);
         var stored = new SustainedEventRecord(durable, resultDecision);
         usedSustainedEvents[durable.EventId] = stored;
         CountSustainedEvent(stored);
@@ -1134,6 +1391,60 @@ internal sealed partial class Behavior
         }
     }
 
+    private long NextSustainedLeadWake(
+        Mind m,
+        Participant actor,
+        ActorIdentity? identity,
+        int ruleImportance,
+        Dictionary<string, Sighting> known,
+        List<Route> routes,
+        bool hazardActive,
+        long hereHazardScore)
+    {
+        if (identity == null || m.Directions is not { Length: > 0 } || m.Goals == null || m.Goals.Length == 0) return MaxTick;
+        using var stormProbe = new ReadOnlyStormProbe(this, m);
+        long next = MaxTick;
+        List<Appointment>? later = null, ahead = null;
+        List<Appointment> All() => ahead ??= Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore);
+        // Awake, they'd keep the promise and do their share for the group afterwards, if it can wait. So they get up for it as well.
+        var promised = PromisesOf(m, actor, identity, known, routes, All, hazardActive, hereHazardScore);
+        List<Appointment> Later() => later ??= Followed(All(), promised, known);
+        foreach (var row in m.Directions)
+        {
+            var d = row.Report;
+            GoalState? goalState = null;
+            foreach (var gs in m.Goals)
+            {
+                if (gs.Rule.GoalId == d.GoalId)
+                {
+                    goalState = gs;
+                    break;
+                }
+            }
+            if (goalState == null || goalState.Rule.Importance < ruleImportance) continue;
+
+            // Whether a share for the group comes first is only clear once it's time to leave, so it never keeps them from looking.
+            bool Keeps(Appointment a) => Later().All(b =>
+                b.Rule.ProjectId != null || b.Rule.GoalId == d.GoalId || b.Value <= a.Value ||
+                LeavesTimeFor(b, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
+
+            if (ReadLead(m, row, identity, actor, known, routes, out _, out _,
+                fits: hazardActive ? a => HazardAllows(a.Route, a.Value, hereHazardScore) && Keeps(a) : null) is not { } lead)
+            {
+                // It's too late for this time. Once that's over, they look when they have to leave for the next one.
+                var c = goalState.Rule;
+                long over = Math.Min(Window(c, tick) + (c.End - c.Start), GoalHorizonEnd(c)) - actions[c.ActionId].Duration + 1;
+                if (c.Period > 0 && over > tick && over < next) next = over;
+                continue;
+            }
+
+            if (!hazardActive && !Keeps(lead)) continue;
+            long depart = lead.Start - lead.Route.Distance;
+            if (depart > tick && depart < next) next = depart;
+        }
+        return next;
+    }
+
     private void ScheduleSustainedWake(Mind m, SustainedOccurrenceState occ, SustainedActivityRule rule, ActorIdentity? identity)
     {
         if (m.Step != null || m.Waiting || m.RetiredAt != null) return;
@@ -1149,6 +1460,16 @@ internal sealed partial class Behavior
             long due = winEnd;
             long nextCommit = NextCommitmentStart(m, tick, identity);
             if (nextCommit > tick) due = Math.Min(due, nextCommit);
+            if (identity != null && m.Directions is { Length: > 0 } && m.Goals is { Length: > 0 })
+            {
+                var looked = Look(m);
+                var leadKnown = BuildPlanningKnown(looked);
+                var leadRoutes = Routes(looked.Place, leadKnown, looked.Profile.ActorId);
+                bool leadHazard = hazards.Count > 0 && AnyActiveHazards();
+                long leadHereHazard = leadHazard ? DangerScore(looked, PerceivedHazardSeverity(looked.Place, leadKnown, out _)) : 0;
+                long nextLead = NextSustainedLeadWake(looked, actors[looked.Profile.ActorId], identity, rule.Importance, leadKnown, leadRoutes, leadHazard, leadHereHazard);
+                if (nextLead > tick) due = Math.Min(due, nextLead);
+            }
             long nextAsset = NextActorAssetDueTick(m.Profile.ActorId);
             if (nextAsset > tick) due = Math.Min(due, nextAsset);
             if (hazards.Count > 0 && AnyActiveHazards() && EarliestActiveHazardUntil() is long hu && hu > tick)
@@ -1214,7 +1535,7 @@ internal sealed partial class Behavior
         // occupied
         var routes = Routes(mind.Place, known, mind.Profile.ActorId);
         bool hazardActive = hazards.Count > 0 && AnyActiveHazards();
-        long hereHazardScore = hazardActive ? HazardScore(PerceivedHazardSeverity(mind.Place, known, out _)) : 0;
+        long hereHazardScore = hazardActive ? DangerScore(mind, PerceivedHazardSeverity(mind.Place, known, out _)) : 0;
         // Soft interruptions require a fresh host SafeInterrupt confirmation at the current tick; stale prior-tick flags must not end early.
         bool freshSafePoint = occ.LastReportTick == tick && occ.LastSafeInterrupt;
         var (decKind, reason2, pendingRel) = EvaluateSustainedOccupancy(
@@ -1243,6 +1564,11 @@ internal sealed partial class Behavior
         long nextDue = winEnd2;
         long nextCommit2 = NextCommitmentStart(mind, tick, identity);
         if (nextCommit2 > tick) nextDue = Math.Min(nextDue, nextCommit2);
+        if (mind.Directions is { Length: > 0 } && mind.Goals is { Length: > 0 })
+        {
+            long nextLead2 = NextSustainedLeadWake(mind, actor, identity, rule.Importance, known, routes, hazardActive, hereHazardScore);
+            if (nextLead2 > tick) nextDue = Math.Min(nextDue, nextLead2);
+        }
         long nextAsset2 = NextActorAssetDueTick(occ.ActorId);
         if (nextAsset2 > tick) nextDue = Math.Min(nextDue, nextAsset2);
         if (hazards.Count > 0 && AnyActiveHazards() && EarliestActiveHazardUntil() is long hu2 && hu2 > tick)
@@ -1485,7 +1811,8 @@ internal sealed partial class Behavior
                 minds[o.ActorId],
                 actors[o.ActorId],
                 ids?.Resolve(new(ActorId: o.ActorId)),
-                RuleForOccurrence(o));
+                RuleForOccurrence(o),
+                ids);
 
         var rulesOut = sustainedRulesByVersion.Values
             .Where(r => query.ActivityId == null || r.ActivityId == query.ActivityId)

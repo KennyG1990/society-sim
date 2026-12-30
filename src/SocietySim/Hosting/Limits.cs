@@ -68,6 +68,7 @@ public sealed partial class EngineSession
         var all = new List<LimitUse>();
         if (behavior != null) all.AddRange(behavior.Limits());
         if (deliberation != null) all.Add(deliberation.ReadingLimit());
+        if (social != null) all.Add(social.RuleChanges());
         if (affect != null) all.AddRange(affect.Limits());
         if (skills != null) all.AddRange(skills.Limits());
         if (commerce != null) all.AddRange(commerce.Limits());
@@ -135,6 +136,7 @@ internal sealed partial class Behavior
         yield return GroupPlanLimit.Use(groups.Count);
         yield return GroupProjectLimit.Fullest(groups.Select(g => (g.Key, g.Value.Projects?.Length ?? 0)));
         yield return SiteAttributeLimit.Fullest(open.Select(id => (id, sites[id].Attributes?.Count ?? 0)));
+        yield return SiteRelationLimit.Fullest(open.Select(id => (id, sites[id].Relations?.Length ?? 0)));
         yield return HabitatChangeLimit.Use(HabitatChangeLimit.On(RuntimeRetainHabitatChanges) ? 0 : changes.Count, null, RuntimeRetainHabitatChanges);
         yield return ProcedureLimit.Use(procedures.Count);
         yield return FacilityReportLimit.Use(reports.Count);

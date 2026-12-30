@@ -311,7 +311,7 @@ internal sealed partial class Behavior
     private bool Available(Mind m) => m.Step==null && m.RetiredAt==null && !HasSustainedOccupancy(m.Profile.ActorId) &&
         m.BusyAt!=tick && society?.Attending(m.Profile.ActorId,tick)!=true && NetworkTransit?.Invoke(m.Profile.ActorId)!=true;
 
-    private int Trust(string actorId,string other) => society?.Preference(actorId,other)??50;
+    private int Trust(string actorId,string other) => society?.Preference(actorId,other,tick)??50;
     private bool Listener(Mind m,string actorId,string outcome,int minTrust,HelpContact c) =>
         !ParkedRelationships && c.Permitted && c.Outcome==outcome && Trust(actorId,c.ActorId)>=minTrust &&
         (c.IdentityRevision is long rev ? CanReach(m,c,rev) :
@@ -618,7 +618,7 @@ internal sealed partial class Behavior
         if (m.Goals!=null && Arbitrate(ref m,actor,options,null,known,identity:identity)!=null) return true;
         return options.Any(o=>(o.Rule.AgreementOnly!=true || HasLiveLinkedRight(actorId,o.Rule.ActionId,o.Rule.Version,o.Target.TargetId,tick,tick+o.Rule.Duration,m.Place,identity)) &&
             tick+o.Rule.Duration<=MaxTick &&
-            (o.Rule.AgreementOnly==true || HelpsAtZero(actor,o.Rule.Effects) || !Promised(m,o.Rule,o.Target.TargetId)) &&
+            (o.Rule.AgreementOnly==true || HelpsAtZero(actor,o.Rule.Effects) || !KeptForPromise(m,actor,o.Rule,o.Target,0,identity,known,[new(m.Place,m.Place,0)])) &&
             Expected(m,o,Score(actor,o.Rule,tick,0))>0);
     }
 
@@ -735,7 +735,7 @@ internal sealed partial class Behavior
 
     private void RescheduleEarlierWake(Mind old,Mind next,long minWakeTick)
     {
-        if (old.Step==null && !old.Waiting && !HasSustainedOccupancy(old.Profile.ActorId) && old.Due>minWakeTick)
+        if (old.Step==null && !old.Waiting && !HasSustainedOccupancy(old.Profile.ActorId) && DecidesAt(old)>minWakeTick)
         {
             Require(queue.Remove(Key(old)),"Missing decision.");
             next=next with { Due=minWakeTick,Priority=Urgency(old.Profile,minWakeTick) };

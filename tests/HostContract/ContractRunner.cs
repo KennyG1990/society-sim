@@ -56,14 +56,14 @@ internal static class ContractRunner
     internal static (string Name, double Seconds)[] Run(Test[] tests, string directory)
     {
         var took = new ConcurrentBag<(string Name, double Seconds)>();
-        var failed = new ConcurrentBag<string>();
+        var failed = new ConcurrentBag<(string Name, string Why)>();
         void One(Test test)
         {
             var watch = Stopwatch.StartNew();
             try { test.Check(Directory.CreateDirectory(Path.Combine(directory, test.Name)).FullName); }
             catch (Exception wrong)
             {
-                failed.Add(test.Name);
+                failed.Add((test.Name, Why(wrong)));
                 Console.Error.WriteLine($"FAIL {test.Name}: {wrong}");
             }
             took.Add((test.Name, watch.Elapsed.TotalSeconds));
@@ -77,8 +77,16 @@ internal static class ContractRunner
         foreach (var thread in threads) thread.Start();
         foreach (var thread in threads) thread.Join();
         if (!failed.IsEmpty)
-            throw new Exception($"{failed.Count} of {tests.Length} contract tests failed: {string.Join(", ", failed.Order(StringComparer.Ordinal))}.");
+            throw new Exception($"{failed.Count} of {tests.Length} contract tests failed: {string.Join(", ", failed.OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => $"{f.Name} ({f.Why})"))}.");
         return [.. took];
+    }
+
+    // Whoever only sees the last lines of the output still has to know the reason. The whole story with the stack is further up.
+    private static string Why(Exception wrong)
+    {
+        if (wrong is AggregateException several) wrong = several.Flatten().InnerExceptions[0];
+        string said = $"{wrong.GetType().Name}: {wrong.Message.ReplaceLineEndings(" ")}";
+        return said.Length <= 400 ? said : said[..400] + "…";
     }
 }
 
@@ -134,7 +142,7 @@ internal static class ContractRunnerContract
         try { ContractRunner.Run(ContractRunner.Find([typeof(Broken), typeof(Good)]).Tests, directory); }
         catch (Exception failure) { said = failure.Message; }
         finally { Console.SetError(error); }
-        Require(said == "1 of 2 contract tests failed: Broken.", $"The failing test must be named, not: {said ?? "nothing"}.");
+        Require(said == "1 of 2 contract tests failed: Broken (InvalidOperationException: broken on purpose).", $"The failing test must be named, not: {said ?? "nothing"}.");
         Require(File.Exists(Path.Combine(directory, "Good", "ran")), "A failing test must not keep the others from running.");
         Console.WriteLine("PASS: ContractRunner (#403) finds every test, reports wrong shapes and names failures.");
     }

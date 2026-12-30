@@ -10,6 +10,8 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | --- | --- | --- |
 | chronicle | [Causal chronicle and epistemic POV explain API](chronicle.md) | recordChronicle, explainChronicle, chronicleStatus |
 | social | [Reports, automatic conversation, rivalry, deception and contests](social.md) | recordSocial, socialStatus, socialVeracity, socialTellable, announceSocial, learnAnnouncements, recordContest, contestStatus |
+| social | [How relations change with time](relations.md) | setRelationRules, recordTogether, recordSocial with bond |
+| social | [Who gives way to whom](standoffs.md) | setStandoffRules, weighStandoff, recordStandoff, standoffStatus |
 | coalitions | [Informal coalitions, boycotts, strikes and social norms](coalitions.md) | formCoalition, pledgeCoalition, declareAction, defineNorm, reportNormBreach, coalitionStatus |
 | affect | [Daily-life mood, grief, warnings and loss spread](affect.md) | recordAffect, supportAffect, affectStatus, setMoodPolicy, defineMoodCause, recordMoodCause, advanceMood |
 | skills | [Skill mastery, apprenticeships and DAG crew projects](skills-crews.md) | recordSkillGain, skillStatus, setSkillRustPolicy, setSkillTalent, setStartingSkill, startApprenticeship, completeApprenticeshipShift, manageApprenticeship, apprenticeshipStatus, createCrewProject, assignCrewMember, commitCrewPool, completeCrewStage, manageCrewProject, crewProjectStatus |
@@ -32,7 +34,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | behavior | [Asking for help](help-seeking.md) | setHelpPolicy, helpIntent, respondHelp |
 | behavior | [Partial work](progress.md) | interruptActivity, continueActivity |
 | behavior | [Changing environments](habitat.md) | reviseHabitat, knownSite, reportHazard, hazardStatus, setDiscretionaryPolicy, discretionaryStatus |
-| behavior | [Choose a place](place-choices.md) | defineRubric, setCharacter, reportHome, characterStatus, choosePlace |
+| behavior | [Choose a place](place-choices.md) | defineRubric, setCharacter, reportHome, characterStatus, choosePlace, knownRelations |
 | behavior | [What a group works toward](group-goals.md) | defineLadder, planCapabilities |
 | behavior | [What a group lacks](group-plans.md) | setGroupPlan, offerProject, reportProject, groupPlanStatus |
 | behavior | [Personal route learning](route-learning.md) | setRouteLearning, routeStatus, elapsed on travel receipts |
@@ -163,7 +165,7 @@ var memories = game.Recall("may");
 game.Save();
 ```
 
-Other hosts can launch `dotnet SocietySim.Cli.dll connect memory.json slot-a.sim` once and use UTF-8 JSON lines. The process first emits a readiness object. Then each request receives one reply with its connection-local `id`, `ok`, and a `result` or `error`. If a command takes `data`, an unknown field in it, a missing one that the command needs, or null where a row of a list belongs is an error, and nothing changes. Unknown fields next to `data` are ignored, and so is `data` for a command that takes none. Closing standard input ends the process. A game loop should exchange these messages asynchronously. The following lines can also be entered by hand:
+Other hosts can launch `dotnet SocietySim.Cli.dll connect memory.json slot-a.sim` once and use UTF-8 JSON lines. The process first emits a readiness object. Then each request receives one reply with its connection-local `id`, `ok`, and a `result` or `error`. If a command takes `data`, an unknown field in it, a missing one that the command needs, or null where a row of a list belongs is an error, and nothing changes. If a value is of the wrong kind, the error names the field and what it needs, for example `'leanings' has to be an object.` For null as a row of a list of texts or objects it's `A row is empty.` Unknown fields next to `data` are ignored, and so is `data` for a command that takes none. Closing standard input ends the process. A game loop should exchange these messages asynchronously. The following lines can also be entered by hand:
 
 ```jsonl
 {"id":1,"op":"registerActor","data":{"actorId":"may"}}

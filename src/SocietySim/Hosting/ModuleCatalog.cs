@@ -59,9 +59,11 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? ShortageDispatchVersion { get; init; }
     public int? TransientHazardsVersion { get; init; }
     public int? DiscretionaryIntentsVersion { get; init; }
+    public int? CompanyVersion { get; init; }
     public int? InclinationVersion { get; init; }
     public int? InclinationRolloverVersion { get; init; }
     public int? PlaceChoiceVersion { get; init; }
+    public int? PlaceRelationVersion { get; init; }
     public int? CapabilityLadderVersion { get; init; }
     public int? GroupPlanVersion { get; init; }
     public int? DelayedOutcomeVersion { get; init; }
@@ -75,6 +77,8 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? DeceptionVersion { get; init; }
     public int? MandateVersion { get; init; }
     public int? RivalryVersion { get; init; }
+    public int? RelationsVersion { get; init; }
+    public int? StandoffVersion { get; init; }
     public int? InstitutionVersion { get; init; }
     public int? InstructionVersion { get; init; }
     public int? CooperationVersion { get; init; }
@@ -165,7 +169,7 @@ public static class ModuleCatalog
         new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1, DecisionPacketVersion = 1, DecisionRetrievalVersion = 1 },
         new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1, ProcessVersion = 1, LeaseVersion = 1, ConsumeVersion = 1, TradeStateVersion = 2 },
         new("markets", [], ["marketDynamics", "civicTaxation", "covertMarkets"], ["configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"], ["economy", "commerce", "institutions"]) { MarketDynamicsVersion = 1, MarketPricingVersion = 1, MarketHistoryVersion = 1, TaxationVersion = 1, CovertMarketVersion = 1 },
-        new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "socialTellable", "announceSocial", "learnAnnouncements", "recordContest", "contestStatus"], ["identity"]) { SocialVersion = 1, SocialExchangeVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1, TellableVersion = 1, SocialTextVersion = 1, SiteAnnouncementVersion = 1 },
+        new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "socialTellable", "announceSocial", "learnAnnouncements", "recordContest", "contestStatus", "setRelationRules", "recordTogether", "setStandoffRules", "recordStandoff", "weighStandoff", "standoffStatus"], ["identity"]) { SocialVersion = 1, RelationsVersion = 1, StandoffVersion = 1, SocialExchangeVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1, TellableVersion = 1, SocialTextVersion = 1, SiteAnnouncementVersion = 1 },
         new("coalitions", [], ["informalCoalitions", "socialNorms"], ["formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"], ["social"]) { CoalitionVersion = 1, NormVersion = 1 },
         new("affect", [], ["affectState"],
             ["recordAffect", "supportAffect", "affectStatus", "setMoodPolicy", "defineMoodCause", "recordMoodCause", "advanceMood"],
@@ -217,7 +221,7 @@ public static class ModuleCatalog
              "interruptActivity", "continueActivity", "reviseHabitat", "knownSite", "setRouteLearning", "routeStatus", "stopJourney", "retireActor",
              "reportHazard", "hazardStatus", "setDiscretionaryPolicy", "discretionaryStatus",
              "setInclination", "recordFamilyExperience", "inclinationStatus",
-             "defineRubric", "setCharacter", "reportHome", "characterStatus", "choosePlace", "defineLadder", "planCapabilities",
+             "defineRubric", "setCharacter", "reportHome", "characterStatus", "choosePlace", "knownRelations", "defineLadder", "planCapabilities",
              "setGroupPlan", "offerProject", "reportProject", "groupPlanStatus",
              "defineProcedure", "reportFacility", "reportCapacity", "releaseCapacity", "capacityStatus",
              "openOrder", "transferOrder", "updateOrderEndpoints", "orderStatus", "orderFact", "returnOrder",
@@ -235,7 +239,7 @@ public static class ModuleCatalog
                 StationaryCustodyVersion = 1, PassiveChangeVersion = 1, AgreementVersion = 1, LinkedAgreementVersion = 1, WindowReleaseVersion = 1,
                 SustainedActivityVersion = 1, SustainedEventCompactionVersion = 1, ExecutionPreemptionVersion = 1, TargetReplenishmentVersion = 1,
                 TargetReconciliationVersion = 1, HabitatCompactionVersion = 2, NeedDeltaVersion = 1, NeedReconciliationVersion = 1, RuntimeLongevityVersion = 1,
-                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, PlaceChoiceVersion = 1, CapabilityLadderVersion = 1, GroupPlanVersion = 1, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1, ActionMemoryVersion = 1 },
+                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, CompanyVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, PlaceChoiceVersion = 1, PlaceRelationVersion = 1, CapabilityLadderVersion = 1, GroupPlanVersion = 2, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1, ActionMemoryVersion = 1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "setMemoryPolicy", "recall", "recallSummaries"]) { MemoryFoldingVersion = 2, MemoryRetentionVersion = 2 },
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
         {

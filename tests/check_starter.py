@@ -112,7 +112,7 @@ def check(dotnet, archive):
             "diplomacy": ("diplomacyVersion", {"defineDiplomaticTreaty", "reportTreatyBreach", "definePostureRule", "recordEncounter", "setCohesionState", "advanceDiplomacy", "evaluatePosture", "evaluateDiplomacyAccess", "diplomacyStatus"}, {"identity"}),
             "coalitions": ("coalitionVersion", {"formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"}, {"social"}),
             "markets": ("marketDynamicsVersion", {"configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"}, {"economy", "commerce", "institutions"}),
-            "social": ("socialVersion", {"recordSocial", "socialStatus", "socialVeracity", "socialTellable", "announceSocial", "learnAnnouncements", "recordContest", "contestStatus"}, {"identity"}),
+            "social": ("socialVersion", {"recordSocial", "socialStatus", "socialVeracity", "socialTellable", "setRelationRules", "recordTogether", "setStandoffRules", "recordStandoff", "weighStandoff", "standoffStatus", "announceSocial", "learnAnnouncements", "recordContest", "contestStatus"}, {"identity"}),
             "commerce": ("commerceVersion", {"trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"}, set()),
             "deliberation": ("deliberationVersion", {"setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"}, {"identity", "behavior"}),
             "institutions": ("institutionVersion", {"govern", "institutionStatus"}, {"identity", "social", "economy"}),
@@ -120,7 +120,7 @@ def check(dotnet, archive):
         }
         by_id = {m["id"]: m for m in catalog["modules"]}
         for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),("commerce","procurementVersion"),("commerce","workshopVersion"),("commerce","businessVersion"),("commerce","leaseVersion"),("commerce","consumeVersion"),
-                                 ("social","rivalryVersion"),("social","mandateVersion"),("social","deceptionVersion"),("social","contestVersion"),("social","gossipDialogueVersion"),("social","tellableVersion"),("social","socialTextVersion"),("social","siteAnnouncementVersion"),
+                                 ("social","rivalryVersion"),("social","mandateVersion"),("social","deceptionVersion"),("social","contestVersion"),("social","gossipDialogueVersion"),("social","tellableVersion"),("social","relationsVersion"),("social","standoffVersion"),("behavior","companyVersion"),("social","socialTextVersion"),("social","siteAnnouncementVersion"),
                                  ("coalitions","normVersion"),
                                  ("commerce","processVersion"),("deliberation","comparisonVersion"),("deliberation","projectVersion"),("deliberation","decisionPacketVersion"),
                                  ("institutions","successionVersion"),("institutions","multiHeirEstateVersion"),("institutions","fundedDispatchVersion"),("institutions","secretBallotVersion"),
@@ -153,7 +153,7 @@ def check(dotnet, archive):
             if spec.get(feature+"Version")!=(2 if feature=="retirement" else 1):
                 raise ValueError(f"Missing {feature} contract")
         if not {"permitOffer","reportReach","retireActor","stopJourney","setCommitment","reportDirection","setHelpPolicy","helpIntent","respondHelp",
-                "reconcileNeedLevel","interruptActivity","continueActivity","reviseHabitat","knownSite",
+                "reconcileNeedLevel","interruptActivity","continueActivity","reviseHabitat","knownSite","knownRelations",
                 "setRouteLearning","routeStatus","defineProcedure","openOrder","transferOrder",
                 "reportFacility","orderStatus","orderFact","returnOrder","depositOrder","reportPickup","cancelOperation","cancelStep",
                 "behaviorStatuses","autonomyStatuses","tryRespondAutonomy","tryRespondExecution","preemptExecution","setTargetReplenishment",

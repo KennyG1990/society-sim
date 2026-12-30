@@ -347,6 +347,8 @@ internal sealed partial class Behavior
         var calms = CalmsBefore(storm, value);
         // What came after a calm like the last one tells them more than the rest.
         List<int> next = [.. calms.Where((_, i) => i > 0 && calms[i - 1] == calms[^1])];
+        // If all of them have repeated themselves, they know which one it is this time. Otherwise some would set off in the same wrong one each time (#661). Less than two whole rounds isn't enough for that: in changeable weather it's only chance.
+        if (Enumerable.Range(1, calms.Count / 2).FirstOrDefault(every => calms.Skip(every).SequenceEqual(calms.SkipLast(every))) is > 0 and var turns) next = [calms[^turns]];
         if (!next.Exists(c => c >= calm)) next = calms;
         int longer = next.Count(c => c >= calm), enough = next.Count(c => c > calm + way.Distance);
         bool just = next.Contains((int)Math.Min(calm + way.Distance, int.MaxValue));
@@ -706,7 +708,7 @@ internal sealed partial class Behavior
             if (sev <= 0)
             {
                 if (updatedConditionId != null && m.Shelter?.ConditionId == updatedConditionId &&
-                    m.Step == null && !m.Waiting && m.Due > tick && queue.Contains(Key(m)))
+                    m.Step == null && !m.Waiting && DecidesAt(m) > tick && queue.Contains(Key(m)))
                 {
                     queue.Remove(Key(m));
                     var cleared = !AnyActiveHazards() ? null : m.Shelter;
@@ -722,7 +724,7 @@ internal sealed partial class Behavior
             {
                 if (activeSustainedByActor.TryGetValue(id, out var susOcc) && susOcc.State == "releasing")
                     continue;
-                if (m.Due > tick && queue.Contains(Key(m)))
+                if (DecidesAt(m) > tick && queue.Contains(Key(m)))
                 {
                     queue.Remove(Key(m));
                     var w = m with { Due = tick, Priority = Urgency(m.Profile, tick) };
@@ -761,7 +763,7 @@ internal sealed partial class Behavior
             if (!relevant) continue;
 
             var next = m.Step == null && m.Shelter != null && (!anyActive || hadThisShelter) ? StopLooking(m, stays: true) : m;
-            if (m.Step == null && !m.Waiting && m.Due > tick && queue.Contains(Key(m)))
+            if (m.Step == null && !m.Waiting && DecidesAt(m) > tick && queue.Contains(Key(m)))
             {
                 queue.Remove(Key(m));
                 next = next with { Due = tick, Priority = Urgency(m.Profile, tick) };
@@ -786,7 +788,7 @@ internal sealed partial class Behavior
         {
             var m = minds[id];
             // Whoever is already getting up decides again once the host says that they're up.
-            if (m.Step != null || m.Due <= tick || NetworkTransit?.Invoke(id) == true ||
+            if (m.Step != null || DecidesAt(m) <= tick || NetworkTransit?.Invoke(id) == true ||
                 activeSustainedByActor.TryGetValue(id, out var nap) && nap.State == "releasing" ||
                 !everywhere && !m.Sightings.Any(s => places.Contains(s.SiteId) || s.Exits.Any(places.Contains))) continue;
             if (!tickets && !carrying.ContainsKey(id) && !(borrowedByHolder.GetValueOrDefault(id)?.Count > 0) &&
@@ -877,7 +879,7 @@ internal sealed partial class Behavior
                 updated = updated with { Shelter = sh with { CheckedSites = null, Roads = null, MapRevision = CurrentMapRevision } };
             if (clearCheckedSites && m.Looked is { } was)
                 updated = updated with { Looked = was.TargetSiteId == null ? null : was with { CheckedSites = null, Roads = null } };
-            if (m.Step == null && !m.Waiting && m.Due > tick && queue.Contains(Key(m)))
+            if (m.Step == null && !m.Waiting && DecidesAt(m) > tick && queue.Contains(Key(m)))
             {
                 queue.Remove(Key(m));
                 updated = updated with { Due = tick, Priority = Urgency(m.Profile, tick) };

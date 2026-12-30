@@ -1549,8 +1549,8 @@ internal static partial class DangerOnTheWayContract
                 if (wait == 100) land.To(opens + 60);
             }
         }
-        // They've never been to the shop where they have an order, so they don't know how long it takes to come back from there. Without danger that's no different from before.
-        foreach (var (wait, first) in new[] { (7, "attic"), (8, "attic") })
+        // They've never been to the shop where they have an order. Returning the way they came plus sewing takes 3 + 2 + 3 + 2 = 10 ticks (#696).
+        foreach (var (wait, first) in new[] { (7, "attic"), (8, "attic"), (9, "attic"), (10, "shop") })
         {
             using var land = new Land(Path.Combine(root, $"back-new-{wait}.sim"), "home-attic:2 home-shop:3", "", execution: "host");
             land.Learn("attic");
@@ -1562,8 +1562,8 @@ internal static partial class DangerOnTheWayContract
             land.To(opens + 60);
             Require(land.First == first && land.Done("job") != null && land.Did("deliver", "shop"), $"An order in a new place first, opens in {wait}: {land}");
         }
-        // They have an order for the shop and were told about a job in the attic that's worth more. Can they go to the shop first?
-        foreach (var (severity, wait, first) in new[] { (0, 4, "attic"), (0, 5, "shop"), (100, 7, "attic"), (100, 8, "shop") })
+        // They have an order for the shop (sew takes 2) and were told about a job in the attic that's worth more. They only go to the shop first when travel plus sewing fits before departure (#696).
+        foreach (var (severity, wait, first) in new[] { (0, 6, "attic"), (0, 7, "shop"), (100, 9, "attic"), (100, 10, "shop") })
         {
             using var land = new Land(Path.Combine(root, $"back-order-{severity}-{wait}.sim"), "home-attic:2 home-shop:3 shop-bog:1 bog-attic:1", "", execution: "host") { Danger = "bog" };
             land.Learn("attic", "shop", "bog");
@@ -1834,7 +1834,7 @@ internal static partial class DangerOnTheWayContract
     [
         ("every reason", EveryReason), ("on the way to a roof", OnTheWayToARoof), ("only fires", OnlyFires), ("around", Around), ("too slow", TooSlow), ("no reason", NoReason), ("edge", Edge), ("inside", Inside), ("two steps", TwoSteps), ("elsewhere", Elsewhere), ("later", Later), ("goals", Goals), ("slowly", Slowly), ("orders", Orders), ("tickets", Tickets), ("naps", Naps), ("in the middle", InTheMiddle), ("hungrier", Hungrier), ("random maps", RandomMaps), ("same", Same),
         ("smaller first", SmallerFirst), ("work farther on", WorkFartherOn), ("two desks", TwoDesks), ("early", Early), ("nowhere near", NowhereNear), ("way back", WayBack),
-        ("any weather", AnyWeather), ("whatever they go for", WhateverTheyGoFor), ("between two roofs", BetweenTwoRoofs), ("not for everything", NotForEverything), ("not for good", NotForGood), ("few long calms", FewLongCalms), ("turns around", TurnsAround), ("not into the fire", NotIntoTheFire), ("a goal behind the roof", AGoalBehindTheRoof), ("woken in time", WokenInTime), ("only once forgotten", OnlyOnceForgotten), ("still not the rain", StillNotTheRain), ("never promised", NeverPromised), ("cooks for a goal", CooksForAGoal), ("works out", WorksOut), ("never the same", NeverTheSame), ("earns and buys", EarnsAndBuys), ("only the last place", OnlyTheLastPlace), ("waits for an order", WaitsForAnOrder), ("not the rain", NotTheRain), ("cooks first", CooksFirst), ("roof at the end", RoofAtTheEnd), ("one after the other", OneAfterTheOther), ("never seen", NeverSeen), ("only there", OnlyThere), ("lies down", LiesDown), ("when they go", WhenTheyGo), ("many trips", ManyTrips), ("stays in bed", StaysInBed), ("well under a roof", WellUnderARoof), ("with a goal", WithAGoal), ("weaker for good", WeakerForGood), ("under the roof", UnderTheRoof), ("no roof any more", NoRoofAnyMore), ("two storms", TwoStorms), ("not the storm", NotTheStorm), ("dies in a storm", DiesInAStorm), ("never left", NeverLeft),
+        ("any weather", AnyWeather), ("whatever they go for", WhateverTheyGoFor), ("between two roofs", BetweenTwoRoofs), ("not for everything", NotForEverything), ("not for good", NotForGood), ("few long calms", FewLongCalms), ("knows the pattern", KnowsThePattern), ("turns around", TurnsAround), ("not into the fire", NotIntoTheFire), ("a goal behind the roof", AGoalBehindTheRoof), ("woken in time", WokenInTime), ("only once forgotten", OnlyOnceForgotten), ("still not the rain", StillNotTheRain), ("never promised", NeverPromised), ("cooks for a goal", CooksForAGoal), ("works out", WorksOut), ("never the same", NeverTheSame), ("earns and buys", EarnsAndBuys), ("only the last place", OnlyTheLastPlace), ("waits for an order", WaitsForAnOrder), ("not the rain", NotTheRain), ("cooks first", CooksFirst), ("roof at the end", RoofAtTheEnd), ("one after the other", OneAfterTheOther), ("never seen", NeverSeen), ("only there", OnlyThere), ("lies down", LiesDown), ("when they go", WhenTheyGo), ("many trips", ManyTrips), ("stays in bed", StaysInBed), ("well under a roof", WellUnderARoof), ("with a goal", WithAGoal), ("weaker for good", WeakerForGood), ("under the roof", UnderTheRoof), ("no roof any more", NoRoofAnyMore), ("two storms", TwoStorms), ("not the storm", NotTheStorm), ("dies in a storm", DiesInAStorm), ("never left", NeverLeft),
         ("work past the fire", WorkPastTheFire),
         ("not any more", NotAnyMore), ("left unfinished", LeftUnfinished), ("saved", Saved),
         ("worst place", WorstPlace), ("only the fast", OnlyTheFast), ("other choices", OtherChoices), ("rights", Rights), ("any map", AnyMap), ("which other", WhichOther), ("roof in time", RoofInTime), ("still in time", StillInTime), ("leads and rights", LeadsAndRights), ("goal ways", GoalWays), ("order ways", OrderWays), ("without danger", WithoutDanger),

@@ -2024,7 +2024,7 @@ internal sealed class NetworkBook
         var lcEvents = lifecycle?.EventsSnapshot() ?? [];
         int socCursor = 0;
         int lcCursor = 0;
-        var replaySoc = social == null ? null : new Social();
+        var replaySoc = social?.Replay();
         var socExited = new HashSet<string>(StringComparer.Ordinal);
         var lcActive = new Dictionary<string, bool>(StringComparer.Ordinal);
         var lcNeedsCare = new Dictionary<string, bool>(StringComparer.Ordinal);
