@@ -550,9 +550,9 @@ internal static class CompanyContract
         // a is the most important one, then b, then c. Everybody wants the last cup in their free time, and whoever likes company lets those they like go first.
         // Of several friends, the most important one goes first (1). Somebody without company lets nobody go first (2, 3). Of those who wait for each other it's the most important one, whoever of them was asked first (4). Nobody waits for a friend who's somewhere else.
         foreach (var (likes, without, gets, away) in new[] { ("a>b a>c", "", 'b'), ("a>c a>b", "", 'b'), ("a>c c>b", "c", 'c'), ("a>b", "b", 'b'), ("a>c b>c c>b", "", 'b'), ("a>b b>c", "", 'c'), ("", "a", 'a'), ("", "b", 'a'), ("", "a b", 'a') }.Select(c => (c.Item1, c.Item2, c.Item3, "")).Append(("a>b b>c", "", 'a', "b")))
-            foreach (string[] names in new[] { new[] { "ada", "mia", "zoe" }, ["ada", "zoe", "mia"], ["mia", "ada", "zoe"], ["mia", "zoe", "ada"], ["zoe", "ada", "mia"], ["zoe", "mia", "ada"] })
+            foreach (string[] names in new[] { new[] { "ada", "mia", "zoe" }, ["ada", "zoe", "mia"], ["mia", "ada", "zoe"], ["mia", "zoe", "ada"], ["zoe", "ada", "mia"], ["zoe", "mia", "ada"] }) foreach (string[] others in new[] { [], new[] { "bob", "kim", "yan" } })
             {
-                string slot = $"first-{away}-{likes.Replace('>', '-').Replace(' ', '_')}-{without.Replace(' ', '_')}-{string.Join("-", names)}.sim";
+                string slot = $"first-{others.Length}-{away}-{likes.Replace('>', '-').Replace(' ', '_')}-{without.Replace(' ', '_')}-{string.Join("-", names)}.sim";
                 string Name(char who) => names[who - 'a'];
                 using var town = new Town(Path.Combine(directory, slot), [("home", "well", 4)]);
                 town.Game.DefineResource(new("cup", 1_000)); town.Game.DefineAction(new("drink", 1, "cup", 1, 1, [new("water", 20)]) { Discretionary = true }); town.Game.SupplyTarget(new("last", "cup", 1, 1));
@@ -561,11 +561,13 @@ internal static class CompanyContract
                     char part = (char)('a' + Array.IndexOf(names, who));
                     town.Person(who, away.Contains(part) ? "well" : "home", new(true, 0, 2, 0, 0, 100) { CompanyWeight = without.Contains(part) ? null : 100 }, importance: 100 - 40 * (part - 'a')); town.Game.AddNeed(new(who, "water", 100));
                 }
+                // Others who are there, like nobody and don't drink change nothing.
+                foreach (string who in others) town.Person(who, "home", new(true, 0, 2, 0, 0, 100) { CompanyWeight = 100 });
                 foreach (string pair in likes.Split(' ', StringSplitOptions.RemoveEmptyEntries)) town.Likes(Name(pair[0]), Name(pair[2]), 60);
                 town.To(5); town.Game.ReviseHabitat(new(3, "attach", "home", "last"));
                 var got = new List<string>();
                 while (town.Now < 40) { town.To(town.Now + 1); got.AddRange(names.Where(who => town.Of(who).Step is { ActionId: "drink" } && !got.Contains(who))); }
-                Require(got.SequenceEqual([Name(gets)]), $"{likes}, without company {without}, away {away}, {string.Join(" ", names)}: {string.Join(" ", got)} instead of {Name(gets)}");
+                Require(got.SequenceEqual([Name(gets)]), $"{likes}, without company {without}, away {away}, {string.Join(" ", names)} and {others.Length} others: {string.Join(" ", got)} instead of {Name(gets)}");
             }
     }
 
@@ -616,9 +618,9 @@ internal static class CompanyContract
     // Tess has found out how to work the clay, and Pia is there with nothing to do. She learns it from Tess once, and that's how she remembers it, also if Tess leaves in the same tick.
     private static void WhatTheyLearn(string directory)
     {
-        foreach (bool leaves in new[] { false, true }) foreach (int? along in new int?[] { null, 100 }) foreach (var (tess, pia) in new[] { ("tess", "pia"), ("pia", "tess") })
+        foreach (bool there in new[] { false, true }) foreach (bool leaves in new[] { false, true }) foreach (int? along in new int?[] { null, 100 }) foreach (var (tess, pia) in new[] { ("tess", "pia"), ("pia", "tess") })
         {
-            using var game = EngineSession.Connect(new(1, "pit", ["actorIds", "opportunities", "actionOutcomes", "witnesses"], ["identity", "behavior", "social", "memory"]), Path.Combine(directory, $"learn-{leaves}-{along}-{tess}.sim"));
+            using var game = EngineSession.Connect(new(1, "pit", ["actorIds", "opportunities", "actionOutcomes", "witnesses"], ["identity", "behavior", "social", "memory"]), Path.Combine(directory, $"learn-{there}-{leaves}-{along}-{tess}.sim"));
             game.DefineNeed(new("use", 100, 0)); game.DefineResource(new("clay", 100_000)); game.DefineResource(new("toy", 100_000)); game.DefineAction(new("dig", 1, "clay", 1, 1, [new("use", 1)])); game.DefineAction(new("play", 1, "toy", 1, 1, [new("use", 1)]));
             game.SupplyTarget(new("pit", "clay", 90_000, 1)); game.SupplyTarget(new("toy", "toy", 90_000, 1));
             game.SetupAutonomy(new([new("home", ["yard"], []), new("yard", ["home"], ["pit", "toy"])], [new TrialLaw("clay", 37, 1)], Retention: 5_000)); game.ReviseHabitat(new(1, "connect", "home", "yard", 30)); game.ReviseHabitat(new(2, "connect", "yard", "home", 30));
@@ -626,11 +628,12 @@ internal static class CompanyContract
             Person(tess, "yard", 0, null); Person("zz", "home", 0, Town.Free(along: along));
             long now = 0, batch = 0; void To(long until) { while (now < until) { now++; while (!game.AdvanceAutonomy(new(now, 512, ++batch)).CaughtUp) { } } }
             game.SetCommitment(new(tess, "dig", "guild", 1, "dig", 1, 40, 50, "pit")); To(40); Require(game.ReadAutonomy(new(tess)).Actor!.Techniques.Single().Setting == 37, "Setup: she finds it out.");
-            Person(pia, "home", 50, Town.Free()); game.SetCommitment(new(pia, "come", "guild", 1, "play", 41, 90, 50, "toy"));
+            // If she's in the yard from the start, she has nothing to do right away, and that's when she sees Tess for the first time.
+            Person(pia, there ? "yard" : "home", 50, Town.Free()); if (!there) game.SetCommitment(new(pia, "come", "guild", 1, "play", 41, 90, 50, "toy"));
             // Pia comes to the yard in tick 71 and is done in tick 72. That's when she has nothing to do.
             if (leaves) game.SetCommitment(new(tess, "stay", "guild", 1, "play", 1, 71, 40, "toy")); To(200);
             var mind = game.ReadAutonomy(new(pia)).Actor!; var lessons = game.Recall(pia, 256).Where(r => r.Kind == "lesson").ToArray();
-            Require(lessons.Length == 1 && mind.Techniques.SingleOrDefault() is { Setting: 37 } known && known.Teacher == tess && known.LearnedAt == lessons[0].Tick, $"Tess leaves {leaves}, company {along}, {pia} remembers {lessons.Length} lessons and knows {Text(mind.Techniques)}. {Text(lessons)}");
+            Require(lessons.Length == 1 && mind.Techniques.SingleOrDefault() is { Setting: 37 } known && known.Teacher == tess && known.LearnedAt == lessons[0].Tick, $"Pia there {there}, Tess leaves {leaves}, company {along}, {pia} remembers {lessons.Length} lessons and knows {Text(mind.Techniques)}. {Text(lessons)}");
         }
     }
 
