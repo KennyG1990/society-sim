@@ -382,6 +382,7 @@ internal sealed partial class Behavior
     {
         ValidateLookout(mind);
         ValidateFindings(mind);
+        ValidateComebacks(mind);
         var visited = new HashSet<string>(StringComparer.Ordinal);
         foreach (var sight in mind.Sightings)
         {
@@ -406,6 +407,7 @@ internal sealed partial class Behavior
             foreach (var t in sight.Targets)
             {
                 ArgumentNullException.ThrowIfNull(t);
+                Require(!(t.Since < 0) && !(t.Since > sight.Tick), "Invalid saved sighting.");
                 Require(seen.Add(t.TargetId) && Map.HasTarget(site.SiteId, t.TargetId) &&
                     targets[t.TargetId].Last.ResourceId == t.ResourceId &&
                     t.Available >= 0 && t.Available <= resources[t.ResourceId].Capacity, "Invalid observation.");

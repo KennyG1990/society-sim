@@ -40,6 +40,13 @@ internal sealed partial class Behavior
     private bool WorthALook(Mind mind, Dictionary<string, Sighting> known, string place, string? need) => !known.TryGetValue(place, out var seen) || place != mind.Place && tick > seen.Tick &&
         Array.Exists(seen.Targets, t => t.Since is { } since && tick - seen.Tick >= seen.Tick - since && mind.Comebacks?.Any(c => c.ResourceId == t.ResourceId) != true && Helps(mind, t, need));
 
+    private void ValidateComebacks(Mind mind)
+    {
+        if (mind.Comebacks is not { } all) return;
+        Require(all.Length is > 0 and <= MostComebacks && all.All(c => c is { ResourceId: not null, Within: > 0, Units: > 0 } && resources.ContainsKey(c.ResourceId) && c.At >= c.Within && c.At <= tick) &&
+            all.DistinctBy(c => c.ResourceId, StringComparer.Ordinal).Count() == all.Length && all.Zip(all.Skip(1)).All(p => p.First.At <= p.Second.At), "Invalid memory of what came back.");
+    }
+
     private bool Helps(Mind mind, SeenTarget seen, string? need) => byResource.TryGetValue(seen.ResourceId, out var rules) && actors.TryGetValue(mind.Profile.ActorId, out var actor) &&
         rules.Exists(r => r.Discretionary != true && AsTheySeeIt(mind, actor, r).Effects.Any(e => e.Delta > 0 && (need == null || e.NeedId == need)));
 }

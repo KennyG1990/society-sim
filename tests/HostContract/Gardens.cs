@@ -72,4 +72,34 @@ internal static class GardensContract
         }
         return new(seed, good, at.Any(s => s.Gives > 0), died, at, [.. tastes]);
     }
+
+    /// <summary>A crowd in one garden. Every flower has one sip and fills up after so many ticks, or after a random time around that, or never.</summary>
+    internal static void Crowd()
+    {
+        foreach (int keeps in new[] { 100, 5_000 }) foreach (int people in new[] { 1, 3, 6 }) foreach (var (refill, spread) in new[] { (40, 0), (40, 30), (100_000, 0) })
+        {
+            int lived = 0, sips = 0, walks = 0; long empty = 0; object door = new();
+            Parallel.For(0, 40, new ParallelOptions { MaxDegreeOfParallelism = 3 }, seed =>
+            {
+                var dice = new Random(seed); using var game = EngineSession.Connect(new(1, "crowd" + seed, ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])); game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("nectar", 1_000_000)); game.DefineAction(new("sip", 1, "nectar", 1, 1, [new("food", 45)]));
+                int n = 4 + 2 * people; var at = Enumerable.Range(0, n).Select(_ => (X: dice.Next(40), Y: dice.Next(40))).ToArray(); for (int i = 0; i < n; i++) game.SupplyTarget(new("t" + i, "nectar", 1, 1));
+                game.SetupAutonomy(new([.. Enumerable.Range(0, n).Select(i => new Site("s" + i, [.. Enumerable.Range(0, n).Where(o => o != i).Select(o => "s" + o)], ["t" + i]))], Retention: keeps)); int map = 0;
+                for (int i = 0; i < n; i++) for (int o = 0; o < n; o++) if (o != i) game.ReviseHabitat(new(++map, "connect", "s" + i, "s" + o, 1 + (int)(Math.Sqrt((at[i].X - at[o].X) * (at[i].X - at[o].X) + (at[i].Y - at[o].Y) * (at[i].Y - at[o].Y)) / 8)));
+                for (int p = 0; p < people; p++) { game.BindActor(new("w" + p, "w" + p, "creature")); game.AddNeed(new("w" + p, "food", 80)); game.EnrollActor(new("w" + p, "s" + p, 70)); }
+                var again = new List<(long When, int Spot)>(); var revision = Enumerable.Repeat(1, n).ToArray(); long batch = 0, zero = 0; int s = 0, w = 0; var dead = new int[people]; var died = new bool[people];
+                for (long t = 1; t <= 1_000; t++)
+                {
+                    for (bool caught = false; !caught;)
+                    {
+                        var r = game.AdvanceAutonomy(new(t, 256, ++batch)); caught = r.CaughtUp;
+                        foreach (var e in r.Events) if (e.Kind == "completed") { s++; again.Add((t + refill + (spread == 0 ? 0 : dice.Next(-spread, spread + 1)), int.Parse(e.Step!.TargetId![1..]))); } else if (e.Kind == "arrived") w++;
+                    }
+                    foreach (var x in again.Where(x => x.When <= t).ToArray()) { again.Remove(x); game.SupplyTarget(new("t" + x.Spot, "nectar", 1, ++revision[x.Spot])); }
+                    for (int p = 0; p < people; p++) { bool gone = game.ReadBehavior(new("w" + p)).Levels!.Single().Level == 0; dead[p] = gone ? dead[p] + 1 : 0; died[p] |= dead[p] > 60; if (gone) zero++; }
+                }
+                lock (door) { lived += died.Count(d => !d); sips += s; walks += w; empty += zero; }
+            });
+            Console.WriteLine($"remember {keeps}, {people} of them, back after {refill}±{spread}: {lived} of {40 * people} live, {sips} sips, {walks} steps, food at 0 for {empty}");
+        }
+    }
 }
