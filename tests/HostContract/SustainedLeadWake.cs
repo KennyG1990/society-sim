@@ -820,32 +820,69 @@ internal static class SustainedLeadWakeContract
         }
     }
 
-    // The other way round: they've been told where their next share can be done, and it's more important than the promise that they've made at home. But if they left for it, they'd miss that. Awake, they'd stay. So they don't get up for the share.
-    private static void WorkThatWouldCostThem(string directory)
+    private sealed record Word(string Goal, string Place, int Start, int End, int Importance, int Takes = 1, int Period = 0, int? Told = 3, string Heard = "reported");
+    private sealed record Share(string Place, int Importance, int Within, int From = 0, int? Told = null, string Heard = "observed");
+
+    // Somebody is asleep, has promised something and has work for their group. What they've promised is kept whenever they'd keep it awake, and what can wait is done afterwards.
+    // It doesn't matter whether the game asks in every tick or they have to wake up by themselves.
+    private static void PromisesAndShares(string directory)
     {
-        foreach (bool asks in new[] { false, true })
+        void Case(string what, bool rested, (string Place, int Ticks)[] places, Word[] words, Share? share, int until, long up, string done, int duty = 100)
         {
-            using var s = EngineSession.Connect(new(1, "slw-cost", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"slw-cost-{asks}.sim"));
-            s.DefineNeed(new("energy", 100, 0)); s.DefineNeed(new("duty", 100, 0)); s.DefineResource(new("slot", 1_000)); s.DefineAction(new("patrol", 1, "slot", 1, 1, [new("duty", 1)])); s.DefineAction(new("sweep", 1, "slot", 1, 1, [new("duty", 1)]));
-            s.SupplyTarget(new("post", "slot", 900, 1)); s.SupplyTarget(new("broom", "slot", 900, 1));
-            s.SetupAutonomy(new([new("home", ["yard"], ["broom"]) { Attributes = new() { ["safe"] = 0 } }, new("yard", ["home"], ["post"])], Retention: 500)); s.ReviseHabitat(new(1, "connect", "home", "yard", 5)); s.ReviseHabitat(new(2, "connect", "yard", "home", 5));
-            s.BindActor(new("a", "a", "unit", Affiliations: ["north"])); s.AddNeed(new("a", "energy", 10)); s.AddNeed(new("a", "duty", 90)); s.EnrollActor(new("a", "home", 50));
-            s.DefineSustainedActivity(new("nap", 1, "home", IntervalTicks: 10, MinDuration: 1, MaxDuration: 200, [new("energy", 1)], StopThreshold: 100, CheckInterval: 1, SafeInterruptInterval: 1, Importance: 30, SafeToInterruptBeforeMin: true));
-            s.SetCommitment(new("a", "chore", "ops", 1, "sweep", 28, 31, Importance: 40, TargetId: "broom")); long batch = 0; void To(long tick) => s.AdvanceAutonomy(new(tick, 64, ++batch));
-            To(0); string nap = s.SustainedActivityStatus(new("a")).Active.Single().OccurrenceId; s.ReportSustainedActivity(new("slw-cost", "in", "a", nap, "nap", "entered", 0)); To(10);
-            Require(s.SetGroupPlan(new("north", 1, "home", [new("order", "safe", 60) { Enough = 9 }]) { Importance = 60, Stay = 0 }) && s.OfferProject(new("north", "watch", 1, ["order"]) { ActionId = "patrol", TargetId = "post", Within = 200 }), "Setup: work for the group."); To(11);
-            string share = s.ReadAutonomy(new("a")).Actor!.Goals!.Single(g => g.Rule.GoalId != "chore").Rule.GoalId; s.ReportDirection(new("a", share, 1, 1, 11, 180, "yard", "post", "scout", "reported"));
-            Require(s.SustainedActivityStatus(new("a")).Active.Single().PendingReleaseReason == null, "Setup: still asleep."); long up = 0;
-            for (int t = 24; t <= 60; t++)
+            foreach (bool asks in new[] { false, true })
             {
-                To(t); if (up > 0 || !asks && s.SustainedActivityStatus(new("a")).Active.Single().PendingReleaseReason == null) continue;
-                var rest = s.ReportSustainedActivity(new("slw-cost", $"asleep-{t}", "a", nap, "nap", "occupied", t, Elapsed: t, SafeInterrupt: true));
-                if (rest.Decision == "continue") continue;
-                up = t; s.ReportSustainedActivity(new("slw-cost", "out", "a", nap, "nap", "released", t, Elapsed: t)); To(t);
+                string got = Sleep(directory, asks, rested, places, words, share, until, duty), wanted = $"up at {up}, {done}";
+                Require(got == wanted, $"{what}, asked {asks}: {got} instead of {wanted}");
             }
-            var goals = s.ReadAutonomy(new("a")).Actor!.Goals!;
-            Require(up == 28 && goals.Single(g => g.Rule.GoalId == "chore").Fulfilled == 28, $"Asked {asks}: up at {up}. {string.Join(" ", goals.Select(g => g.ToString()))}");
         }
+        (string, int)[] yard = [("yard", 5)];
+        // A small promise at home doesn't keep them in bed. They're up early enough for both.
+        Case("a small promise at home", false, yard, [new("chore", "home", 28, 31, 20)], new("yard", 60, 200, From: 10, Told: 23), 60, 24, "chore 28, share 34", duty: 90);
+        // They don't know where the promise is to be kept, and it doesn't keep them from getting up either.
+        Case("a promise somewhere", true, [("yard", 5), ("den", 3)], [new("chore", "den", 28, 40, 40, Told: null)], new("yard", 100, 200, From: 10, Told: 23), 90, 24, "chore 31, share 40", duty: 90);
+        // The share at home comes before the long job far away. So that job can't keep them from the promise nearby.
+        Case("a job that has to wait anyway", false, [("near", 2), ("far", 10)], [new("job", "far", 50, 95, 56, Takes: 45), new("visit", "near", 38, 39, 46)], new("home", 60, 40), 50, 36, "share 41, visit 38");
+        // They'd have to look for the place of their share. That can wait until they've kept their promise.
+        Case("a share to look for", true, [("den", 3), ("yard", 5)], [new("guard", "yard", 30, 31, 40)], new("den", 29, 200, From: 10), 60, 25, "guard 30, share 39");
+        // A small share is open all the time. They still get up for the promise.
+        Case("a small share at home", false, yard, [new("guard", "yard", 60, 61, 40)], new("home", 29, 40, From: 10), 70, 55, "guard 60");
+        // They hear about it when it's too late for this time. The next time they're there. They could do the same at home for themselves, so they don't go and look for it before.
+        Case("told just in time", false, yard, [new("guard", "yard", 20, 30, 40, Period: 60, Told: 23)], null, 85, 24, "guard 29", duty: 90);
+        foreach (int told in new[] { 25, 26, 27, 29, 30, 31 }) Case($"told at {told}", false, yard, [new("guard", "yard", 20, 30, 40, Period: 60, Told: told)], null, 85, 75, "guard 80", duty: 90);
+    }
+
+    private static string Sleep(string directory, bool asks, bool rested, (string Place, int Ticks)[] places, Word[] words, Share? share, int until, int duty)
+    {
+        string slot = Path.Combine(directory, "slw-sleep.sim"); foreach (string old in Directory.GetFiles(directory, "slw-sleep.sim*")) File.Delete(old);
+        string[] all = ["home", .. places.Select(p => p.Place)];
+        using var s = EngineSession.Connect(new(1, "slw-sleep", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), slot);
+        s.DefineNeed(new("energy", 100, 0)); s.DefineNeed(new("duty", 100, 0)); s.DefineResource(new("slot", 1_000)); foreach (var w in words) s.DefineAction(new(w.Goal, 1, "slot", 1, w.Takes, [new("duty", 1)])); s.DefineAction(new("share", 1, "slot", 1, 1, [new("duty", 1)]));
+        var actions = words.ToDictionary(w => w.Goal, w => w.Takes, StringComparer.Ordinal); actions["share"] = 1; var where = words.ToDictionary(w => w.Goal, w => w.Place, StringComparer.Ordinal); where["share"] = share?.Place ?? "";
+        foreach (string place in all) s.SupplyTarget(new("t-" + place, "slot", 900, 1));
+        s.SetupAutonomy(new([new("home", [.. places.Select(p => p.Place)], ["t-home"]) { Attributes = new() { ["order"] = 0 } }, .. places.Select(p => new Site(p.Place, ["home"], ["t-" + p.Place]))], Retention: 500));
+        int map = 0; foreach (var (place, ticks) in places) { s.ReviseHabitat(new(++map, "connect", "home", place, ticks)); s.ReviseHabitat(new(++map, "connect", place, "home", ticks)); }
+        s.BindActor(new("a", "a", "unit", Affiliations: ["north"])); s.AddNeed(new("a", "energy", 90)); s.AddNeed(new("a", "duty", duty)); s.EnrollActor(new("a", "home", 50));
+        void Offer() => Require(s.SetGroupPlan(new("north", 1, "home", [new("order", "order", 60) { Enough = 9 }]) { Importance = share!.Importance, Stay = 0 }) && s.OfferProject(new("north", "tidy", 1, ["order"]) { ActionId = "share", TargetId = "t-" + share.Place, Within = share.Within }), "Setup: work for the group.");
+        GoalState? Mine() => s.ReadAutonomy(new("a")).Actor!.Goals?.FirstOrDefault(g => g.Rule.ProjectId != null);
+        long batch = 0; var done = new SortedDictionary<string, long>(StringComparer.Ordinal); void To(long tick) { foreach (var e in s.AdvanceAutonomy(new(tick, 64, ++batch)).Events) if (tick > 3 && e.Kind == "completed" && e.SiteId == where[e.Step!.ActionId!]) done.TryAdd(e.Step!.ActionId!, e.Tick - actions[e.Step.ActionId!]); }
+        if (share is { From: 0 }) Offer(); To(0); To(2);
+        s.DefineSustainedActivity(new("nap", 1, "home", IntervalTicks: 10, MinDuration: 1, MaxDuration: 200, [new("energy", 1)], StopThreshold: 100, CheckInterval: 1, SafeInterruptInterval: 1, Importance: 30, SafeToInterruptBeforeMin: true));
+        s.ReportNeedDelta(new("slw-sleep", "tired", "a", "energy", -80, 2, "test", "test")); To(3);
+        string nap = s.SustainedActivityStatus(new("a")).Active.Single().OccurrenceId; s.ReportSustainedActivity(new("slw-sleep", "in", "a", nap, "nap", "entered", 3)); if (rested) s.ReportNeedDelta(new("slw-sleep", "rested", "a", "energy", 70, 3, "test", "test"));
+        foreach (var w in words) s.SetCommitment(new("a", w.Goal, "ops", 1, w.Goal, w.Start, w.End, Importance: w.Importance, TargetId: "t-" + w.Place, Period: w.Period)); long up = 0;
+        for (int t = 3; t <= until; t++)
+        {
+            if (t > 3) To(t);
+            if (up == 0 && (asks || s.SustainedActivityStatus(new("a")).Active.Single().PendingReleaseReason != null) && s.ReportSustainedActivity(new("slw-sleep", $"asleep-{t}", "a", nap, "nap", "occupied", t, Elapsed: t - 3, SafeInterrupt: true)).Decision != "continue")
+            {
+                up = t; s.ReportSustainedActivity(new("slw-sleep", "out", "a", nap, "nap", "released", t, Elapsed: t - 3)); To(t);
+            }
+            // What they hear in this tick, they know in the next one, whoever wakes them.
+            if (t == share?.From) Offer();
+            foreach (var w in words) if (t == w.Told && w.Place != "home") s.ReportDirection(new("a", w.Goal, 1, 1, t, 200, w.Place, "t-" + w.Place, "scout", w.Heard));
+            if (t == share?.Told) s.ReportDirection(new("a", Mine()!.Rule.GoalId, 1, 1, t, 200, share.Place, "t-" + share.Place, "scout", share.Heard));
+        }
+        return $"up at {up}" + string.Concat(done.Select(d => $", {d.Key} {d.Value}"));
     }
 
     private static void TheOtherCommitmentIsNamed(string directory)
@@ -1054,7 +1091,7 @@ internal static class SustainedLeadWakeContract
         TestBuildSustainedResumeMinImportanceAndStormReadOnlyPurity(directory);
         TheOtherCommitmentIsNamed(directory);
         WorkThatCanWait(directory);
-        WorkThatWouldCostThem(directory);
+        PromisesAndShares(directory);
         TestUncoveredNeedExplorationSuppressesLeadWake(directory);
         TestCrossActorFledFromAndHereNowIsolationOutsideThink(directory);
         TestEnteringStateAndDepartPastTickEdgeCases(directory);

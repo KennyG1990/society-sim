@@ -597,7 +597,8 @@ internal sealed partial class Behavior
             }
             if (goalState == null || goalState.Rule.Importance < ruleImportance) continue;
 
-            bool Keeps(Appointment a) => MayBegin(a, promised, known) && ahead().All(b =>
+            // Getting up isn't the same as beginning it. Once they're awake, they see whether they begin it or do something else first.
+            bool Keeps(Appointment a) => ahead().All(b =>
                 b.Rule.GoalId == d.GoalId || !ComesFirst(b, a, promised, known) ||
                 LeavesTimeFor(b, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
 
@@ -1418,13 +1419,20 @@ internal sealed partial class Behavior
             }
             if (goalState == null || goalState.Rule.Importance < ruleImportance) continue;
 
-            bool Keeps(Appointment a) => MayBegin(a, promised, known) && Later().All(b =>
-                b.Rule.GoalId == d.GoalId || !ComesFirst(b, a, promised, known) ||
+            // Whether a share for the group comes first is only clear once it's time to leave, so it never keeps them from looking.
+            bool Keeps(Appointment a) => Later().All(b =>
+                b.Rule.ProjectId != null || b.Rule.GoalId == d.GoalId || b.Value <= a.Value ||
                 LeavesTimeFor(b, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
 
             if (ReadLead(m, row, identity, actor, known, routes, out _, out _,
                 fits: hazardActive ? a => HazardAllows(a.Route, a.Value, hereHazardScore) && Keeps(a) : null) is not { } lead)
+            {
+                // It's too late for this time. Once that's over, they look when they have to leave for the next one.
+                var c = goalState.Rule;
+                long over = Math.Min(Window(c, tick) + (c.End - c.Start), GoalHorizonEnd(c)) - actions[c.ActionId].Duration + 1;
+                if (c.Period > 0 && over > tick && over < next) next = over;
                 continue;
+            }
 
             if (!hazardActive && !Keeps(lead)) continue;
             long depart = lead.Start - lead.Route.Distance;
