@@ -1,0 +1,146 @@
+{
+ "tests": [
+  "LookedInVainContract",
+  "WalkOverFoodContract"
+ ],
+ "mistakes": [
+  {
+   "name": "walks past a bite on the way to something they know",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "if (bite == null || hereHazardScore > 0 ||",
+   "new": "if (true || hereHazardScore > 0 ||"
+  },
+  {
+   "name": "a slow meal in passing",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " || now.First.Route.Distance < BiteShare * bite.First.Rule.Duration) return (all, now);",
+   "new": ") return (all, now);"
+  },
+  {
+   "name": "a bite for what the way is for",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " && !gives.Any(g => g.NeedId == e.NeedId && g.Delta > 0)))",
+   "new": "))"
+  },
+  {
+   "name": "a bite where it burns",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "bite == null || hereHazardScore > 0 || now == null",
+   "new": "bite == null || now == null"
+  },
+  {
+   "name": "walks past a bite while looking around",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " || bite * BiteShare <= r.Distance * ((mind.Lookout?.Vain ?? 0) + 1L)) return false;",
+   "new": ") return false;"
+  },
+  {
+   "name": "looking in vain makes no difference to the bite",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "<= r.Distance * ((mind.Lookout?.Vain ?? 0) + 1L)",
+   "new": "<= r.Distance"
+  },
+  {
+   "name": "bites again and again",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " && !NeverWorked(mind, option.Rule, option.Target) &&\n        !(mind.LastResult is { Kind: \"completed\", Step: { } did } last && last.Tick == tick && did.ActionId == option.Rule.ActionId);",
+   "new": " && !NeverWorked(mind, option.Rule, option.Target);"
+  },
+  {
+   "name": "bites into what never worked",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "HelpsAtZero(actor, option.Rule.Effects) && !NeverWorked(mind, option.Rule, option.Target) &&",
+   "new": "HelpsAtZero(actor, option.Rule.Effects) &&"
+  },
+  {
+   "name": "bites without need",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "option.Route.Distance == 0 && HelpsAtZero(actor, option.Rule.Effects) &&",
+   "new": "option.Route.Distance == 0 &&"
+  },
+  {
+   "name": "a drink gives fresh courage",
+   "file": "Hosting/Lookout.cs",
+   "old": "&& RemembersHelp(mind, l.NeedId)) ? looks.Vain : null",
+   "new": "&& RemembersHelp(mind, l.NeedId)) ? null : null"
+  },
+  {
+   "name": "no fresh courage at all",
+   "file": "Hosting/Lookout.cs",
+   "old": "Array.Exists(actor.Levels, l => Level(l, tick) == 0 &&",
+   "new": "!Array.Exists(actor.Levels, l => Level(l, tick) == 0 && false &&"
+  },
+  {
+   "name": "no courage although nobody knows help",
+   "file": "Hosting/Lookout.cs",
+   "old": " && RemembersHelp(mind, l.NeedId)) ? looks",
+   "new": ") ? looks"
+  },
+  {
+   "name": "lying down counts as still tired",
+   "file": "Hosting/Lookout.cs",
+   "old": " && gets?.Any(e => e.NeedId == l.NeedId && e.Delta > 0) != true",
+   "new": ""
+  },
+  {
+   "name": "remembers help that has never worked",
+   "file": "Hosting/Lookout.cs",
+   "old": " && r.Units <= t.Available && !NeverWorked(mind, r, t)",
+   "new": " && r.Units <= t.Available"
+  },
+  {
+   "name": "remembers help that's used up",
+   "file": "Hosting/Lookout.cs",
+   "old": " && r.Units <= t.Available && !NeverWorked",
+   "new": " && !NeverWorked"
+  },
+  {
+   "name": "giving up a way isn't in vain",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "vain: next.Step?.Purpose == \"seek\")",
+   "new": "vain: false)"
+  },
+  {
+   "name": "fleeing is in vain",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "vain: next.Step?.Purpose == \"seek\")",
+   "new": "vain: true)"
+  },
+  {
+   "name": "a long way ends up next door",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "Math.Max(r.Distance > way ? way + 1 : 1, r.Distance >> breaks)",
+   "new": "Math.Max(1, r.Distance >> breaks)"
+  },
+  {
+   "name": "near places never count as next door",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "Math.Max(r.Distance > way ? way + 1 : 1, r.Distance >> breaks)",
+   "new": "Math.Max(Math.Min(r.Distance, way + 1), r.Distance >> breaks)"
+  },
+  {
+   "name": "looks for what others may do",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "!HasRightTo(actor.ActorId, rule)",
+   "new": "agreements.Count == 0"
+  },
+  {
+   "name": "a right that has ended",
+   "file": "Hosting/LinkedAgreements.cs",
+   "old": " && Math.Min(r.End, AgreementEffectiveEnd(a)) > tick)",
+   "new": ")"
+  },
+  {
+   "name": "a meal as long as the way",
+   "file": "Hosting/Lookout.cs",
+   "old": "BiteShare = 3;",
+   "new": "BiteShare = 1;"
+  },
+  {
+   "name": "only tiny bites",
+   "file": "Hosting/Lookout.cs",
+   "old": "BiteShare = 3;",
+   "new": "BiteShare = 12;"
+  }
+ ]
+}
