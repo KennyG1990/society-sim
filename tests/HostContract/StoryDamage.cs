@@ -17,10 +17,10 @@ internal sealed class DamagedSavesAreRefused : StoryRule
     internal override void End(StoryGame game)
     {
         byte[] save = game.Save();
-        var values = new List<string>();
-        Values(SaveEdits.Text(save), "", values);
+        var values = new List<string[]>();
+        Values(SaveEdits.Text(save), [], values);
         // The world's name makes each story try other ones. A shorter story tries the same ones as before, as far as they are still there.
-        foreach (var (path, how) in values.SelectMany(v => Enumerable.Range(0, Ways).Select(w => (Path: v, How: w))).OrderBy(x => Order($"{manifest!.World}{x.Path}{x.How}")).Take(Tries))
+        foreach (var (path, how) in values.SelectMany(v => Enumerable.Range(0, Ways).Select(w => (Path: v, How: w))).OrderBy(x => Order($"{manifest!.World}/{string.Join('/', x.Path)}{x.How}")).Take(Tries))
         {
             string what = "";
             byte[] damaged = SaveEdits.Edited(save, whole => what = Damage(whole, path, how));
@@ -34,25 +34,24 @@ internal sealed class DamagedSavesAreRefused : StoryRule
             catch (Exception e) when (e.Message.EndsWith("Align clocks before activation.", StringComparison.Ordinal) || e.Message.StartsWith("Cannot enable sensors while", StringComparison.Ordinal) || e.Message.Contains("is unbound or lacks", StringComparison.Ordinal)) { }
             catch (Exception e)
             {
-                throw new BrokenRule(Name, $"it ends in {e.GetType().Name}", $"{path} {what}. {e.Message} {string.Join(" < ", (e.StackTrace ?? "").Split('\n').Take(3).Select(l => l.Trim()))}");
+                throw new BrokenRule(Name, $"it ends in {e.GetType().Name}", $"/{string.Join('/', path)} {what}. {e.Message} {string.Join(" < ", (e.StackTrace ?? "").Split('\n').Take(3).Select(l => l.Trim()))}");
             }
         }
     }
 
-    private static void Values(JsonNode? node, string path, List<string> into)
+    private static void Values(JsonNode? node, string[] path, List<string[]> into)
     {
         switch (node)
         {
-            case JsonObject o: foreach (var (key, value) in o) Values(value, $"{path}/{key}", into); break;
-            case JsonArray a: for (int i = 0; i < a.Count; i++) Values(a[i], $"{path}/{i}", into); break;
+            case JsonObject o: foreach (var (key, value) in o) Values(value, [.. path, key], into); break;
+            case JsonArray a: for (int i = 0; i < a.Count; i++) Values(a[i], [.. path, $"{i}"], into); break;
             default: into.Add(path); break;
         }
     }
 
     private const int Ways = 6;
-    private static string Damage(JsonObject whole, string path, int how)
+    private static string Damage(JsonObject whole, string[] steps, int how)
     {
-        string[] steps = path.Split('/')[1..];
         JsonNode at = whole;
         foreach (string step in steps[..^1]) at = at is JsonArray list ? list[int.Parse(step)]! : at[step]!;
         string last = steps[^1];

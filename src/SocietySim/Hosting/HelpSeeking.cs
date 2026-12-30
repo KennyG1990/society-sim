@@ -637,7 +637,7 @@ internal sealed partial class Behavior
                 d.Report.SiteId==m.Place && AccessDenied(d.Report))==true) continue;
             long finish=tick+o.Rule.Duration;
             if (finish>MaxTick || !Fits(g,tick,finish,identity)) continue;
-            if (o.Rule.Effects.Any(e=>e.Delta<0 &&
+            if (AsPromised(m,actor,o.Rule).Effects.Any(e=>e.Delta<0 &&
                 Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
             return true;
         }
