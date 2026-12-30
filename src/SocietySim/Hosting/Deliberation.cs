@@ -241,8 +241,11 @@ internal sealed partial class Behavior
         var trip=hereHazardScore>0 ? UnderWay(mind,available) : null;
         int cameFor=trip==null ? -1 : Array.FindIndex(options,o=>o.Target.TargetId==trip.First.Target.TargetId && o.Rule.ActionId==trip.First.Rule.ActionId);
         if (trip!=null && cameFor<0) options[cameFor=options.Length-1]=trip.First;
+        string? wanted=hint==null ? goal.Suggestion : hint.ActionId;
+        int suggested=options.TakeWhile(o=>o.Rule.ActionId==wanted).Count();
         // They think of one step first, then of two, and so on. Otherwise someone who can't get through everything only ever thinks of what begins
         // with the first one: have a nap and then work, and after the nap the same again. Working right away comes later, so they never get to it (#749).
+        // What somebody suggested to them comes in between: after the single steps they go through everything that begins with that, and then through the rest.
         // Number each node in preorder. Skip entire tried subtrees without materializing them.
         // Only a prefix of at most depth-1 edges needs to be revalidated on a later turn.
         var spans=new int[goal.Depth];
@@ -258,7 +261,7 @@ internal sealed partial class Behavior
             options=options.Select(o=>new { o.Target.TargetId,o.Rule.ActionId,o.Rule.Version,o.Target.Available,o.Route.Distance }) }) : null;
         int round=spans.Sum()*options.Length, nodes=rounds*round;
         int resume=projects && mind.Search?.Frontier==frontier && mind.Search?.Cursor is int pos && pos>0 && pos<nodes ? pos : 0;
-        int cursor=0,rechecked=0,steps=0;
+        int cursor=0,rechecked=0,steps=0,from=0,to=options.Length;
         string? selected=null;
         var used=new Dictionary<string,int>(StringComparer.Ordinal);
         var ways=new Dictionary<string,Dictionary<string,Route>>(StringComparer.Ordinal);
@@ -340,10 +343,10 @@ internal sealed partial class Behavior
             if (!ways.TryGetValue(place,out var paths))
                 ways[place]=paths=(Journey(identity.ActorId)==null ? Routes(place,known,identity.ActorId) :
                     WeightedRoutes(place,known,null,identity.ActorId,careful:true)).ToDictionary(x=>x.Place);
-            int start=cursor,span=spans[goal.Depth-steps+depth];
-            for (int index=0;index<options.Length;index++)
+            int start=cursor,span=spans[goal.Depth-steps+depth],begin=depth==0 ? from : 0,end=depth==0 ? to : options.Length;
+            for (int index=begin;index<end;index++)
             {
-                int atNode=start+index*span;
+                int atNode=start+(index-begin)*span;
                 if (atNode+span<=resume) { cursor=atNode+span; continue; }
                 if (Enough()) { cursor=atNode; return; }
                 var o=options[index];
@@ -385,13 +388,21 @@ internal sealed partial class Behavior
         }
         void Think()
         {
-            for (steps=1;steps<=goal.Depth && !Enough();steps++) Explore(actor.Levels,now,tick,here,0,0,null,null);
+            void Go(int first,int until,int shortest,int longest)
+            {
+                (from,to)=(first,until);
+                for (steps=shortest;steps<=longest && !Enough();steps++) Explore(actor.Levels,now,tick,here,0,0,null,null);
+            }
+            Go(0,options.Length,1,1);
+            Go(0,suggested,2,goal.Depth);
+            Go(suggested,options.Length,2,goal.Depth);
         }
         Think();
         if (rounds>1 && best==null && !Enough()) Think();
-        // At every stop they start thinking again. In danger there's no time for that: until they get back to what they set off for, it's worth
+        // At every stop they start thinking again. In danger there's no time for that: until they've thought about everything that begins with what they set off for, it's worth
         // what it was worth when they left. So they don't turn back for something smaller that they happen to think of first (#458).
-        if (trip!=null && cursor<round-(options.Length-1-cameFor)*spans[0])
+        int after=cameFor<suggested ? (suggested-1-cameFor)*spans[0]+(options.Length-suggested)*spans[..^1].Sum() : (options.Length-1-cameFor)*spans[0];
+        if (trip!=null && cursor<round-after)
         {
             foreach (var way in Ways(trip.First.Route,mind.Place,known,identity.ActorId,true))
             {
