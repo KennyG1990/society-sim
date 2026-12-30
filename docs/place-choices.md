@@ -52,9 +52,9 @@ One can see the road from the hill. The forge keeps the house next door awake. S
 
 Check `placeRelationVersion: 1` on `behavior`. The name is yours, and the engine doesn't know what it means. The value goes from 1 to 1,000, and 0 takes the relation away. It goes from `siteId` to `other`, and the other way round is another one. Your game works out what can be seen or heard from where, and reports what changes, for example when somebody builds a wall. In `setupAutonomy`, a site can have `relations`, each with `relation`, `other` and `value`. Name each of them once, at the site it goes out from. A site can have 128, and both ends count.
 
-**Who knows it:** whoever has been at one of the two places, as it was then. If somebody has been at both, the later visit counts. Where they are, they see changes at once. If a border keeps them from going from here to there, they don't learn that anything is there. `knownRelations` says what somebody knows about up to 64 sites, and from which tick that is.
+**Who knows it:** whoever has been at one of the two places, as it was then. If somebody has been at both, the later visit counts. Where they are, they see changes at once. If a border keeps them from going from here to there, they don't learn that anything is there. What they already knew, they still know, as they last saw it. `knownRelations` says what somebody knows about up to 64 sites, and from which tick that is.
 
-Two places without a relation count as 0 for whoever has been at one of them. So report only what matters. When a site is retired, everything that relates to it goes as well. Whoever hasn't been back still remembers it.
+Two places without a relation count as 0 for whoever has been at one of them. So report only what matters. People remember the relations of each place they've been to, so that also keeps the save small. When a site is retired, everything that relates to it goes as well. Whoever hasn't been back still remembers it.
 
 An option can have `relations` too. With `"incoming":true`, one goes from the other place to the option:
 
@@ -85,7 +85,7 @@ Two things can change a weight for one person:
 **Relations** name one with `relation`. Each needs `points` for one unit, or a `min` or `max` from 0 to 1,000 that the place has to keep to. `leanings` work as they do for an attribute. With `"incoming":true` it's the one that comes from the other place, such as the noise that arrives here. Which other places count can be narrowed down to one of these:
 
 - `siteId`: only this place.
-- `kind`: only places of this kind. The person has to know what kind of place it is, so they have to have been there.
+- `kind`: only places of this kind. They know the kind of a site if they've been there and still remember it. Another option in the same question has the `kinds` that you give it, unless they remember a site with the same ID. A place whose kind they don't know doesn't count, even if they know how it relates to this one.
 - `peers`: only the homes of people they like, as far as they know where that is.
 
 Of all those places, the one with the highest value counts. So somebody who wants to sleep looks for a place without a loud workshop, and somebody who keeps watch for one from which the road can be seen:
@@ -142,7 +142,7 @@ People think of near places first. With `chance`, everybody gets a slightly diff
 | `choice`, `score` | Left out if there's no place. Then `blocker` says why: `unknown` (they know none) or `limits` (none fits). |
 | `known`, `allowed`, `looked` | How many places the person knows and can reach, how many are within the limits, and how many they compared. |
 | `mark` | What this person asked of a place. Only with `enough`. |
-| `reasons` | Up to three things that speak most for the choice, compared with the average of the places they looked at. If they looked at only one, it's what speaks most for that place itself. That somebody they don't like lives elsewhere can be one. Chance is never one. A relation is `relationTo` or `relationFrom`, and `other` says with which place. |
+| `reasons` | Up to three things that speak most for the choice, compared with the average of the places they looked at. If they looked at only one, it's what speaks most for that place itself. That somebody they don't like lives elsewhere can be one. Chance is never one. A relation is `relationTo` or `relationFrom`. `other` says with which place, unless what speaks for the choice is that it has no such relation. If several places count, it's the one that adds most. |
 | `places` | With `"explain":true`, every place that they looked at with all its parts. |
 
 If two places score the same, the lower ID wins.

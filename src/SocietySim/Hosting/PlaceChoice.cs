@@ -358,11 +358,11 @@ internal sealed partial class Behavior
         ? m.Sightings.Where(s => s.SiteId == m.Place || tick - s.Tick < World.Retention) : Look(m).Sightings;
 
     // Only what the actor sees and remembers. A place that nobody showed them doesn't exist for them.
-    private IEnumerable<Candidate> KnownPlaces(Mind m, Dictionary<string, Sighting> known, string[]? only, bool relate, Social? society)
+    private IEnumerable<Candidate> KnownPlaces(Mind m, Sighting[] visits, Dictionary<string, Sighting> known, string[]? only, bool relate, Social? society)
     {
         string who = m.Profile.ActorId;
         var asked = only?.ToHashSet(StringComparer.Ordinal);
-        var related = relate ? Related(known).ToLookup(r => r.Site, r => r.Relation, StringComparer.Ordinal) : null;
+        var related = relate ? Related(visits).ToLookup(r => r.Site, r => r.Relation, StringComparer.Ordinal) : null;
         var homes = (society?.KnownPeers(who) ?? []).Select(p => (Peer: p, Site: HomeFor(who, p))).Where(p => p.Site != null)
             .ToLookup(p => p.Site!, p => p.Peer, StringComparer.Ordinal);
         foreach (var route in Routes(m.Place, known, who))
@@ -392,13 +392,13 @@ internal sealed partial class Behavior
             long percent = Percent(w.Leanings);
             Add("attribute", w.Attribute, (Int128)w.Points * value * percent / 100_00 * FamilyPreferenceBps(who, w.Family, tick) / 10_000);
         }
-        // A rubric can ask about the same relation more than once. It's one reason, and the place that counts most stands for it.
+        // A rubric can ask about the same relation more than once. It's one reason, and the place that adds most to it stands for it.
         foreach (var same in (r.Relations ?? []).Where(a => a.Points != null).GroupBy(a => (a.Relation, a.Incoming)))
         {
             var each = same.Select(a => (Most: Highest(a, c, around), a)).Select(m => (m.Most.Other, Points: (Int128)m.a.Points!.Value * m.Most.Value * Percent(m.a.Leanings) / 100_00)).Where(m => m.Points != 0).ToArray();
             Int128 sum = 0;
             foreach (var m in each) sum += m.Points;
-            if (sum != 0) parts.Add(new(same.Key.Incoming == true ? "relationFrom" : "relationTo", same.Key.Relation, (long)sum) { Other = each.MaxBy(m => Int128.Abs(m.Points)).Other });
+            if (sum != 0) parts.Add(new(same.Key.Incoming == true ? "relationFrom" : "relationTo", same.Key.Relation, (long)sum) { Other = each.Where(m => m.Points > 0 == sum > 0).MaxBy(m => Int128.Abs(m.Points)).Other });
         }
         Add("distance", "ticks", (Int128)(r.Distance ?? 0) * c.Ticks);
         if (r.Peers is int close && society != null)
@@ -433,7 +433,8 @@ internal sealed partial class Behavior
         // Only a rubric that asks about relations needs to know what's around.
         bool relate = rubric.Relations != null;
         var self = minds.GetValueOrDefault(who);
-        var seen = relate || query.Options == null ? self == null ? [] : Seen(self).ToDictionary(s => s.SiteId, StringComparer.Ordinal) : [];
+        Sighting[] visits = self != null && (relate || query.Options == null) ? [.. Seen(self)] : [];
+        var seen = visits.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
         if (query.Options is { } options)
         {
             Require(options.Length <= MaxOptions, $"Up to {MaxOptions} options are allowed.");
@@ -444,7 +445,7 @@ internal sealed partial class Behavior
         {
             var mind = self ?? throw new ArgumentException("Only an enrolled actor knows sites. Name the options.");
             // An empty list leaves nothing to choose from. Only a missing one stands for every known site.
-            known = query.SiteIds is { Length: 0 } ? [] : [.. KnownPlaces(mind, seen, Names(query.SiteIds, MaxSites, "sites"), relate, society)];
+            known = query.SiteIds is { Length: 0 } ? [] : [.. KnownPlaces(mind, visits, seen, Names(query.SiteIds, MaxSites, "sites"), relate, society)];
         }
         var kinds = query.Options == null ? null : known.ToDictionary(k => k.Id, k => k.Kinds, StringComparer.Ordinal);
         var around = new Surroundings(id => seen.TryGetValue(id, out var there) ? there.Tags : kinds?.GetValueOrDefault(id), rubric.Relations?.Any(r => r.Peers == true) == true && society != null
