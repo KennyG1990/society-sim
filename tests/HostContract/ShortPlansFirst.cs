@@ -142,6 +142,7 @@ internal static class ShortPlansFirstContract
     }
 
     // An older engine went through the plans in another order. In a save from there she's at place 1,365 of 5,460. That's another plan now, so she starts again.
+    // `There` is what that engine wrote for exactly this world. If a search ever stores something else, make a new one, or this passes for the wrong reason.
     private static void FromAnOlderEngine(string directory)
     {
         const string There = "5ac5aff226cfe4ac672749004dfb8ca4f746ba1e8e52ea2ea709c11875106995"; const int Place = 1_365;
