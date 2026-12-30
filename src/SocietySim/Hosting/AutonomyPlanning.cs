@@ -114,6 +114,7 @@ internal sealed partial class Behavior
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
                     if (IsSuppressed(mind, rule.ActionId, rule.Version, target.TargetId)) continue;
                     if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
+                    rule = AsTheySeeIt(mind, actor, rule, tick);
                     if (!includeGoals && liveRight==null && mind.Goals != null)
                     {
                         int effDist = danger && HelpsAtZero(actor, rule.Effects)

@@ -233,6 +233,7 @@ internal sealed partial class Behavior
                 directory, memory, miss, matchedGoalFam,
                 recordAvoid: receipt?.Disposition == null,
                 recordFamilyOutcome: !transientRejection && !deferred);
+            if (success && result == 0) mind = FindOut(mind, rule, actor.Levels, actors[id].Levels);
             if (intent.Offset!=null) mind=mind with { Progress=Transition(id,mind.Progress!,success?"finished":"paused") };
             if (success && result==0)
             {

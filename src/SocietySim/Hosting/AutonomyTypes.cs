@@ -17,6 +17,8 @@ public sealed record Habitat(Site[] Sites, TrialLaw[]? Trials = null, string Exe
 public sealed record Enrollment(string ActorId, string Home, int Threshold = 75, int Importance = 0, bool Share = true)
 {
     public DiscretionaryPolicy? Discretionary { get; init; }
+    /// <summary>True if they only know what they can do, and find out by themselves what it does for them.</summary>
+    public bool? Learns { get; init; }
 }
 public sealed record Passage(string From, string To, bool Open, long Revision);
 public sealed record AdvanceRequest(long Until, int Budget, long Batch, string? ContextId = null)
@@ -162,6 +164,8 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public StayExperience[]? Stays { get; init; }
     /// <summary>What they're looking for because they know of nothing that helps, and where they've been since.</summary>
     public Lookout? Lookout { get; init; }
+    /// <summary>What they've found out about what things do for them.</summary>
+    public FoundOut[]? Findings { get; init; }
     /// <summary>Where they waited to go on with their order, while they're away from there.</summary>
     public WaitingPlace? WaitsAt { get; init; }
     /// <summary>Where they had looked for shelter before they did something else. The storm still goes on.</summary>

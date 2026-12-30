@@ -2,7 +2,13 @@ namespace SocietySim.Hosting;
 
 // Only data crosses the adapter boundary. Names have no implicit semantics.
 public sealed record NeedRule(string NeedId, int Capacity, int Decay, int Weight = 1);
-public sealed record ResourceRule(string ResourceId, int Capacity);
+public sealed record ResourceRule(string ResourceId, int Capacity)
+{
+    /// <summary>What it looks like, such as red or round. Whoever has to find out what's good for them goes by that.</summary>
+    public string[]? Looks { get; init; }
+    public bool Equals(ResourceRule? other) => other != null && ResourceId == other.ResourceId && Capacity == other.Capacity && (Looks ?? []).SequenceEqual(other.Looks ?? []);
+    public override int GetHashCode() => HashCode.Combine(ResourceId, Capacity, Looks?.Length);
+}
 public sealed record NeedEffect(string NeedId, int Delta);
 public sealed record ActionRule(string ActionId, int Version, string ResourceId, int Units, int Duration,
     NeedEffect[] Effects, string? RequiredTag = null, int Cost = 0, int RetryDelay = 0)
@@ -109,7 +115,7 @@ internal sealed partial class Behavior
         if (rule.RequiredTag != null) ModuleCatalog.CheckId(rule.RequiredTag, "requiredTag");
         if (rule.Family != null) ModuleCatalog.CheckId(rule.Family, "family");
         Require(rule.Version > 0 && rule.Duration is > 0 and <= MaxCost && rule.Cost is >= 0 and <= MaxCost && rule.RetryDelay is >= 0 and <= MaxCost
-            && rule.Units is > 0 and <= 1000000 && rule.Effects is { Length: > 0 and <= 8 }, "Invalid action bounds.");
+            && rule.Units is > 0 and <= 1000000 && rule.Effects is { Length: <= 8 }, "Invalid action bounds.");
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var effect in rule.Effects)
         {
@@ -117,7 +123,6 @@ internal sealed partial class Behavior
             ModuleCatalog.CheckId(effect.NeedId, "needId");
             Require(seen.Add(effect.NeedId) && effect.Delta is >= -MaxLevel and <= MaxLevel and not 0, "Invalid or duplicate effect.");
         }
-        Require(rule.Effects.Any(e => e.Delta > 0), "An action needs a positive effect.");
         Require(rule.Divisible!=true || rule.Duration>1 && rule.Units%rule.Duration==0 &&
             rule.Effects.All(e=>e.Delta%rule.Duration==0),"Divisible work needs whole units and effects per tick.");
         rule = rule with
