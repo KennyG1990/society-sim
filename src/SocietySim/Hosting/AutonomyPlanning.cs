@@ -1075,8 +1075,9 @@ internal sealed partial class Behavior
                 : (plan!.First.Route, plan.First.Rule.Duration, plan.FollowUp is { } next ? plan.First.Rule.Effects.Concat(AsTheySeeIt(mind, actor, actions[next]).Effects) : plan.First.Rule.Effects);
             // The longer they've been looking in vain, the longer it may take.
             long most = way.Distance * (exploreOverrideRoute != null ? (mind.Lookout?.Vain ?? 0) + 1L : 1L) / BiteShare;
-            if (most > 0 && Search(mind, actor, Options(mind, identity, known, routes.FindAll(r => r.Distance == 0), includeRights: agreements.Count > 0)
-                .Where(o => (CameFor(mind) is { } aim ? o.Rule.ActionId == aim : o.Rule.Duration <= most) && IsBite(mind, actor, o, goingFor)), known) is { } bite &&
+            string? aim = CameFor(mind);
+            if ((most > 0 || aim != null) && Search(mind, actor, Options(mind, identity, known, routes.FindAll(r => r.Distance == 0), includeRights: agreements.Count > 0)
+                .Where(o => (aim != null ? o.Rule.ActionId == aim : o.Rule.Duration <= most) && IsBite(mind, actor, o, goingFor)), known) is { } bite &&
                 // It doesn't make them late for what they've promised, and the bed is still free when they get there.
                 (bestSus == null || tick + bite.First.Rule.Duration + way.Distance + stay <= bestSus.WindowEnd) &&
                 Later().All(a => a.Value <= bite.Value || !LeavesTimeFor(a, way, known, bite.Value, stay) || LeavesTimeFor(a, way.Place, tick + bite.First.Rule.Duration + way.Distance, known, bite.Value, stay)))
