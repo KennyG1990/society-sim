@@ -73,7 +73,7 @@ internal sealed partial class Behavior
         // If they were stopped on the way, that's as if they had turned back.
         if (looks.Toward == mind.Place) looks = looks with { Toward = null, Way = null, Vain = Math.Min(MaxVain, (looks.Vain ?? 0) + 1), Again = Array.Exists(looks.Places, p => p.SiteId == mind.Place && p.Found == true) ? true : null };
         else if (mind.LastResult?.Kind != "arrived") looks = TurnBack(looks);
-        if (mind.LastResult is { Kind: "completed" } did && did.Tick == tick) looks = Afresh(looks, mind, actor);
+        if (mind.LastResult is { Kind: "completed" } did && did.Tick == tick) looks = Afresh(looks);
         // As long as they stay, they've still found it.
         bool stayed = looks.Places[^1] is { Found: true } last && last.SiteId == mind.Place;
         return Put(looks with { Needs = [.. left] }, new(mind.Place, tick) { Found = found || stayed ? true : null });
@@ -96,18 +96,7 @@ internal sealed partial class Behavior
     private static long Expected(Lookout? looks, long worth) => looks?.Vain is int vain ? worth * 2 / (vain + 2) : worth;
 
     // They've done something else in the meantime, so they look with fresh courage. And they dare to go further than last time. Otherwise they'd turn back in front of the same long road each time.
-    // But as long as they've nothing left of something else and remember where there's help, a drink in between is no reason to put that off even longer (#650).
-    private Lookout Afresh(Lookout looks, Mind mind, Participant actor, NeedEffect[]? gets = null) => looks with
-    {
-        Vain = Array.Exists(actor.Levels, l => Level(l, tick) == 0 && gets?.Any(e => e.NeedId == l.NeedId && e.Delta > 0) != true && RemembersHelp(mind, actor, l.NeedId)) ? looks.Vain : null,
-        Breaks = Math.Min(MaxBreaks, (looks.Breaks ?? 0) + 1)
-    };
-
-    private bool RemembersHelp(Mind mind, Participant actor, string need)
-    {
-        var helps = actions.Values.Where(r => r.Discretionary != true && r.AgreementOnly != true && AsTheySeeIt(mind, actor, r).Effects.Any(e => e.NeedId == need && e.Delta > 0)).ToArray();
-        return Array.Exists(mind.Sightings, s => Array.Exists(s.Targets, t => Array.Exists(helps, r => r.ResourceId == t.ResourceId && r.Units <= t.Available && !NeverWorked(mind, r, t))));
-    }
+    private static Lookout Afresh(Lookout looks) => looks with { Vain = null, Breaks = Math.Min(MaxBreaks, (looks.Breaks ?? 0) + 1) };
 
     // They look for this need, or go on with it.
     private Lookout LookFor(Mind mind, Participant actor, string need, Route route)
@@ -119,9 +108,8 @@ internal sealed partial class Behavior
     }
 
     // Something else is more important, or they can't go on. They'd never look anywhere else if they always tried the same place again. They still know where they've found something, and whose turn it is.
-    // If they go for something they know instead, the way so far was in vain as well.
-    private Lookout TurnBack(Lookout looks, bool vain = false) => looks.Toward is not { } place ? looks
-        : Put(looks with { Toward = null, Way = null, Vain = vain ? Math.Min(MaxVain, (looks.Vain ?? 0) + 1) : looks.Vain }, new(place, tick) { From = looks.Way, Found = Array.Find(looks.Places, p => p.SiteId == place)?.Found });
+    private Lookout TurnBack(Lookout looks) => looks.Toward is not { } place ? looks
+        : Put(looks with { Toward = null, Way = null }, new(place, tick) { From = looks.Way, Found = Array.Find(looks.Places, p => p.SiteId == place)?.Found });
 
     // Where they were before they started looking no longer matters.
     private static Lookout Put(Lookout looks, SeenPlace place)

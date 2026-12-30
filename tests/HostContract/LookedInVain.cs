@@ -31,7 +31,9 @@ internal static class LookedInVainContract
         Crumbs();
         NobodysAgreement();
         OneBiteOnTheWay();
-        FreshCourage();
+        ToTheMeal();
+        TheFarWell();
+        OnTimeAllTheSame();
         Tireless(Path.Combine(directory, "tireless.sim"));
         BrokenSaves(Path.Combine(directory, "broken.sim"));
         Console.WriteLine("PASS: #608 whoever looks in vain takes what's right here first, and goes on looking afterwards");
@@ -374,41 +376,70 @@ internal static class LookedInVainContract
         }
     }
 
-    // What they've just begun to do something about is no reason to stay disheartened, and neither is help that's used up.
-    private static void FreshCourage()
+    // Places in a row, one tick apart. All needs fall by one a tick, unless it says otherwise.
+    private static EngineSession Row(int places, int retention, (string Need, int Level, int Falls, int Weight)[] needs, params (string Does, string For, int At, int Takes, int Gives)[] things)
     {
-        // They're looking for water in vain. The only well they know has too little left for a drink. So a meal does them good.
-        using (var town = new Town(60, 6, "star", 1, 1_000, well: 1, dry: true, water: 0))
+        var game = EngineSession.Connect(World()); foreach (var (need, _, falls, weight) in needs) game.DefineNeed(new(need, 100, falls, weight));
+        foreach (var (does, what, _, takes, gives) in things) { game.DefineResource(new(does, 1_000_000)); game.DefineAction(new(does, 1, does, 1, takes, [new(what, gives)])); game.SupplyTarget(new(does, does, 900_000, 1)); }
+        game.SetupAutonomy(new([.. Enumerable.Range(0, places).Select(i => new Site("p" + i, [.. new[] { i - 1, i + 1 }.Where(n => n >= 0 && n < places).Select(n => "p" + n)], [.. things.Where(t => t.At == i).Select(t => t.Does)]))], Retention: retention));
+        game.BindActor(new(Who, Who, "person")); foreach (var (need, level, _, _) in needs) game.AddNeed(new(Who, need, level));
+        return game;
+    }
+
+    private static List<LifeEvent> Play(EngineSession game, long until)
+    {
+        var log = new List<LifeEvent>(); while (game.ReadAutonomy(new()) is var now && now.Tick < until) log.AddRange(game.AdvanceAutonomy(new(now.Tick + 1, 256, now.Batch + 1)).Events);
+        return log;
+    }
+
+    private static int Did(IEnumerable<LifeEvent> log, string what) => log.Count(e => e.Kind == "completed" && e.Step!.ActionId == what);
+
+    // A toy lies on the way from the well to the meal. If they stopped for it, they'd forget where they were going, and turn back when they get thirsty.
+    private static void ToTheMeal()
+    {
+        using var game = Row(13, 1_000, [("food", 40, 1, 1), ("water", 100, 4, 3), ("fun", 0, 1, 1)], ("eat", "food", 10, 1, 20), ("play", "fun", 7, 1, 5), ("drink", "water", 0, 1, 100)); game.EnrollActor(new(Who, "p10")); var log = Play(game, 1_000);
+        Require(Did(log, "eat") > 40 && Did(log, "drink") > 40, $"{Did(log, "eat")} meals, {Did(log, "drink")} drinks, {Did(log, "play")} times played.");
+    }
+
+    // At home they never get enough of two things, and the well is far away. They always find it again, however often they've been called back.
+    private static void TheFarWell()
+    {
+        using var game = Row(8, 10, [("food", 50, 1, 1), ("wash", 50, 1, 1), ("water", 0, 1, 1)], ("eat", "food", 0, 3, 3), ("wash", "wash", 0, 3, 3), ("drink", "water", 7, 1, 100)); game.EnrollActor(new(Who, "p0")); var log = Play(game, 3_000); Require(Did(log, "drink") > 60, $"{Did(log, "drink")} drinks.");
+    }
+
+    // There are crumbs right here, the well is six away, and work begins at home soon. If a crumb would make them late for work, they leave it.
+    private static void OnTimeAllTheSame()
+    {
+        int bites = 0;
+        for (int starts = 13; starts < 20; starts++)
         {
-            int most = 0, meals = 0; for (int i = 0; i < 300; i++) { int done = town.Log.Count; most = Math.Max(most, town.Ann.Lookout?.Vain ?? 0); town.To(town.Now + 1); if (!town.Log.Skip(done).Any(e => e is { Kind: "completed", Step.ActionId: "eat" })) continue; meals++; Require(town.Ann.Lookout?.Vain == null, $"Tick {town.Now}: they've eaten, and still {town.Ann.Lookout?.Vain} in vain."); }
-            Require(most > 2 && meals > 2, $"Setup: {most} in vain, {meals} meals.");
+            using var game = Row(7, 1_000, [("food", 100, 1, 1), ("water", 100, 1, 1), ("pay", 100, 0, 1)], ("eat", "food", 0, 1, 5), ("drink", "water", 6, 1, 100), ("work", "pay", 0, 1, 1), ("look", "pay", 6, 1, 1)); game.EnrollActor(new(Who, "p0", 50));
+            game.SetCommitment(new(Who, "go", "guild", 1, "look", 0, 40, 90, "look")); game.ReportDirection(new(Who, "go", 1, 1, 0, 40, "p6", "look", "town", "reported")); Play(game, 45); Require(game.ReadAutonomy(new(Who)).Actor is { Place: "p0", Sightings: var seen } && seen.Any(s => s.SiteId == "p6"), "Setup: at home, and they know the well.");
+            foreach (var (need, level) in new[] { ("food", 0), ("water", 6) }) game.ReportNeedDelta(new("town", need, Who, need, level - game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == need).Level, 45, "test", "test")); game.SetCommitment(new(Who, "job", "guild", 1, "work", 45 + starts, 46 + starts, 100, "work"));
+            var log = Play(game, 100); Require(Did(log, "work") == 1, $"Work begins in {starts}: {string.Join(" ", log.Where(e => e.Kind is "arrived" or "completed").Take(20).Select(e => $"{e.Tick}{e.SiteId}{e.Step?.ActionId}"))}"); bites += log.TakeWhile(e => e.Kind != "arrived").Any(e => e.Kind == "completed") ? 1 : 0;
         }
-        // They're so tired that they can't go on, and go to bed. They could have had a nap as well.
-        using (var town = new Town(60, 6, "star", 1, 1_000, bed: true, water: 0, food: 100))
-        {
-            town.Game.DefineAction(new("nap", 1, "bread", 1, 1, [new("rest", 1)])); while (town.Now < 100 && !(town.Ann.Lookout?.Vain > 1 && town.Ann.Place == "p0")) town.To(town.Now + 1); int vain = town.Ann.Lookout?.Vain ?? 0;
-            town.Game.ReportNeedDelta(new("town", "worn-out", Who, "rest", -100, town.Now, "test", "test")); while (town.Now < 120 && !town.Sleeps) town.To(town.Now + 1);
-            Require(vain > 1 && town.Sleeps && town.Ann.Lookout is { Vain: null }, $"{vain} in vain before, {town.Ann.Lookout?.Vain} once they're in bed: {town.Sleeps}, tick {town.Now}.");
-        }
+        Require(bites is > 2 and < 7, $"{bites} of 7 have a bite first.");
     }
 
     // Only members get in. Whoever is one looks for a seat, and nobody else does (#778).
     private static void NobodysAgreement()
     {
-        foreach (var (member, until) in new[] { ("ben", 90), (Who, 90), (Who, 9), ("", 0) })
+        foreach (var (member, until) in new[] { ("ben", 90), (Who, 90), (Who, 9), (Who, 91), ("", 0) })
         {
+            // Until 91 they may sit there once, and they've already done that.
             using var game = EngineSession.Connect(new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])); game.DefineNeed(new("company", 100, 0)); game.DefineResource(new("seat", 1_000)); game.DefineAction(new("sit", 1, "seat", 1, 1, [new("company", 90)]) { AgreementOnly = true }); game.SupplyTarget(new("club", "seat", 900, 1)); game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 2)])); game.SupplyTarget(new("bread", "bread", 900, 1));
             game.SetupAutonomy(new([new("home", ["lane"], ["bread", "club"]), new("lane", ["home", "yard"], []), new("yard", ["lane"], [])], Retention: 5)); foreach (string who in new[] { Who, "ben", "board" }) { game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "company", who == "board" ? 100 : 0)); game.AddNeed(new(who, "food", 5)); game.EnrollActor(new(who, "home")); }
             int map = 0; foreach (var (from, to) in new[] { ("home", "lane"), ("lane", "yard") }) { game.ReviseHabitat(new(++map, "connect", from, to, 5)); game.ReviseHabitat(new(++map, "connect", to, from, 5)); }
             if (member != "")
             {
-                Require(game.ReportEntitlement(new("town", "card", "guild", 1, 0, 100, true, TargetId: "club")) && game.SubmitOffer(new("p", 1, member, "board", "guild", 5, [new OfferTerm("member") { Rights = [new LinkedRight("in", "card", 0, until, ActionId: "sit", Version: 1, TargetId: "club")], ValidUntil = until }])), "Setup: an offer.");
+                Require(game.ReportEntitlement(new("town", "card", "guild", 1, 0, 100, true, TargetId: "club")) && game.SubmitOffer(new("p", 1, member, "board", "guild", 5, [new OfferTerm("member") { Rights = [new LinkedRight("in", "card", 0, until, ActionId: "sit", Version: 1, TargetId: "club", MaxUses: until == 91 ? 1 : null)], ValidUntil = until }])), "Setup: an offer.");
                 var answer = game.ConsiderOffer(new("p", 1, member, "guild")); Require(game.AuthorizeOffer(new("p", 1, member, "guild", "member", answer.Token!, true)), $"Setup: {answer.Decision}.");
             }
             // The club closes. Whoever has a right to a seat looks for another one, and forgets again and again where they've been.
+            int start = 0; if (until == 91) { while (start < 5) { start++; game.AdvanceAutonomy(new(start, 512, start)); } Require(game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == "company").Level == 90, "Setup: they've had their seat."); game.ReportNeedDelta(new("town", "alone", Who, "company", -90, start, "test", "test")); }
             game.ReviseHabitat(new(++map, "detach", "home", "club"));
-            var log = new List<LifeEvent>(); for (int t = 1; t <= 60; t++) log.AddRange(game.AdvanceAutonomy(new(t, 512, t)).Events.Where(e => e.ActorId == Who)); string went = string.Join(" ", log.Where(e => e.Kind is "arrived" or "completed").Select(e => $"{e.Kind[0]}{e.SiteId}@{e.Tick}"));
-            Require((member, until) switch { (Who, 90) => log.Count(e => e.Kind == "arrived") > 7, (Who, _) => log.Count(e => e.Kind == "arrived") <= 4, _ => log.All(e => e.Kind != "arrived") }, $"{(member == "" ? "Nobody" : member)} is a member until {until}: {went}");
+            var log = new List<LifeEvent>(); for (int t = start + 1; t <= 60; t++) log.AddRange(game.AdvanceAutonomy(new(t, 512, t)).Events.Where(e => e.ActorId == Who)); string went = string.Join(" ", log.Where(e => e.Kind is "arrived" or "completed").Select(e => $"{e.Kind[0]}{e.SiteId}@{e.Tick}"));
+            Require((member, until) switch { (Who, 90) => log.Count(e => e.Kind == "arrived") > 7, (Who, 9) => log.Count(e => e.Kind == "arrived") <= 4, _ => log.All(e => e.Kind != "arrived") }, $"{(member == "" ? "Nobody" : member)} is a member until {until}: {went}");
         }
     }
 

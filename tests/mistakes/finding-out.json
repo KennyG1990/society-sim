@@ -201,12 +201,6 @@
    "file": "Hosting/AutonomyPlanning.cs",
    "old": "Concat(AsTheySeeIt(mind, actor, actions[next]).Effects)",
    "new": "Concat(actions[next].Effects)"
-  },
-  {
-   "name": "whether there's help is known",
-   "file": "Hosting/Lookout.cs",
-   "old": "AsTheySeeIt(mind, actor, r).Effects.Any(",
-   "new": "r.Effects.Any("
   }
  ]
 }
