@@ -31,6 +31,11 @@ if (args is ["stories"])
     RandomStoriesContract.Check(Path.GetTempPath());
     return;
 }
+if (args is ["villages"])
+{
+    PlacePlansContract.Show();
+    return;
+}
 
 var directory = Directory.CreateTempSubdirectory();
 try

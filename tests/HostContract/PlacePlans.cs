@@ -26,7 +26,8 @@ internal static class PlacePlansContract
         internal static string Name(int s) => $"{s % Side}-{s / Side}";
         internal static int Index(string name) => int.Parse(name.Split('-')[0]) + Side * int.Parse(name.Split('-')[1]);
 
-        internal Land(int seed)
+        /// <param name="room">How wide the square in the middle is that they may build on.</param>
+        internal Land(int seed, int room = Side)
         {
             var dice = new Random(seed);
             var hills = Enumerable.Range(0, dice.Next(1, 4)).Select(_ => (X: dice.Next(Side), Y: dice.Next(Side), High: dice.Next(30, 90), Wide: dice.Next(3, 7))).ToArray();
@@ -45,7 +46,7 @@ internal static class PlacePlansContract
             var spots = new List<PlaceOption>();
             for (int s = 0; s < Side * Side; s++)
             {
-                if (River[s] || Rock[s]) continue;
+                if (!Free(s)) continue;
                 var ways = new List<PlaceWay>(); var sounds = new List<SiteRelation>(); var beside = new List<string>(); int steep = 0, water = 20;
                 for (int o = 0; o < Side * Side; o++)
                 {
@@ -53,7 +54,7 @@ internal static class PlacePlansContract
                     if (River[o]) water = Math.Min(water, far / 10);
                     if (o == s) continue;
                     if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == 1) steep = Math.Max(steep, Math.Abs(Height[o] - Height[s]));
-                    if (River[o] || Rock[o]) continue;
+                    if (!Free(o)) continue;
                     if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == 1 && o > s) ways.Add(new(Name(o), (dx == 0 || dy == 0 ? 2 : 3) + Math.Abs(Height[o] - Height[s]) / 20));
                     if (Math.Abs(dx) + Math.Abs(dy) == 1 && o > s) beside.Add(Name(o));
                     int loud = 1_000 - far * 22; if (loud > 0) sounds.Add(new("noise", Name(o), loud));
@@ -63,6 +64,7 @@ internal static class PlacePlansContract
                 spots.Add(new(Name(s)) { Attributes = new() { ["steep"] = steep, ["water"] = water, ["high"] = Height[s] }, Ways = [.. ways], Relations = [.. sounds], Blocks = [.. beside] });
             }
             Spots = [.. spots];
+            bool Free(int s) => !River[s] && !Rock[s] && Math.Max(Math.Abs(s % Side - Side / 2), Math.Abs(s / Side - Side / 2)) * 2 <= room;
         }
 
         internal string Map(IEnumerable<(string Thing, string Spot, bool Later)> built)
@@ -435,21 +437,28 @@ internal static class PlacePlansContract
         Require(first == JsonSerializer.Serialize(game.PlanPlaces(new(["ada", "ben"], Village, land.Spots) { Explain = true })) && before.AsSpan().SequenceEqual(game.ExportCheckpointBytes()), "Asking changed something.");
     }
 
-    private static void Show()
+    /// <summary>Compares whole plans with one building after the other on many lands, and draws the first few. LANDS=1-101 says which, ROOM=9 how wide they are, MAPS=20 how many maps.</summary>
+    internal static void Show()
     {
-        using var game = Founders("ada");
-        var lands = Enumerable.Range(1, 24).Select(s => new Land(s)).ToArray(); int better = 0; foreach (var land in lands) game.PlanPlaces(new(["ada"], Village, land.Spots));
-        for (int i = 0; i < lands.Length; i++)
+        int[] range = [.. (Environment.GetEnvironmentVariable("LANDS") ?? "1-101").Split('-').Select(int.Parse)]; int maps = int.Parse(Environment.GetEnvironmentVariable("MAPS") ?? "3"), room = int.Parse(Environment.GetEnvironmentVariable("ROOM") ?? $"{Land.Side}");
+        var rows = new (Life Whole, Life Single, long Score, long ScoreSingle, string Map)[range[1] - range[0]];
+        Parallel.For(0, rows.Length, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i =>
         {
-            var land = lands[i]; var watch = Stopwatch.StartNew(); var plan = game.PlanPlaces(new(["ada"], Village, land.Spots)); double took = watch.Elapsed.TotalMilliseconds;
-            var single = OneByOne(game, ["ada"], land);
-            var whole = game.PlanPlaces(new(["ada"], [.. Village.Select(t => t with { Count = 0, Later = null })], land.Spots) { Stands = [.. single.Where(t => t.OptionId != null).Select(t => new PlanStand(t.ThingId, t.OptionId!))] });
-            if (plan.Score > whole.Score) better++;
-            Console.WriteLine($"{i + 1}: {land.Spots.Length} spots, {took:0} ms, score {plan.Score} against {whole.Score}; without a place {string.Join(" ", plan.Things.Where(t => t.OptionId == null).Select(t => t.ThingId + t.Blocker))} | {string.Join(" ", single.Where(t => t.OptionId == null).Select(t => t.ThingId + t.Blocker))}");
-            if (i > 5) continue;
-            string[] a = land.Map(plan.Things.Where(t => t.OptionId != null).Select(t => (t.ThingId, t.OptionId!, t.Later == true))).Split('\n'), b = land.Map(single.Where(t => t.OptionId != null).Select(t => (t.ThingId, t.OptionId!, t.Later == true))).Split('\n');
-            Console.WriteLine(string.Join("\n", a.Zip(b).Select(p => p.First + "     " + p.Second)));
+            using var game = Founders("ada"); var land = new Land(range[0] + i, room); var plan = game.PlanPlaces(new(["ada"], Village, land.Spots)); var single = OneByOne(game, ["ada"], land);
+            long score = game.PlanPlaces(new(["ada"], [.. Village.Select(t => t with { Count = 0, Later = null })], land.Spots) { Stands = [.. single.Where(t => t.OptionId != null).Select(t => new PlanStand(t.ThingId, t.OptionId!))] }).Score;
+            string[] Drawn(IEnumerable<PlannedThing> all) => land.Map(all.Where(t => t.OptionId != null).Select(t => (t.ThingId, t.OptionId!, t.Later == true))).Split('\n');
+            rows[i] = (LifeIn(land, plan.Things), LifeIn(land, single), plan.Score, score, i < maps ? $"Land {range[0] + i}: together ({plan.Score} points), and one after the other ({score})\n{string.Join("\n", Drawn(plan.Things).Zip(Drawn(single)).Select(p => $"{p.First}     {p.Second}"))}" : "");
+        });
+        foreach (var row in rows.Take(maps)) Console.WriteLine(row.Map);
+        void Row(string what, Func<Life, long> of, bool less) => Line(what, [.. rows.Select(r => (of(r.Whole), of(r.Single)))], less);
+        void Line(string what, (long Whole, long Single)[] all, bool less)
+        {
+            int won = all.Count(a => less ? a.Whole < a.Single : a.Whole > a.Single), lost = all.Count(a => a.Whole != a.Single) - won, n = won + lost;
+            // How often a coin would do at least as well.
+            double chance = 0, one = Math.Pow(0.5, n); for (int k = 0; k <= n; k++) { if (k >= won) chance += one; one = one * (n - k) / (k + 1); }
+            Console.WriteLine($"{what}: {all.Sum(a => a.Whole)} together, {all.Sum(a => a.Single)} one after the other. Better on {won}, worse on {lost} of {all.Length} lands, by chance {chance:0.0e+0}");
         }
-        Console.WriteLine($"{better} of {lands.Length} better");
+        Line("Points", [.. rows.Select(r => (r.Score, r.ScoreSingle))], less: false); Row("Ticks on the way each day", l => l.Daily, less: true); Row("Homes disturbed by noise or smoke", l => l.Disturbed, less: true);
+        Row("Later homes with a place", l => l.Later, less: false); Row("Buildings with a place", l => l.Placed, less: false);
     }
 }
