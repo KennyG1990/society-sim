@@ -132,6 +132,10 @@ internal static class ContractRunnerContract
         }
     }
     private static class Broken { internal static void Check(string directory) => throw new InvalidOperationException("broken on purpose"); }
+    private static class Indirect
+    {
+        internal static void Check(string directory) => typeof(Broken).GetMethod(nameof(Broken.Check), BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [directory]);
+    }
     private static class NoFolder { internal static void Check() { } }
     private static class Unwaited { internal static Task Check(string directory) => Task.CompletedTask; }
     private sealed class NotStatic { internal void Check(string directory) { } }
@@ -157,10 +161,13 @@ internal static class ContractRunnerContract
         string? said = null;
         var error = Console.Error;
         Console.SetError(TextWriter.Null);
-        try { ContractRunner.Run(ContractRunner.Find([typeof(Broken), typeof(Good)]).Tests, directory); }
+        try { ContractRunner.Run(ContractRunner.Find([typeof(Broken), typeof(Good), typeof(Indirect)]).Tests, directory); }
         catch (Exception failure) { said = failure.Message; }
         finally { Console.SetError(error); }
-        Require(said == "1 of 2 contract tests failed: Broken (InvalidOperationException: broken on purpose).", $"The failing test must be named, not: {said ?? "nothing"}.");
+        Require(said == "2 of 3 contract tests failed: Broken (InvalidOperationException: broken on purpose), Indirect (InvalidOperationException: broken on purpose).", $"The failing test must be named, not: {said ?? "nothing"}.");
+        said = null;
+        try { ContractRunner.Only(["NeedDeltasContract", "Nobody"]); } catch (Exception failure) { said = failure.Message; }
+        Require(said == "There's no contract test called Nobody.", $"A wrong name must not look like a test that passed: {said ?? "nothing"}.");
         Require(File.Exists(Path.Combine(directory, "Good", "ran")), "A failing test must not keep the others from running.");
         Console.WriteLine("PASS: ContractRunner (#403) finds every test, reports wrong shapes and names failures.");
     }
