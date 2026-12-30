@@ -821,7 +821,7 @@ internal static class SustainedLeadWakeContract
     }
 
     private sealed record Word(string Goal, string Place, int Start, int End, int Importance, int Takes = 1, int Period = 0, int? Told = 3, string Heard = "reported");
-    private sealed record Share(string Place, int Importance, int Within, int From = 0, int? Told = null, string Heard = "observed");
+    private sealed record Share(string Place, int Importance, int Within, int From = 0, int? Told = null, string Heard = "observed", int Takes = 1);
 
     // Somebody is asleep, has promised something and has work for their group. What they've promised is kept whenever they'd keep it awake, and what can wait is done afterwards.
     // It doesn't matter whether the game asks in every tick or they have to wake up by themselves.
@@ -846,6 +846,10 @@ internal static class SustainedLeadWakeContract
         Case("a share to look for", true, [("den", 3), ("yard", 5)], [new("guard", "yard", 30, 31, 40)], new("den", 29, 200, From: 10), 60, 25, "guard 30, share 39");
         // A small share is open all the time. They still get up for the promise.
         Case("a small share at home", false, yard, [new("guard", "yard", 60, 61, 40)], new("home", 29, 40, From: 10), 70, 55, "guard 60");
+        // The promise is long over. The share takes most of its time, so they have to be there as soon as it can be done again.
+        Case("a promise that's over", false, yard, [new("chore", "home", 20, 22, 20)], new("yard", 60, 60, From: 10, Told: 14, Takes: 57), 140, 65, "share 70", duty: 90);
+        // It's far away and never open for long. They have to leave as soon as the last time is over.
+        Case("far away", false, [("far", 9)], [new("guard", "far", 20, 21, 40, Period: 10, Told: 15)], null, 45, 21, "guard 30", duty: 90);
         // They hear about it when it's too late for this time. The next time they're there. They could do the same at home for themselves, so they don't go and look for it before.
         Case("told just in time", false, yard, [new("guard", "yard", 20, 30, 40, Period: 60, Told: 23)], null, 85, 24, "guard 29", duty: 90);
         foreach (int told in new[] { 25, 26, 27, 29, 30, 31 }) Case($"told at {told}", false, yard, [new("guard", "yard", 20, 30, 40, Period: 60, Told: told)], null, 85, 75, "guard 80", duty: 90);
@@ -856,8 +860,8 @@ internal static class SustainedLeadWakeContract
         string slot = Path.Combine(directory, "slw-sleep.sim"); foreach (string old in Directory.GetFiles(directory, "slw-sleep.sim*")) File.Delete(old);
         string[] all = ["home", .. places.Select(p => p.Place)];
         using var s = EngineSession.Connect(new(1, "slw-sleep", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), slot);
-        s.DefineNeed(new("energy", 100, 0)); s.DefineNeed(new("duty", 100, 0)); s.DefineResource(new("slot", 1_000)); foreach (var w in words) s.DefineAction(new(w.Goal, 1, "slot", 1, w.Takes, [new("duty", 1)])); s.DefineAction(new("share", 1, "slot", 1, 1, [new("duty", 1)]));
-        var actions = words.ToDictionary(w => w.Goal, w => w.Takes, StringComparer.Ordinal); actions["share"] = 1; var where = words.ToDictionary(w => w.Goal, w => w.Place, StringComparer.Ordinal); where["share"] = share?.Place ?? "";
+        s.DefineNeed(new("energy", 100, 0)); s.DefineNeed(new("duty", 100, 0)); s.DefineResource(new("slot", 1_000)); foreach (var w in words) s.DefineAction(new(w.Goal, 1, "slot", 1, w.Takes, [new("duty", 1)])); s.DefineAction(new("share", 1, "slot", 1, share?.Takes ?? 1, [new("duty", 1)]));
+        var actions = words.ToDictionary(w => w.Goal, w => w.Takes, StringComparer.Ordinal); actions["share"] = share?.Takes ?? 1; var where = words.ToDictionary(w => w.Goal, w => w.Place, StringComparer.Ordinal); where["share"] = share?.Place ?? "";
         foreach (string place in all) s.SupplyTarget(new("t-" + place, "slot", 900, 1));
         s.SetupAutonomy(new([new("home", [.. places.Select(p => p.Place)], ["t-home"]) { Attributes = new() { ["order"] = 0 } }, .. places.Select(p => new Site(p.Place, ["home"], ["t-" + p.Place]))], Retention: 500));
         int map = 0; foreach (var (place, ticks) in places) { s.ReviseHabitat(new(++map, "connect", "home", place, ticks)); s.ReviseHabitat(new(++map, "connect", place, "home", ticks)); }
