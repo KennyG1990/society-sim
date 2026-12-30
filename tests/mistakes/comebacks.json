@@ -12,14 +12,14 @@
   {
    "name": "they go back at once",
    "file": "Hosting/Comebacks.cs",
-   "old": "tick - seen.Tick >= (Back(mind, gone.Kind)?.Within ?? Math.Max(2L * way.Distance, seen.Tick - gone.Since))",
+   "old": "tick - seen.Tick >= Math.Max(Back(mind, gone.Kind)?.Within ?? 2L * way.Distance, (seen.Tick - gone.Since) / 2)",
    "new": "tick - seen.Tick >= 2"
   },
   {
    "name": "the way doesn't matter",
    "file": "Hosting/Comebacks.cs",
-   "old": "Math.Max(2L * way.Distance, seen.Tick - gone.Since)",
-   "new": "Math.Max(2L, seen.Tick - gone.Since)"
+   "old": "?? 2L * way.Distance",
+   "new": "?? 2L"
   },
   {
    "name": "each look starts over",
@@ -30,7 +30,7 @@
   {
    "name": "they look whatever it's good for",
    "file": "Hosting/Comebacks.cs",
-   "old": "Helps(mind, gone.Kind!, need)",
+   "old": "Helps(mind, seen.Targets.First(t => t.TargetId == gone.Target), need)",
    "new": "true"
   },
   {
@@ -54,7 +54,7 @@
   {
    "name": "they count on it even if it wasn't there",
    "file": "Hosting/Comebacks.cs",
-   "old": " || seen.Tick - gone.Since >= back.Within && tick - seen.Tick < seen.Tick - gone.Since",
+   "old": " || seen.Tick - gone.Since >= back.Within && tick - seen.Tick < (seen.Tick - gone.Since) / 2",
    "new": ""
   },
   {
@@ -66,20 +66,20 @@
   {
    "name": "one is enough for two",
    "file": "Hosting/Comebacks.cs",
-   "old": "r.Units <= seen.Available",
-   "new": "seen.Available > 0"
+   "old": "r.Units > seen.Available",
+   "new": "seen.Available < 1"
   },
   {
    "name": "nobody notices that a way is open again",
    "file": "Hosting/Comebacks.cs",
-   "old": "else if (was.To == null ? target != null : now.Exits.Contains(was.To))",
-   "new": "else if (was.To == null && target != null)"
+   "old": "Any(r => r.Units <= target.Available) : now.Exits.Contains(was.To))",
+   "new": "Any(r => r.Units <= target.Available) : tick < 0)"
   },
   {
    "name": "nobody notices that something is there again",
    "file": "Hosting/Comebacks.cs",
-   "old": "else if (was.To == null ? target != null : now.Exits.Contains(was.To))",
-   "new": "else if (was.To != null && now.Exits.Contains(was.To))"
+   "old": "target != null && Lacks(mind, old.Targets.First(t => t.TargetId == was.Target)).Any(r => r.Units <= target.Available)",
+   "new": "tick < 0"
   },
   {
    "name": "a border isn't a closed way",
@@ -134,6 +134,54 @@
    "file": "Hosting/Autonomy.cs",
    "old": ", Missing = s.Missing?.ToArray()",
    "new": ""
+  },
+  {
+   "name": "once it came back they look every time",
+   "file": "Hosting/Comebacks.cs",
+   "old": "Math.Max(Back(mind, gone.Kind)?.Within ?? 2L * way.Distance, (seen.Tick - gone.Since) / 2)",
+   "new": "(Back(mind, gone.Kind)?.Within ?? Math.Max(2L * way.Distance, (seen.Tick - gone.Since) / 2))"
+  },
+  {
+   "name": "they choose again at every step",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "&& WorthALook(mind, routes, known, on, need) &&",
+   "new": "&& !known.ContainsKey(aim) &&"
+  },
+  {
+   "name": "what they could play with is enough",
+   "file": "Hosting/Comebacks.cs",
+   "old": " && r.Discretionary != true",
+   "new": ""
+  },
+  {
+   "name": "what only others may use is enough",
+   "file": "Hosting/Comebacks.cs",
+   "old": " &&\n        (r.RequiredTag == null || ResolveIdentity?.Invoke(mind.Profile.ActorId)?.Tags.Contains(r.RequiredTag) == true)",
+   "new": ""
+  },
+  {
+   "name": "what they have no right to counts",
+   "file": "Hosting/Comebacks.cs",
+   "old": " && (r.AgreementOnly != true || HasRightTo(mind.Profile.ActorId, r))",
+   "new": ""
+  },
+  {
+   "name": "an empty stall next door comes before a new one",
+   "file": "Hosting/Comebacks.cs",
+   "old": "Again = 10",
+   "new": "Again = 1"
+  },
+  {
+   "name": "the ways after an empty stall aren't looked at",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "if (!turn.Later && !known.ContainsKey(r.Place)) break;",
+   "new": "if (!turn.Later) break;"
+  },
+  {
+   "name": "a road that's open again takes a tick",
+   "file": "Hosting/Comebacks.cs",
+   "old": "is > 1 and var ticks",
+   "new": "is > 1_000_000 and var ticks"
   }
  ]
 }

@@ -9,7 +9,7 @@ internal static class ComebacksContract
 
     internal static void Check(string directory)
     {
-        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TheRoadOpens, TheRoadStaysClosed, TheGateAtNight, TheOtherWayRound, ALongWayToAnEmptyBush, BetterThanCrumbs, FullAgain, TooLittleIsLikeNothing, WhenToComeBack, NeverAgain, OneOfMany, NotForNothing, KnownFromElsewhere, EachKindByItself, ManyKinds, OnlyACopy, () => OldSave(directory), () => SameLife(directory), () => BrokenSaves(directory));
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TheRoadOpens, TheRoadStaysClosed, TheGateAtNight, TheOtherWayRound, ALongWayToAnEmptyBush, AllTheWay, OnlyQuickOnce, WhatTheyCanDoWithIt, NotForThem, HowLongTheRoadWas, OnToTheNextStall, BetterThanCrumbs, FullAgain, TooLittleIsLikeNothing, WhenToComeBack, NeverAgain, OneOfMany, NotForNothing, KnownFromElsewhere, EachKindByItself, ManyKinds, OnlyACopy, () => OldSave(directory), () => SameLife(directory), () => BrokenSaves(directory));
         Console.WriteLine("PASS: #784 what was gone can be there again");
     }
 
@@ -70,7 +70,7 @@ internal static class ComebacksContract
     private static void TheRoadStaysClosed()
     {
         using var game = Road(5_000); var set = Gate(game, "passage"); var log = Play(game, 2_000, t => { if (t == 30) set(t, false); }); var at = Knocks(log, after: 40); var waits = at.Zip(at.Skip(1), (a, b) => b - a).ToArray();
-        Require(at.Length is > 5 and < 12 && waits.Skip(1).Zip(waits.Skip(2)).All(w => w.Second >= 2 * w.First - 6) && Did(log.Where(e => e.Tick > 1_900), "drink") > 0, $"At the gate at {string.Join(" ", at)}.");
+        Require(at.Length is > 8 and < 20 && waits.Skip(1).Zip(waits.Skip(2)).All(w => 2 * w.Second >= 3 * w.First - 8) && Did(log.Where(e => e.Tick > 1_900), "drink") > 0, $"At the gate at {string.Join(" ", at)}.");
         Require(game.ReadAutonomy(new(Who)).Actor!.Sightings.Single(s => s.SiteId == "gate1").Missing is [{ To: "inn", TargetId: null, Since: < 50 }], "They know since when.");
     }
 
@@ -138,8 +138,8 @@ internal static class ComebacksContract
     private static void WhenToComeBack()
     {
         using var game = Bushes(1, far: 5, food: 100); var log = Seasons(game, 3_000, _ => 70); var eats = log.Where(e => e.Kind == "completed").Select(e => e.Tick).ToArray(); int vain = Knocks(log, "s0", 600).Length - eats.Count(t => t > 600);
-        Require(eats.Length > 25 && eats.Zip(eats.Skip(1), (a, b) => b - a).Skip(5).All(w => w is >= 70 and < 100) && vain * 4 < eats.Length, $"{eats.Length} berries, {vain} ways in vain after the first 600 ticks.");
-        Require(game.ReadAutonomy(new(Who)).Actor!.Comebacks is [{ Within: >= 69 and < 100 }], "They know about how long it takes.");
+        Require(eats.Length > 22 && eats.Zip(eats.Skip(1), (a, b) => b - a).Skip(5).All(w => w is >= 70 and < 130) && vain * 4 < eats.Length, $"{eats.Length} berries, {vain} ways in vain after the first 600 ticks.");
+        Require(game.ReadAutonomy(new(Who)).Actor!.Comebacks is [{ Within: >= 69 and < 130 }], "They know about how long it takes.");
     }
 
     // Nothing ever grows again. They don't walk back and forth between the bushes for good.
@@ -166,7 +166,88 @@ internal static class ComebacksContract
     private static void OneOfMany()
     {
         using var game = Bushes(8); var log = Seasons(game, 2_000, b => b % 2 == 0 ? 60 : 0); // If they're hungry and nothing is due, they do look at the others. But they no longer count on them.
-        int dead = log.Count(e => e.Kind == "arrived" && e.Tick > 1_000 && e.Step is { Purpose: "seek", Destination: "s1" or "s3" or "s5" or "s7" }); Require(Did(log, "eat") > 38 && dead <= 1, $"{Did(log, "eat")} berries. {dead} times they count on a bush that never has any.");
+        int dead = log.Count(e => e.Kind == "arrived" && e.Tick > 1_000 && e.Step is { Purpose: "seek", Destination: "s1" or "s3" or "s5" or "s7" }); Require(Did(log, "eat") > 30 && dead <= 12, $"{Did(log, "eat")} berries. {dead} times they count on a bush that never has any.");
+    }
+
+    // The bushes at the ends of three long arms may all have berries again. They go all the way to one of them. If they chose again at every step, they'd take one step to this one and one back to that one.
+    private static void AllTheWay()
+    {
+        for (int p = 0; p < 6; p++)
+        {
+            string who = "p" + p; int[] arms = [10, 15, 16]; string At(int arm, int i) => i == 0 ? "home" : $"a{arm}n{i:00}";
+            using var game = EngineSession.Connect(new(1, "arms", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])); game.DefineNeed(new("food", 1_000, 1)); foreach (string thing in new[] { "berry", "feast" }) game.DefineResource(new(thing, 1_000));
+            game.DefineAction(new("eat", 1, "berry", 2, 1, [new("food", 250)])); game.DefineAction(new("dine", 1, "feast", 1, 1, [new("food", 1_000)])); game.SupplyTarget(new("table", "feast", 1, 1)); for (int a = 0; a < 3; a++) game.SupplyTarget(new("b" + a, "berry", 1, 1));
+            game.SetupAutonomy(new([new("home", [.. arms.Select((_, a) => At(a, 1))], ["table"]), .. arms.SelectMany((far, a) => Enumerable.Range(1, far).Select(i => new Site(At(a, i), i == far ? [At(a, i - 1)] : [At(a, i - 1), At(a, i + 1)], i == far ? ["b" + a] : [])))], Retention: 5_000));
+            game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "food", 600)); game.EnrollActor(new(who, "home", 70)); int revision = 1; var log = Play(game, 5_000, t => { if (t is 400 or 1_200 or 2_000) game.SupplyTarget(new("table", "feast", 1, ++revision)); });
+            string[] went = [.. log.Where(e => e.Kind == "arrived").Select(e => e.SiteId)]; int most = 0, row = 0; for (int i = 2; i < went.Length; i++) { row = went[i] == went[i - 2] && went[i - 1][^1] != went[i][^1] && !arms.Select((far, a) => At(a, far)).Contains(went[i - 1]) && went[i - 1] != "home" ? row + 1 : 0; most = Math.Max(most, row); }
+            Require(went.Length > 200 && most <= 2, $"{who} turns around {most} times in a row on {went.Length} ways.");
+        }
+    }
+
+    // The gate was only closed for a moment once. Then it closes for good. That it was quick the first time doesn't bring them there for the rest of their lives.
+    private static void OnlyQuickOnce()
+    {
+        using var game = Road(5_000); var set = Gate(game, "passage"); bool shut = false; long open = -1; var log = Play(game, 3_000, t =>
+        {
+            if (!shut && t > 100 && game.ReadAutonomy(new(Who)).Actor!.Step is { Destination: "gate1" }) { shut = true; set(t, false); open = t + 4; } else if (t == open) set(t, true); if (t == 600) { Require(game.ReadAutonomy(new(Who)).Actor!.Comebacks is [{ Within: < 12 }], "Setup: it was quick."); set(t, false); }
+        });
+        Require(Knocks(log, after: 1_500).Length is > 0 and < 6, $"At the gate at {string.Join(" ", Knocks(log, after: 600))}.");
+    }
+
+    // A meal takes three, and one is left. Somebody else could do something with that, or they could play with it, but they can't eat it. So it's as good as gone, and they come back for more. If there's also a snack for one, they eat that and still look for a meal.
+    private static void WhatTheyCanDoWithIt()
+    {
+        int Meals(string also)
+        {
+            using var game = EngineSession.Connect(new(1, "shop", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])); game.DefineNeed(new("food", 100, 1)); game.DefineNeed(new("fun", 100, 0)); game.DefineResource(new("flour", 1_000)); game.DefineAction(new("eat", 1, "flour", 3, 1, [new("food", 50)])); game.SupplyTarget(new("bin", "flour", 4, 1));
+            if (also == "tag") game.DefineAction(new("taste", 1, "flour", 1, 1, [new("food", 5)], RequiredTag: "cook")); if (also == "free time") game.DefineAction(new("play", 1, "flour", 1, 1, [new("fun", 5)]) { Discretionary = true }); if (also == "right") game.DefineAction(new("buy", 1, "flour", 1, 1, [new("fun", 5)]) { AgreementOnly = true }); if (also == "snack") game.DefineAction(new("snack", 1, "flour", 1, 1, [new("food", 5)]));
+            game.SetupAutonomy(new([new("home", ["shop"], []), new("shop", ["home"], ["bin"])], Retention: 5_000)); game.BindActor(new(Who, Who, "person")); game.AddNeed(new(Who, "food", 60)); game.AddNeed(new(Who, "fun", 100)); game.EnrollActor(new(Who, "home", 70)); int revision = 1;
+            return Did(Play(game, 2_000, t => { if (t % 100 == 99) game.SupplyTarget(new("bin", "flour", 4, ++revision)); }), "eat");
+        }
+        int alone = Meals("nothing"); Require(alone > 15, $"{alone} meals."); foreach (string also in new[] { "tag", "free time", "right" }) Require(Meals(also) == alone, $"{also}: {Meals(also)} meals instead of {alone}."); Require(Meals("snack") > 12, $"{Meals("snack")} meals next to the snacks.");
+    }
+
+    // There's too little flour at the mill. It's only good for a cook, for somebody with a right to it, or for somebody's free time. Whoever can't use it for what they need doesn't go and see whether there's enough again.
+    private static void NotForThem()
+    {
+        int Mill(string how)
+        {
+            using var game = EngineSession.Connect(new(1, "cooks", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])); game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("flour", 1_000)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("bake", 1, "flour", 2, 1, [new("food", 50)], RequiredTag: how is "cook" or "no cook" ? "cook" : null) { AgreementOnly = how == "no right" ? true : null, Discretionary = how == "free time" ? true : null }); game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 50)])); game.SupplyTarget(new("bin", "flour", 1, 1)); game.SupplyTarget(new("shelf", "bread", 1, 1));
+            game.SetupAutonomy(new([new("home", ["mill", "shop"], []), new("mill", ["home"], ["bin"]), new("shop", ["home"], ["shelf"])], Retention: 5_000)); game.BindActor(new(Who, Who, "person", Tags: how == "cook" ? ["cook"] : [])); game.AddNeed(new(Who, "food", 60)); game.EnrollActor(new(Who, "home", 70)); return Knocks(Play(game, 1_500), "mill", 0).Length;
+        }
+        Require(Mill("cook") > 6, $"A cook is at the mill {Mill("cook")} times."); foreach (string how in new[] { "no cook", "no right", "free time" }) Require(Mill(how) <= 1, $"{how}: {Mill(how)} times at the mill.");
+    }
+
+    // They drink at the gate. Behind it an inn is 60 ticks away, and they've eaten there often. Now there's also a shop, 25 ticks from home. Just when they count on the gate being open again, without having seen it, they get hungry. They still know how long that road is, and go to the shop.
+    private static void HowLongTheRoadWas()
+    {
+        using var game = EngineSession.Connect(new(1, "fork", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { Judgment = "exact" }); foreach (var (does, need, gives) in new[] { ("eat", "food", 190), ("drink", "water", 60) }) { game.DefineNeed(new(need, 200, 1)); game.DefineResource(new(does, 1_000_000)); game.DefineAction(new(does, 1, does, 1, 1, [new(need, gives)])); }
+        foreach (var (target, what) in new[] { ("a", "eat"), ("b", "eat"), ("w", "drink") }) game.SupplyTarget(new(target, what, 900_000, 1)); game.SetupAutonomy(new([new("home", ["gate"], []), new("gate", ["home", "inn"], ["w"]), new("inn", ["gate"], ["a"]), new("shop", ["home"], ["b"])], Retention: 5_000)); int map = 0;
+        void Path(string a, string b, int ticks) { game.ReviseHabitat(new(++map, "connect", a, b, ticks)); game.ReviseHabitat(new(++map, "connect", b, a, ticks)); }
+        Path("home", "gate", 5); Path("gate", "inn", 60); game.BindActor(new(Who, Who, "person")); game.AddNeed(new(Who, "food", 130)); game.AddNeed(new(Who, "water", 150)); game.EnrollActor(new(Who, "home", 70)); int revision = 0, told = 0; string? went = null; bool asked = false;
+        void Set(string need, int level) { int now = game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == need).Level; if (now != level) game.ReportNeedDelta(new("fork", $"set-{++told}", Who, need, level - now, game.ReadAutonomy(new()).Tick, "game", "a day")); }
+        Play(game, 2_050); Path("home", "shop", 25);
+        for (long t = 2_050; t < 5_000 && went == null; t++)
+        {
+            if (t % 260 is 0 or 230) game.SetPassage(new("gate", "inn", t % 260 == 0, ++revision)); var she = game.ReadAutonomy(new(Who)).Actor!; var gate = she.Sightings.SingleOrDefault(s => s.SiteId == "gate");
+            // Until then they have all they need, so they stay at home.
+            if (she is { Comebacks: [var back], Step: null or { Purpose: not "act" } } && gate?.Closed != null) { long since = gate.Missing?[0].Since ?? gate.Tick; asked = she is { Place: "home", Step: null } && t - since > back.Within && t - gate.Tick > (gate.Tick - since) / 2 + 1; Set("water", 190); Set("food", asked ? 100 : 190); }
+            var log = Play(game, t + 1); if (asked) went = log.Find(e => e.Kind == "seek")?.Step!.Destination;
+        }
+        Require(went == "shop", $"They go to {went}.");
+    }
+
+    // A big market where nothing ever comes back. Here and there is one more bite than they eat, and at the far end is enough for good. They go on to what they haven't seen before they look again at the empty stalls around them.
+    private static void OnToTheNextStall()
+    {
+        int hungry = 0; const int Stalls = 120; string At(int i) => $"q{i:000}";
+        for (int p = 0; p < 8; p++)
+        {
+            using var game = EngineSession.Connect(new(1, "market", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])); string who = "p" + p; game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("bread", 1_000_000)); game.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 40)])); for (int i = 0; i < Stalls; i++) game.SupplyTarget(new("s" + i, "bread", i == Stalls - 1 ? 900_000 : i % 20 == 5 ? 2 : 1, 1));
+            game.SetupAutonomy(new([.. Enumerable.Range(0, Stalls).Select(i => new Site(At(i), [.. new[] { i - 1, i + 1, i - 10, i + 10 }.Where(o => o >= 0 && o < Stalls && (Math.Abs(o - i) == 10 || o / 10 == i / 10)).Select(At)], ["s" + i]))], Retention: 1_000_000)); game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "food", 60)); game.EnrollActor(new(who, At(0), 70));
+            Play(game, 600, _ => { if (game.ReadBehavior(new(who)).Levels![0].Level == 0) hungry++; });
+        }
+        Require(hungry < 40, $"They've nothing left for {hungry} ticks.");
     }
 
     // The empty well is no use for somebody who's hungry, so they don't look whether it's full again.

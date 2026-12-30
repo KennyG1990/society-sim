@@ -89,9 +89,10 @@ So on a map that's too large to remember, everywhere they can get to has its tur
 
 What somebody remembers is how it was when they looked. The bush was empty, the gate was closed. It needn't be so any more, and people know that:
 
-- **At first they can only wonder.** If they need what was missing, they look again once as much time has passed as it had been gone when they looked last, and never sooner than the way there and back takes. If it's still gone, they wait about twice as long the next time. So they go back less and less often to what never comes back.
-- **Then they know from experience.** If something is there again, they remember how long that took at most. From then on they expect the same of everything of that kind: once that time has passed, they count on it as if they had seen it, and before that they don't go there to have a look. If it isn't there when they come, they only count on it again after as much time as it's been gone.
-- **It's enough if they could do something with it.** One berry is as good as none if a meal takes two.
+- **At first they can only wonder.** If they need what was missing, they look again, but not before the time that the way there and back takes. If it's still gone, they wait longer each time: half as long as it's been gone by then. So they go back less and less often to what never comes back. They'd rather look where they've never been, though: a place where they'd only look again counts as if it was ten times as far.
+- **Then they know from experience.** If something is there again, they remember how long after they'd first seen it gone that was. The shortest time counts. It can have been gone for longer, because they weren't there when it went. From then on they expect the same of everything of that kind: once that time has passed, they count on it as if they had seen it, and before that they don't go there to have a look. If it isn't there when they come, they only count on it again after half as much time as it's been gone. So one quick time in the past doesn't bring them back for good.
+- **What counts is what they could do with it themselves.** One berry is as good as none if a meal takes two. It doesn't help that somebody else could use it, with a tag or a right that they don't have, or that it would do for their free time.
+- **They look for the sake of a need.** For a promise or an order they go by what they've seen and what they count on, and don't go to have a look.
 - **Closed ways are the same.** It doesn't matter whether the passage was closed, the [map](habitat.md) had changed or a [border](regions.md) kept them out. They only look at a closed way again if they don't know another one to the place behind it. All closed ways count as one kind.
 
 Nobody has to switch this on, and it doesn't matter why something comes back: because it grows again, because the game brings more, or because the others have left some. They find out by looking, not from your game. They don't tell each other about it yet.
@@ -102,7 +103,7 @@ Nobody has to switch this on, and it doesn't matter why something comes back: be
 "comebacks":[{"within":91,"units":1,"at":1105,"resourceId":"berry"}]
 ```
 
-`within` is how long it took at most, `units` how much was there then, and `at` when they noticed it last. Without a `resourceId` it's about closed ways. They keep the last 64 kinds in mind. Both are in the save as well, and an engine without them can't open it. Older saves open as before.
+`within` is the shortest time in which they've seen it come back, `units` how much was there then, and `at` when they noticed it last. Without a `resourceId` it's about closed ways. They keep the last 64 kinds in mind. Both are in the save as well, and an engine without them can't open it. Older saves open as before.
 
 ## Going along
 

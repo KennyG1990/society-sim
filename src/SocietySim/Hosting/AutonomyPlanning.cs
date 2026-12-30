@@ -381,17 +381,18 @@ internal sealed partial class Behavior
         // Where they've found a bite helps with one need. If they also look for something else, a few more of the others have their turn before that, the more often they've been back: 1, 2 to 3, 4 to 7 … times.
         // Otherwise they'd never get further than that if they soon forget what they've seen (#608).
         bool othersTurn = mind.Lookout is { } looks && (looks.Again == true || looks.Breaks is int breaks && looks.Needs.Length > 1 && (looks.Vain ?? 0) <= System.Numerics.BitOperations.Log2((uint)breaks) + 1);
+        Turn Next(Route r) => TurnOf(r, since ?? tick, places, othersTurn, society?.Avoid(id, r.Place, tick) == true) is var turn && known.ContainsKey(r.Place) ? turn with { Way = Again * turn.Way } : turn;
         Route? best = null;
         Turn? first = null;
         foreach (var r in routes)
         {
             if (!WorthALook(mind, routes, known, r, need)) continue;
-            var turn = TurnOf(r, since ?? tick, places, othersTurn, society?.Avoid(id, r.Place, tick) == true);
+            var turn = Next(r);
             if (first is { } other && !turn.Before(other) || Open(r) is not { } way) continue;
             best = way;
             first = turn;
             // The ways get longer from here on.
-            if (!turn.Later) break;
+            if (!turn.Later && !known.ContainsKey(r.Place)) break;
         }
         // Of the places they've never seen that are about as near, everybody begins with another one, but never with a dangerous one. With nothing left, or in danger, they take the nearest.
         if (Judges && first is { Later: false } near && need != null && !Array.Exists(actors[id].Levels, l => Level(l, tick) == 0) &&
@@ -399,14 +400,14 @@ internal sealed partial class Behavior
         {
             // They go on to where they've set off for. What's about as near is something else at every step, so they could turn around each time and never get anywhere.
             // But not if it's become much farther than they thought, because a road is closed or it burns there.
-            if (mind.Lookout?.Toward is { } aim && routes.Find(r => r.Place == aim) is { } on && !known.ContainsKey(aim) &&
-                !TurnOf(on, since ?? tick, places, othersTurn, society?.Avoid(id, aim, tick) == true).Later && Open(on) is { Danger: 0 } further && AboutAsFar(further.Distance, mind.Lookout.Way ?? further.Distance)) return further;
+            if (mind.Lookout?.Toward is { } aim && routes.Find(r => r.Place == aim) is { } on && WorthALook(mind, routes, known, on, need) &&
+                !Next(on).Later && Open(on) is { Danger: 0 } further && AboutAsFar(further.Distance, mind.Lookout.Way ?? further.Distance)) return further;
             int most = -1;
             foreach (var r in routes)
             {
                 int draws = Own("looks", id, r.Place, 1_000);
                 if (draws <= most || !WorthALook(mind, routes, known, r, need)) continue;
-                var turn = TurnOf(r, since ?? tick, places, othersTurn, society?.Avoid(id, r.Place, tick) == true);
+                var turn = Next(r);
                 if (!turn.Later && AboutAsFar(turn.Way, near.Way) && Open(r) is { Danger: 0 } way) (most, best) = (draws, way);
             }
         }
