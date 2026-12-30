@@ -104,6 +104,7 @@ internal static class ContractRunner
     private static string Why(Exception wrong)
     {
         if (wrong is AggregateException several) wrong = several.Flatten().InnerExceptions[0];
+        while (wrong is TargetInvocationException { InnerException: { } inner }) wrong = inner;
         string said = $"{wrong.GetType().Name}: {wrong.Message.ReplaceLineEndings(" ")}";
         return said.Length <= 400 ? said : said[..400] + "…";
     }
@@ -137,6 +138,7 @@ internal static class ContractRunnerContract
     {
         internal static void Check(string directory) => typeof(Broken).GetMethod(nameof(Broken.Check), BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [directory]);
     }
+    private static class InTurn { internal static void Check(string directory) => Parallel.For(0, 1, _ => Indirect.Check(directory)); }
     private static class NoFolder { internal static void Check() { } }
     private static class Unwaited { internal static Task Check(string directory) => Task.CompletedTask; }
     private sealed class NotStatic { internal void Check(string directory) { } }
@@ -162,10 +164,10 @@ internal static class ContractRunnerContract
         string? said = null;
         var error = Console.Error;
         Console.SetError(TextWriter.Null);
-        try { ContractRunner.Run(ContractRunner.Find([typeof(Broken), typeof(Good), typeof(Indirect)]).Tests, directory); }
+        try { ContractRunner.Run(ContractRunner.Find([typeof(Broken), typeof(Good), typeof(Indirect), typeof(InTurn)]).Tests, directory); }
         catch (Exception failure) { said = failure.Message; }
         finally { Console.SetError(error); }
-        Require(said == "2 of 3 contract tests failed: Broken (InvalidOperationException: broken on purpose), Indirect (InvalidOperationException: broken on purpose).", $"The failing test must be named, not: {said ?? "nothing"}.");
+        Require(said == "3 of 4 contract tests failed: Broken (InvalidOperationException: broken on purpose), InTurn (InvalidOperationException: broken on purpose), Indirect (InvalidOperationException: broken on purpose).", $"The failing test must be named, not: {said ?? "nothing"}.");
         said = null;
         try { ContractRunner.Only(["NeedDeltasContract", "Nobody"]); } catch (Exception failure) { said = failure.Message; }
         Require(said == "There's no contract test called Nobody.", $"A wrong name must not look like a test that passed: {said ?? "nothing"}.");
