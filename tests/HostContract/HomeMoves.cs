@@ -25,15 +25,20 @@ internal static class HomeMovesContract
     }
 
     // Four places in a row: west, hill, ford and east, two ticks apart. There's bread in the west and in the east.
-    private static EngineSession Row(string directory, string name, int west = 6, string home = "west", int food = 100, string execution = "sim", int decay = 2)
+    private static EngineSession Row(string directory, string name, int west = 6, string home = "west", int food = 100, string execution = "sim", int decay = 2, bool empty = false)
     {
         var game = EngineSession.Connect(Manifest, Path.Combine(directory, name + ".sim"));
         game.DefineNeed(new("food", 100, decay)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 40)]));
         game.SupplyTarget(new("bread-west", "bread", west, 1)); game.SupplyTarget(new("bread-east", "bread", 1_000, 1));
         game.SetupAutonomy(new([new("west", ["hill"], ["bread-west"]), new("hill", ["west", "ford"], []), new("ford", ["hill", "east"], []), new("east", ["ford"], ["bread-east"])], Execution: execution, Retention: 2_000));
         int map = 0; foreach (var (from, to) in new[] { ("west", "hill"), ("hill", "ford"), ("ford", "east") }) { game.ReviseHabitat(new(++map, "connect", from, to, 2)); game.ReviseHabitat(new(++map, "connect", to, from, 2)); }
-        game.BindActor(new("ada", "ada", "person")); game.AddNeed(new("ada", "food", food)); game.EnrollActor(new("ada", home));
+        if (!empty) Enter(game, home, food);
         return game;
+    }
+
+    private static void Enter(EngineSession game, string home, int food)
+    {
+        game.BindActor(new("ada", "ada", "person")); game.AddNeed(new("ada", "food", food)); game.EnrollActor(new("ada", home));
     }
 
     private static Mind Ada(EngineSession game, string who = "ada") => game.ReadAutonomy(new(who)).Actor!;
@@ -52,7 +57,7 @@ internal static class HomeMovesContract
     private static int[] Stays(EngineSession game, long until)
     {
         int[] at = new int[4]; string[] places = ["west", "hill", "ford", "east"];
-        while (game.ReadAutonomy(new()).Tick < until) { Go(game, game.ReadAutonomy(new()).Tick + 1); var ada = Ada(game); if (ada.Step is not { Destination: not null }) at[Array.IndexOf(places, ada.Place)]++; }
+        while (game.ReadAutonomy(new()).Tick < until) { Go(game, game.ReadAutonomy(new()).Tick + 1); var ada = Ada(game); if (ada.Step?.Destination is not { } to || to == ada.Place) at[Array.IndexOf(places, ada.Place)]++; }
         return at;
     }
 
@@ -61,7 +66,7 @@ internal static class HomeMovesContract
     {
         int[] before; string? told = null;
         using (var game = Row(directory, "stays")) { Go(game, 340); before = Stays(game, 640); }
-        Require(before[0] > 150, $"Setup: she keeps going back: {string.Join(" ", before)}");
+        Require(before is [> 60, 0, 0, < 60], $"Setup: she keeps going back: {string.Join(" ", before)}");
         foreach (bool reopen in new[] { false, true })
             foreach (int step in new[] { 1, 7 })
             {
@@ -112,17 +117,23 @@ internal static class HomeMovesContract
         Require(Ada(game) is { Place: "west" } ada && ada.Sightings.All(s => s.SiteId != "east"), $"She doesn't know where that is: {Ada(game)}");
     }
 
-    // Bob likes to visit her. He goes to where she lives now.
+    // Bob has looked around everywhere before she came. He likes to visit her, and goes to where she lives now.
     private static void FriendsVisitThemThere(string directory)
     {
         foreach (bool moved in new[] { false, true })
         {
-            using var game = Row(directory, $"friends-{moved}", home: "west", decay: 0); game.BindActor(new("bob", "bob", "person")); game.AddNeed(new("bob", "food", 100));
-            Require(game.RecordSocial(new("met", 0, "bob", "bond", "ada") { Affinity = 80 }), "Setup: Bob likes her.");
-            game.EnrollActor(new("bob", "hill") { Discretionary = new(true, Cooldown: 5, DwellTicks: 3, SocialWeight: 100, GatheringWeight: 0, SelfMaintenanceWeight: 0) });
-            if (moved) game.MoveHome(new("ada", "ford", 1));
-            var been = new System.Collections.Generic.HashSet<string>(); for (int t = 1; t <= 60; t++) { Go(game, t); been.Add(Ada(game, "bob").Place); }
-            Require(been.Contains(moved ? "ford" : "west") && !been.Contains(moved ? "west" : "ford"), $"Moved {moved}: he was at {string.Join(", ", been)}");
+            using var game = Row(directory, $"friends-{moved}", decay: 0, empty: true); game.DefineNeed(new("tea", 100, 0)); game.BindActor(new("bob", "bob", "person")); game.AddNeed(new("bob", "tea", 0));
+            game.EnrollActor(new("bob", "east") { Discretionary = new(true, Cooldown: 5, DwellTicks: 3, SocialWeight: 100, GatheringWeight: 0, SelfMaintenanceWeight: 0) });
+            var been = Been(60); Require(been.Contains("west") && Ada(game, "bob").Place == "east", $"Setup: he looks for tea and comes back: {string.Join(", ", been)}");
+            Require(game.ReportNeedDelta(new("moves", "tea", "bob", "tea", 100, 60, "host", "a gift")), "Setup: tea."); Enter(game, "hill", 100);
+            Require(game.RecordSocial(new("met", 60, "bob", "bond", "ada") { Affinity = 80 }), "Setup: Bob likes her."); if (moved) game.MoveHome(new("ada", "west", 1));
+            been = Been(120); Require(been.Contains("hill") && been.Contains("west") == moved, $"Moved {moved}: he was at {string.Join(", ", been)}");
+
+            System.Collections.Generic.HashSet<string> Been(int until)
+            {
+                var places = new System.Collections.Generic.HashSet<string>(); while (game.ReadAutonomy(new()).Tick < until) { Go(game, game.ReadAutonomy(new()).Tick + 1); places.Add(Ada(game, "bob").Place); }
+                return places;
+            }
         }
     }
 
@@ -163,8 +174,8 @@ internal static class HomeMovesContract
     private static void BrokenSaves(string directory)
     {
         string slot = Path.Combine(directory, "broken.sim"); using (var game = Row(directory, "broken")) { game.Save(); Require(!SaveEdits.Read(slot).ToJsonString().Contains("moved", StringComparison.Ordinal), "Whoever hasn't moved has no entry for it."); game.MoveHome(new("ada", "hill", 1)); game.Save(); }
-        SaveEdits.Open(Manifest, slot, _ => { });
+        using (var game = EngineSession.Connect(Manifest, slot)) Require(Ada(game).Moved is { Home: "hill", Revision: 1 }, "It's in the save.");
         foreach (var (name, value) in new (string, System.Text.Json.Nodes.JsonNode?)[] { ("home", "moon"), ("home", ""), ("home", null), ("revision", 0), ("revision", -1) })
-            SaveEdits.Refuse(Manifest, slot, "", x => x["behavior"]!["autonomy"]!["minds"]![0]!["moved"]![name] = value?.DeepClone());
+            SaveEdits.Refuse(Manifest, slot, string.IsNullOrEmpty(value?.ToString()) ? "home" : "Invalid saved home.", x => x["behavior"]!["autonomy"]!["minds"]![0]!["moved"]![name] = value?.DeepClone());
     }
 }
