@@ -708,7 +708,7 @@ internal sealed partial class Behavior
             if (sev <= 0)
             {
                 if (updatedConditionId != null && m.Shelter?.ConditionId == updatedConditionId &&
-                    m.Step == null && !m.Waiting && m.Due > tick && queue.Contains(Key(m)))
+                    m.Step == null && !m.Waiting && DecidesAt(m) > tick && queue.Contains(Key(m)))
                 {
                     queue.Remove(Key(m));
                     var cleared = !AnyActiveHazards() ? null : m.Shelter;
@@ -724,7 +724,7 @@ internal sealed partial class Behavior
             {
                 if (activeSustainedByActor.TryGetValue(id, out var susOcc) && susOcc.State == "releasing")
                     continue;
-                if (m.Due > tick && queue.Contains(Key(m)))
+                if (DecidesAt(m) > tick && queue.Contains(Key(m)))
                 {
                     queue.Remove(Key(m));
                     var w = m with { Due = tick, Priority = Urgency(m.Profile, tick) };
@@ -763,7 +763,7 @@ internal sealed partial class Behavior
             if (!relevant) continue;
 
             var next = m.Step == null && m.Shelter != null && (!anyActive || hadThisShelter) ? StopLooking(m, stays: true) : m;
-            if (m.Step == null && !m.Waiting && m.Due > tick && queue.Contains(Key(m)))
+            if (m.Step == null && !m.Waiting && DecidesAt(m) > tick && queue.Contains(Key(m)))
             {
                 queue.Remove(Key(m));
                 next = next with { Due = tick, Priority = Urgency(m.Profile, tick) };
@@ -788,7 +788,7 @@ internal sealed partial class Behavior
         {
             var m = minds[id];
             // Whoever is already getting up decides again once the host says that they're up.
-            if (m.Step != null || m.Due <= tick || NetworkTransit?.Invoke(id) == true ||
+            if (m.Step != null || DecidesAt(m) <= tick || NetworkTransit?.Invoke(id) == true ||
                 activeSustainedByActor.TryGetValue(id, out var nap) && nap.State == "releasing" ||
                 !everywhere && !m.Sightings.Any(s => places.Contains(s.SiteId) || s.Exits.Any(places.Contains))) continue;
             if (!tickets && !carrying.ContainsKey(id) && !(borrowedByHolder.GetValueOrDefault(id)?.Count > 0) &&
@@ -879,7 +879,7 @@ internal sealed partial class Behavior
                 updated = updated with { Shelter = sh with { CheckedSites = null, Roads = null, MapRevision = CurrentMapRevision } };
             if (clearCheckedSites && m.Looked is { } was)
                 updated = updated with { Looked = was.TargetSiteId == null ? null : was with { CheckedSites = null, Roads = null } };
-            if (m.Step == null && !m.Waiting && m.Due > tick && queue.Contains(Key(m)))
+            if (m.Step == null && !m.Waiting && DecidesAt(m) > tick && queue.Contains(Key(m)))
             {
                 queue.Remove(Key(m));
                 updated = updated with { Due = tick, Priority = Urgency(m.Profile, tick) };

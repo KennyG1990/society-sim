@@ -543,6 +543,7 @@ internal sealed partial class Behavior
 
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
     {
+        hasFreeTime = false;
         var looks = StillLooking(previous, actors[previous.Profile.ActorId]);
         // Before they plan anything else: how did the last trip go? It worked out if they've done something there, under a roof or not. If they come home for any other reason than the storm, it says nothing.
         if (previous.Storm is { Risky: { } goal } felt && previous.LastResult is { } last && last.Tick == tick)
@@ -557,6 +558,7 @@ internal sealed partial class Behavior
         risky.Clear();
         var next = Decide(previous.Lookout == null ? previous : previous with { Lookout = looks }, context, directory, memory);
         outside = null;
+        if (hasFreeTime) return next;
         if (DrivenBack(previous, next)) next = next with { Storm = After(next.Storm ?? new(DangersNow().Open, tick, [], 0, 0), won: false) };
         // What keeps them can also be over just because it has stayed calm for long enough. Then they look again, whatever they wanted to go for.
         if (next is { Step: null, Waiting: false } && lookAgain is long again && again < next.Due) next = next with { Due = again, Priority = Urgency(next.Profile, again) };
@@ -586,7 +588,8 @@ internal sealed partial class Behavior
         var identity = directory.Resolve(new(ActorId: id))!;
         var mind = PruneInactiveSuppressions(
             resumedAfterCancel ?? (Listen(Look(previous), directory, memory) with { Turns = previous.Turns + 1 }));
-        if (society != null)
+        // Whoever has only waited for the others to decide has already talked to them.
+        if (society != null && previous.Priority >= 0)
         {
             if (society.Talks(id) && contacts.TryGetValue(mind.Place, out var local))
             {
@@ -1145,8 +1148,19 @@ internal sealed partial class Behavior
             bool InTime(Route way, long stay) => kept.All(a => Between(way.Place, a, known, 0).Any(back => tick + way.Distance + stay <= LeaveAt(a, way.Place, back, mind.Profile.Home)));
             // It also ends if they only have to be close to something by then that they may not begin yet.
             if (leave <= tick || ToLeaveFor() != null) mind = ClearDiscretionaryForPreemption(mind, "commitment");
+            else if (companions.Count > 0 && previous.Priority >= 0)
+            {
+                hasFreeTime = true;
+                return mind;
+            }
             else
             {
+                // Somebody is coming along and isn't here yet. They wait before they decide what to do next, not after.
+                if (SlowCompany(mind) is var (who, until) && Math.Min(until, leave) is var end && end > tick)
+                {
+                    long wake = Math.Min(end, tick + ComputeSleepDelay(mind, actor, wants: false, blockedForShelter: false, depart, identity, directory));
+                    return mind with { Due = wake, Priority = Urgency(mind.Profile, wake), Choice = new(tick, "company", who, end) };
+                }
                 var (discRoute, discPlan, dwellingMind) = TryPlanDiscretionary(
                     mind, actor, identity, known, memory, hazardActive, leave, InTime, out mind, out discretionaryWalk, directory);
                 if (dwellingMind != null) return dwellingMind;

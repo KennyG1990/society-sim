@@ -120,7 +120,7 @@ def check(dotnet, archive):
         }
         by_id = {m["id"]: m for m in catalog["modules"]}
         for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),("commerce","procurementVersion"),("commerce","workshopVersion"),("commerce","businessVersion"),("commerce","leaseVersion"),("commerce","consumeVersion"),
-                                 ("social","rivalryVersion"),("social","mandateVersion"),("social","deceptionVersion"),("social","contestVersion"),("social","gossipDialogueVersion"),("social","tellableVersion"),("social","relationsVersion"),("social","standoffVersion"),("social","socialTextVersion"),("social","siteAnnouncementVersion"),
+                                 ("social","rivalryVersion"),("social","mandateVersion"),("social","deceptionVersion"),("social","contestVersion"),("social","gossipDialogueVersion"),("social","tellableVersion"),("social","relationsVersion"),("social","standoffVersion"),("behavior","companyVersion"),("social","socialTextVersion"),("social","siteAnnouncementVersion"),
                                  ("coalitions","normVersion"),
                                  ("commerce","processVersion"),("deliberation","comparisonVersion"),("deliberation","projectVersion"),("deliberation","decisionPacketVersion"),
                                  ("institutions","successionVersion"),("institutions","multiHeirEstateVersion"),("institutions","fundedDispatchVersion"),("institutions","secretBallotVersion"),

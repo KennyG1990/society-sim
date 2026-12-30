@@ -58,7 +58,7 @@ internal sealed partial class Behavior
     internal void WakeProject(string actor)
     {
         var m=minds[actor];
-        if (m.RetiredAt==null && m.Step==null && m.Due>tick)
+        if (m.RetiredAt==null && m.Step==null && DecidesAt(m)>tick)
             WakeDecision(m,m with { Search=null });
     }
 

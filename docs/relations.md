@@ -53,7 +53,7 @@ You can change the rules 100 times in a world. Sending the same revision again c
 
 ## Time together
 
-When people eat at the same table or work side by side, tell the engine once in a while with `recordTogether`. It takes 2 to 64 people and counts for each two of them. The answer says for how many pairs it counted. Visits that people make [in their free time](autonomy-rules.md) count by themselves.
+When people eat at the same table or work side by side, tell the engine once in a while with `recordTogether`. It takes 2 to 64 people and counts for each two of them. The answer says for how many pairs it counted. Visits that people make [in their free time](autonomy-rules.md) count by themselves, and so do the ways they go along with somebody.
 
 | Field of `together` | Meaning |
 | --- | --- |

@@ -150,6 +150,7 @@ internal sealed partial class Behavior
         var m=minds[id];
         if (m.Step is {} step)
         {
+            TrackOccupant(m,false);
             if (step.ActionId!=null) m=CancelIntent(m);
             if (m.Waiting) waiting--;
             else Require(queue.Remove(Key(m)),"Missing scheduler entry.");

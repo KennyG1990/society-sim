@@ -1264,7 +1264,7 @@ internal sealed partial class Behavior
             Choice = m.Step == null ? null : m.Choice,
             Directions = kept is { Length: > 0 } ? kept : null
         };
-        if (m.Step == null && m.Due > tick)
+        if (m.Step == null && DecidesAt(m) > tick)
         {
             Require(queue.Remove(Key(m)), "Missing decision.");
             updated = updated with { Due = tick, Priority = Urgency(m.Profile, tick) };

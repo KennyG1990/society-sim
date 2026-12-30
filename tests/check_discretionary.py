@@ -194,7 +194,43 @@ def run_checks(root: Path, dotnet: str, GameConnection):
         hashes.append(hashlib.sha256(os_path.read_bytes()).hexdigest())
     require(hashes[0] == hashes[1], f"Opt-out CLI checkpoints diverged: {hashes}")
 
+    check_company(root, dotnet, GameConnection, mods)
     print("PASS: V4-S5 discretionary intents CLI starter suite (all 3 modes, exclusions, reserveFloor, need preemption, mixed HostInterruptSuggested, br2 reload, opt-out parity).")
+
+
+def check_company(root, dotnet, GameConnection, mods):
+    """Ben likes Ada and goes along to the well and back, over the same lines that a host sends (#668)."""
+    behavior = next(m for m in mods["modules"] if m["id"] == "behavior")
+    require(behavior["companyVersion"] == 1, f"Unexpected companyVersion: {behavior.get('companyVersion')}")
+    config, slot = root / "company.json", root / "company.sim"
+    config.write_text(json.dumps({"version": 1, "world": "company", "provides": ["actorIds", "opportunities", "actionOutcomes"], "enable": ["identity", "behavior", "social"]}), encoding="utf-8")
+    with GameConnection(config, slot, dotnet) as g:
+        g.call("defineNeed", needId="water", capacity=100, decay=2)
+        g.call("defineResource", resourceId="water", capacity=1000)
+        g.call("defineAction", actionId="drink", version=1, resourceId="water", units=1, duration=3, effects=[{"needId": "water", "delta": 60}])
+        g.call("supplyTarget", targetId="spring", resourceId="water", units=900, revision=1)
+        g.call("setupAutonomy", sites=[{"siteId": "home", "neighbors": ["well"], "targets": []}, {"siteId": "well", "neighbors": ["home"], "targets": ["spring"]}])
+        for revision, (here, there) in enumerate((("home", "well"), ("well", "home")), 1):
+            g.call("reviseHabitat", revision=revision, kind="connect", siteId=here, other=there, cost=3)
+        for who, level in (("ada", 60), ("ben", 100)):
+            g.call("bindActor", hostKey=who, actorId=who, kind="person")
+            g.call("addNeed", actorId=who, needId="water", level=level)
+        free = {"enabled": True, "socialWeight": 0, "gatheringWeight": 0, "selfMaintenanceWeight": 0, "companyWeight": 100}
+        g.call("enrollActor", actorId="ada", home="home", threshold=75)
+        rejected(lambda: g.call("enrollActor", actorId="ben", home="home", threshold=50, discretionary=free | {"companyWeight": 201}))
+        g.call("enrollActor", actorId="ben", home="home", threshold=50, discretionary=free)
+        g.call("recordSocial", eventId="like", tick=0, actorId="ben", kind="bond", other="ada", affinity=50)
+        g.call("advanceAutonomy", until=1, budget=64, batch=1)
+        actors = [g.call("autonomyStatus", actorId=who)["actor"] for who in ("ada", "ben")]
+        require(all(a["step"]["destination"] == "well" for a in actors) and actors[0]["step"]["dueTick"] == actors[1]["step"]["dueTick"], f"They don't set out together: {actors}")
+        active = g.call("discretionaryStatus", actorId="ben")["actors"][0]["active"]
+        require(active["kind"] == "goAlong" and active["peerActorId"] == "ada" and active["targetSiteId"] == "well" and "together" not in active, f"Unexpected intent: {active}")
+        g.call("advanceAutonomy", until=4, budget=64, batch=2)
+        active = g.call("discretionaryStatus", actorId="ben")["actors"][0]["active"]
+        require(active["together"] is True, f"They've come there together: {active}")
+        g.call("save")
+    with GameConnection(config, slot, dotnet) as g:
+        require(g.call("discretionaryStatus", actorId="ben")["actors"][0]["active"] == active, "Opening changed it.")
 
 
 if __name__ == "__main__":
