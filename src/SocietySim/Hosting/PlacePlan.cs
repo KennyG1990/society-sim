@@ -176,6 +176,7 @@ internal sealed partial class Behavior
             internal bool Better(int a, int b) => Way ? a < b : a > b;
             internal bool Limits => Min > 0 || Max < (Way ? MaxWay : MaxRelation);
             internal int Broken(int value) => value < Min || value > Max ? 1 : 0;
+            internal bool TooMuch(int value) => Way ? value < Min : value > Max;
         }
 
         private readonly record struct Effect(int Broken, long Score)
@@ -417,17 +418,6 @@ internal sealed partial class Behavior
             return all;
         }
 
-        private Effect With(int kind, int spot, List<(Rule Rule, int Spot, int Value)> touched)
-        {
-            var sum = Own(kind, spot);
-            foreach (var (rule, there, before) in touched)
-            {
-                int value = Asked(rule, there)[spot];
-                if (rule.Better(value, before)) sum += new Effect(rule.Broken(value) - rule.Broken(before), rule.Points[value] - rule.Points[before]);
-            }
-            return sum;
-        }
-
         // The best free spot for a thing that has none at the moment. If it had one, only a better one will do.
         private bool Settle(int thing, int before, bool whole)
         {
@@ -452,7 +442,7 @@ internal sealed partial class Behavior
                     int value = asked[s];
                     if (!rule.Better(value, now)) continue;
                     score[s] += points[value] - points[now];
-                    if (rule.Limits) broken[s] += rule.Broken(value) - brokenNow;
+                    if (rule.Limits) broken[s] += whole ? Math.Max(rule.Broken(value) - brokenNow, 0) : rule.Broken(value) - brokenNow;
                 }
             }
             (int Spot, Effect Effect)? best = before >= 0 ? (before, new(broken[before], score[before])) : null;
@@ -512,23 +502,38 @@ internal sealed partial class Behavior
             foreach (bool notYet in new[] { false, true })
                 for (int k = 0; k < things.Length; k++)
                     for (int i = (notYet ? things[k].Later : things[k].Count ?? 1) ?? 0; i > 0; i--) Add(k, notYet);
-            // What's only for later always goes last. Once they start with what fits in the fewest places and once in the order of the question, and the better plan counts.
-            int[] choices = [.. fits.Select(f => f.Count(x => x))];
-            int[] listed = [.. Enumerable.Range(standing, kinds.Count - standing).OrderBy(t => later[t])], tight = [.. listed.OrderBy(t => later[t]).ThenBy(t => choices[kinds[t]])];
-            Improve(tight);
-            if (!tight.SequenceEqual(listed))
+            int[] all = [.. Enumerable.Range(standing, kinds.Count - standing).OrderBy(t => later[t])], now = [.. all.Where(t => !later[t])];
+            Arrange(all);
+            // Nothing that's needed now goes without a place because of something for later. If it would, that has to take what's left.
+            if (now.Length < all.Length && now.Count(t => at[t] < 0) is int missing and > 0)
             {
-                var (first, spotsThen) = (Rated(), at.ToArray());
-                foreach (int t in listed) Take(t);
-                Improve(listed);
-                if (!Rated().Beats(first)) Return(listed, spotsThen);
+                int[] together = at.ToArray();
+                foreach (int t in all) Take(t);
+                Arrange(now);
+                if (now.Count(t => at[t] < 0) < missing) Fill(all);
+                else Return(all, together);
             }
-            Obey(listed);
             return Answer(explain);
         }
 
+        // Once they start with what fits in the fewest places and once in the order of the question, and the better plan counts.
+        private void Arrange(int[] listed)
+        {
+            int[] choices = [.. fits.Select(f => f.Count(x => x))], tight = [.. listed.OrderBy(t => later[t]).ThenBy(t => choices[kinds[t]])];
+            Improve(tight);
+            if (!tight.SequenceEqual(listed))
+            {
+                var (first, spotsThen) = (Rated(listed), at.ToArray());
+                foreach (int t in listed) Take(t);
+                Improve(listed);
+                if (!Rated(listed).Beats(first)) Return(listed, spotsThen);
+            }
+            Obey(listed);
+            Fill(listed);
+        }
+
         // Something without a place is worse than any score.
-        private Effect Rated() => Whole() + new Effect(at.Count(s => s < 0), 0);
+        private Effect Rated(int[] order) => Whole() + new Effect(order.Count(t => at[t] < 0), 0);
 
         private void Return(int[] order, int[] before)
         {
@@ -558,7 +563,7 @@ internal sealed partial class Behavior
                 for (int i = 0; i < order.Length; i++)
                     for (int j = i + 1; j < order.Length; j++) changed |= Swap(order[i], order[j]);
                 // One field alone doesn't cross the river if the others are over there. All of them together do.
-                foreach (int[] these in alike.Where(a => a.Length > 1)) changed |= Anew(these);
+                foreach (int[] these in alike.Where(a => a.Length > 1)) changed |= Anew(these, order);
                 if (!changed) foreach (int[] these in alike) changed |= Insist(these, order);
                 moves++;
             }
@@ -572,12 +577,12 @@ internal sealed partial class Behavior
             {
                 int[] inTheWay = [.. blocks[spot].Append(spot).Select(s => holds[s]).Where(t => t >= 0 && t != thing)];
                 if (at[thing] == spot || inTheWay.Any(t => t < standing)) continue;
-                var (rated, before) = (Rated(), at.ToArray());
+                var (rated, before) = (Rated(order), at.ToArray());
                 Take(thing);
                 foreach (int t in inTheWay) Take(t);
                 Put(thing, spot);
                 foreach (int t in order) if (t != thing) Settle(t, Take(t), whole: false);
-                if (Rated().Beats(rated)) return true;
+                if (Rated(order).Beats(rated)) return true;
                 Return(order, before);
             }
             return false;
@@ -599,12 +604,12 @@ internal sealed partial class Behavior
             return wishes[kind] = [.. Enumerable.Range(0, spots.Length).Where(s => fits[kind][s]).Select(s => (Spot: s, Effect: Alone(s))).OrderBy(s => s.Effect.Broken).ThenByDescending(s => s.Effect.Score).Take(MaxWishes).Select(s => s.Spot)];
         }
 
-        private bool Anew(int[] these)
+        private bool Anew(int[] these, int[] order)
         {
-            var (rated, before) = (Rated(), at.ToArray());
+            var (rated, before) = (Rated(order), at.ToArray());
             foreach (int t in these) Take(t);
             foreach (int t in these) Settle(t, -1, whole: false);
-            if (Rated().Beats(rated)) return true;
+            if (Rated(order).Beats(rated)) return true;
             Return(these, before);
             return false;
         }
@@ -612,24 +617,39 @@ internal sealed partial class Behavior
         // A limit is a limit. Whatever can't keep to one, or makes something else break one, gets no place.
         private void Obey(int[] order)
         {
-            var without = new List<int>();
             while (true)
             {
-                int now = Whole().Broken, worst = -1, least = now;
+                int worst = -1, least = int.MaxValue;
                 foreach (int t in order.Reverse())
                 {
-                    if (at[t] < 0) continue;
-                    bool outside = Own(kinds[t], at[t]).Broken > 0;
+                    if (at[t] < 0 || Own(kinds[t], at[t]).Broken == 0 && !Harms(t)) continue;
                     int spot = Take(t), left = Whole().Broken;
                     Put(t, spot);
-                    // What's outside its own limits has to go, even if something else needs it there.
-                    if (left < least || outside && worst < 0) (worst, least) = (t, Math.Min(left, least));
+                    if (left < least) (worst, least) = (t, left);
                 }
-                if (worst < 0) break;
+                if (worst < 0) return;
                 Take(worst);
-                without.Add(worst);
             }
-            foreach (int t in order) if (without.Contains(t)) Settle(t, -1, whole: true);
+        }
+
+        // Whether it's too loud or too close for one of the others. Whose limit is broken by what stands there already doesn't mind one more.
+        private bool Harms(int thing)
+        {
+            for (int u = 0; u < kinds.Count; u++)
+                if (u != thing && at[u] >= 0)
+                    foreach (var rule in rules[kinds[u]])
+                        if (rule.Limits && rule.Counts[kinds[thing]] && rule.TooMuch(Between(rule, at[u], at[thing])) && !rule.TooMuch(Value(rule, at[u], standing).Value)) return true;
+            return false;
+        }
+
+        // Whatever has no place gets one that breaks no limit, if there is one. That can make another place possible, so they look again.
+        private void Fill(int[] order)
+        {
+            for (bool more = true; more;)
+            {
+                more = false;
+                foreach (int t in order) more |= at[t] < 0 && Settle(t, -1, whole: true);
+            }
         }
 
         private PlacePlan Answer(bool explain)

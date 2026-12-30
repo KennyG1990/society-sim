@@ -125,10 +125,11 @@ internal static class PlaceWaysContract
     // A border that Ada may not cross is no way for her. Ben may cross it.
     private static void ThroughABorder(string directory)
     {
-        using var land = new Land(Path.Combine(directory, "border.sim"), ["camp", "fort", "well"], [("camp", "fort", 1), ("fort", "camp", 1), ("fort", "well", 1), ("well", "fort", 1), ("camp", "well", 8), ("well", "camp", 8)]); var game = land.Game;
-        land.Person(Ada, "camp"); land.Person(Ben, "camp", "crown"); land.To(1); foreach (string who in new[] { Ada, Ben }) land.Visit(who, "fort", "well"); RubricWay[] ways = [new() { SiteId = "well", Points = -1 }];
-        Require(land.Ask(Ada, ways, "camp").Score == -2, "Through the fort."); game.DefineRegion(new("def", land.Now, "land", SiteIds: ["fort"])); game.SetRegionPolicy(new("shut", land.Now, "land", GateTransit: true, AllowNeutralAccess: false, AllowedAffiliations: ["crown"]));
-        Require(land.Ask(Ada, ways, "camp").Score == -8 && land.Ask(Ben, ways, "camp").Score == -2, $"Ada has to go around, and Ben doesn't: {land.Ask(Ada, ways, "camp").Score}, {land.Ask(Ben, ways, "camp").Score}.");
+        using var land = new Land(Path.Combine(directory, "border.sim"), ["camp", "hall", "fort", "well"], [("camp", "hall", 1), ("hall", "camp", 1), ("hall", "fort", 1), ("fort", "hall", 1), ("fort", "well", 1), ("well", "fort", 1), ("camp", "well", 8), ("well", "camp", 8)]); var game = land.Game;
+        land.Person(Ada, "camp"); land.Person(Ben, "camp", "crown"); land.To(1); foreach (string who in new[] { Ada, Ben }) land.Visit(who, "hall", "fort", "well"); RubricWay[] ways = [new() { SiteId = "well", Points = -1 }];
+        Require(land.Ask(Ada, ways, "camp").Score == -3, "Through the hall and the fort."); game.DefineRegion(new("def", land.Now, "land", SiteIds: ["fort"])); game.SetRegionPolicy(new("shut", land.Now, "land", GateTransit: true, AllowNeutralAccess: false, AllowedAffiliations: ["crown"]));
+        // Nobody stands at the border, so they only know it from before.
+        Require(land.Ask(Ada, ways, "camp").Score == -8 && land.Ask(Ben, ways, "camp").Score == -3, $"Ada has to go around, and Ben doesn't: {land.Ask(Ada, ways, "camp").Score}, {land.Ask(Ben, ways, "camp").Score}.");
     }
 
     // The game can say how far it is from places that aren't on the map. From there on, people know the rest themselves.

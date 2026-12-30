@@ -10,7 +10,7 @@ internal static class PlacePlansContract
     internal static void Check(string directory)
     {
         if (directory == "show") { Show(); return; }
-        foreach (var scene in new Action[] { TheSameRules, AlmostTheBest, WhatTheyAreCalled, BetterTogether, TheHarbor, WhoFoundsIt, WhatStandsStays, RoomForLater, WhatBlocksWhat, NoPlaceForIt, Refused, NothingChanges }) scene();
+        foreach (var scene in new Action[] { TheSameRules, AlmostTheBest, NothingBetterNearby, WhatTheyAreCalled, BetterTogether, TheHarbor, WhoFoundsIt, WhatStandsStays, RoomForLater, NowBeforeLater, RoomForBoth, WhatBlocksWhat, NoPlaceForIt, Refused, NothingChanges }) scene();
         Console.WriteLine("PASS: #742 places planned together");
     }
 
@@ -161,6 +161,15 @@ internal static class PlacePlansContract
     }
 
     // Whatever a plan says about a thing, choosePlace says as well about its spot, with everything else where the plan puts it. No spot is used twice, or next to one that it blocks, and every limit holds.
+    // Which of them are at a place that keeps to their limits.
+    private static bool[] Keeps(EngineSession game, Mixed land, (string Thing, string Spot)[] all)
+    {
+        var built = land.Built(all); var fine = new Dictionary<string, HashSet<string>>();
+        foreach (string rubric in all.Select(x => land.Things.Single(t => t.ThingId == x.Thing).RubricId).OfType<string>().Distinct())
+            fine[rubric] = [.. land.Who.Select(who => (game.ChoosePlace(new(who, rubric) { Options = built, Explain = true }).Places ?? []).Select(p => p.Id)).Aggregate((a, b) => a.Intersect(b))];
+        return [.. all.Select(x => land.Things.Single(t => t.ThingId == x.Thing).RubricId is not { } r || fine[r].Contains(x.Spot))];
+    }
+
     private static void TheSameRules()
     {
         int placed = 0, without = 0, limited = 0;
@@ -195,6 +204,15 @@ internal static class PlacePlansContract
             }
             Require(plan.Score == whole / land.Who.Length, $"{seed}: {plan.Score} together, and {whole} for {land.Who.Length}."); without += plan.Things.Count(t => t.OptionId == null);
             Require(plan.Things.All(t => (t.OptionId == null) == (t.Blocker != null)), $"{seed}: a place and a reason for none.");
+            // Who stands there within the limits stays within them. And nothing goes without a place if there's still one where nobody minds it.
+            (string Thing, string Spot)[] stood = [.. land.Stands.Select(s => (s.ThingId, s.OptionId))]; bool[] before = Keeps(game, land, stood), kept = Keeps(game, land, all);
+            Require(before.Zip(kept.TakeLast(stood.Length)).All(p => !p.First || p.Second), $"{seed}: the plan harms what stands there: {Where(plan)}.");
+            var open = land.Spots.Where(s => !all.Any(x => x.Spot == s.OptionId || s.Blocks?.Contains(x.Spot) == true || land.Spots.Single(o => o.OptionId == x.Spot).Blocks?.Contains(s.OptionId) == true)).ToArray();
+            foreach (string thing in plan.Things.Where(t => t.OptionId == null).Select(t => t.ThingId).Distinct())
+                foreach (var s in open)
+                {
+                    bool[] more = Keeps(game, land, [.. all, (thing, s.OptionId)]); Require(!more[^1] || kept.Zip(more).Any(p => p.First && !p.Second), $"{seed}: {thing} could still be at {s.OptionId}: {Where(plan)}.");
+                }
         }
         Require(placed > 700 && without > 100 && limited > 20, $"Setup: {placed} placed, {without} without a place, {limited} outside their limits.");
     }
@@ -220,10 +238,29 @@ internal static class PlacePlansContract
             Try(0, [.. land.Stands]);
             Require(plan.Score <= most, $"{seed}: better than the best."); all++; if (plan.Score == most) best++; lost += most - plan.Score; range += most - least;
         }
-        Require(all > 60 && best * 10 > all * 9 && lost * 500 < range, $"{best} of {all} are the best there is, and {lost} of {range} points are lost.");
+        Require(all > 60 && best * 100 >= all * 94 && lost * 1_000 < range, $"{best} of {all} are the best there is, and {lost} of {range} points are lost.");
     }
 
     // The same land with other names for everything gets the same plan.
+    // Moving one thing or letting two of them trade places never makes it better.
+    private static void NothingBetterNearby()
+    {
+        int tried = 0;
+        for (int seed = 0; seed < 150; seed++)
+        {
+            var land = new Mixed(2_000 + seed, 12, 4, limits: false); using var game = land.Start(); var plan = land.Plan(game); int first = land.Stands.Length;
+            var none = land.Things.Select(t => t with { Count = 0, Later = null }).ToArray(); var all = land.Stands.Concat(plan.Things.Where(t => t.OptionId != null).Select(t => new PlanStand(t.ThingId, t.OptionId!))).ToArray();
+            long Score(PlanStand[] those) => game.PlanPlaces(new(land.Who, none, land.Spots) { Stands = those }).Score; bool Blocks(string a, string b) => a == b || land.Spots.Any(s => s.OptionId == a && s.Blocks?.Contains(b) == true || s.OptionId == b && s.Blocks?.Contains(a) == true);
+            Require(Score(all) == plan.Score, $"{seed}: {plan.Score}, and {Score(all)} once it stands.");
+            for (int i = first; i < all.Length; i++)
+            {
+                foreach (var s in land.Spots) if (!all.Where((_, o) => o != i).Any(o => Blocks(o.OptionId, s.OptionId))) { tried++; Require(Score([.. all.Select((x, o) => o == i ? x with { OptionId = s.OptionId } : x)]) <= plan.Score, $"{seed}: {all[i]} is better at {s.OptionId}."); }
+                for (int j = i + 1; j < all.Length; j++) { tried++; Require(Score([.. all.Select((x, o) => o == i ? x with { OptionId = all[j].OptionId } : o == j ? x with { OptionId = all[i].OptionId } : x)]) <= plan.Score, $"{seed}: {all[i]} and {all[j]} should trade places."); }
+            }
+        }
+        Require(tried > 3_000, $"Setup: {tried} tried.");
+    }
+
     private static void WhatTheyAreCalled()
     {
         for (int seed = 0; seed < 150; seed++)
@@ -338,6 +375,26 @@ internal static class PlacePlansContract
     }
 
     // Two spots that overlap can't both be used, whichever of them says so. What stands there blocks as well.
+    private static void NowBeforeLater()
+    {
+        // Everybody hears the forge everywhere. The two homes that may come one day would be better off without it, but it's needed now.
+        using var game = Street(); game.DefineRubric(new("calm", 1) { Relations = [new("noise") { Incoming = true, Kind = "Forge", Max = 300 }] });
+        PlaceOption[] spots = [.. Enumerable.Range(0, 3).Select(i => new PlaceOption($"s{i}") { Relations = [.. Enumerable.Range(0, 3).Where(o => o != i).Select(o => new SiteRelation("noise", $"s{o}", 500))] })];
+        var plan = game.PlanPlaces(new(["ada"], [new("Home") { RubricId = "calm", Count = 0, Later = 2 }, new("Forge")], spots)); Require(Where(plan) == "Home@limits Home@limits Forge@s0", $"The forge is needed: {Where(plan)}");
+        // If the homes are needed now as well, one thing gives way instead of two.
+        plan = game.PlanPlaces(new(["ada"], [new("Home") { RubricId = "calm", Count = 2 }, new("Forge")], spots)); Require(plan.Things.Where(t => t.ThingId == "Home").All(t => t.OptionId != null) && plan.Things[^1].Blocker == "limits", $"The forge gives way: {Where(plan)}");
+        // What stands there within its limits is safe from two forges, too, though it wouldn't help to take away only one of them.
+        plan = game.PlanPlaces(new(["ada"], [new("Home") { RubricId = "calm", Count = 0 }, new("Forge") { Count = 2 }], spots) { Stands = [new("Home", "s1")] }); Require(Where(plan) == "Forge@limits Forge@limits", $"The home was there first: {Where(plan)}");
+    }
+
+    // The place in the middle is the best, but whoever takes it needs all three. Then there's nothing left for the other one.
+    private static void RoomForBoth()
+    {
+        using var game = Street(); game.DefineRubric(new("view", 1) { Weights = [new("view", 10)] });
+        PlaceOption[] spots = Street(3, (i, s) => s with { Attributes = new() { ["view"] = i == 1 ? 90 : 0 }, Blocks = i == 1 ? ["s0", "s2"] : null }); PlanThing[] both = [new("Manor") { RubricId = "view" }, new("Shed")];
+        Require(Where(game.PlanPlaces(new(["ada"], both[..1], spots))) == "Manor@s1", "Alone it takes the middle."); var plan = game.PlanPlaces(new(["ada"], both, spots)); Require(plan.Things.All(t => t.OptionId is "s0" or "s2"), $"Room for both: {Where(plan)}");
+    }
+
     private static void WhatBlocksWhat()
     {
         using var game = Street(); PlanThing[] three = [new("Shed") { Count = 3 }];

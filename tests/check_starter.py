@@ -153,7 +153,7 @@ def check(dotnet, archive):
             if spec.get(feature+"Version")!=(2 if feature=="retirement" else 1):
                 raise ValueError(f"Missing {feature} contract")
         if not {"permitOffer","reportReach","retireActor","stopJourney","setCommitment","reportDirection","setHelpPolicy","helpIntent","respondHelp",
-                "reconcileNeedLevel","interruptActivity","continueActivity","reviseHabitat","knownSite","knownRelations",
+                "reconcileNeedLevel","interruptActivity","continueActivity","reviseHabitat","knownSite","knownRelations","planPlaces",
                 "setRouteLearning","routeStatus","defineProcedure","openOrder","transferOrder",
                 "reportFacility","orderStatus","orderFact","returnOrder","depositOrder","reportPickup","cancelOperation","cancelStep",
                 "behaviorStatuses","autonomyStatuses","tryRespondAutonomy","tryRespondExecution","preemptExecution","setTargetReplenishment",
