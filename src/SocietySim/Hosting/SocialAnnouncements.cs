@@ -256,6 +256,13 @@ internal sealed partial class Social
         }
     }
 
+    // For everything that happens without an event of its own. A save has no announcements that have ended by its latest tick.
+    private void GetsTo(long at)
+    {
+        Tick = Math.Max(Tick, at);
+        PruneAnnouncements(Tick);
+    }
+
     internal void PruneAnnouncements(long currentTick)
     {
         if (announcementsOrder.Count == 0 || currentTick < earliestLearnUntil) return;
@@ -481,7 +488,7 @@ internal sealed partial class Social
     internal SocialAnnouncementRecord[]? CaptureAnnouncements() =>
         announcementsOrder.Count == 0 ? null : announcementsOrder.ToArray();
 
-    private void RestoreAnnouncements(SocialAnnouncementRecord[]? saved, ActorIdentities ids)
+    private void RestoreAnnouncements(SocialAnnouncementRecord[]? saved, ActorIdentities ids, long latest)
     {
         if (saved == null) return;
         if (saved.Length == 0 || saved.Length > MaxAnnouncements)
@@ -566,12 +573,15 @@ internal sealed partial class Social
             AddAnnouncementEntry(ann);
         }
         Tick = Math.Max(Tick, lastTick);
-        // Any surviving active announcement must still be learnable at the final social clock, and cannot remain retracted.
+        // Any surviving active announcement must still be learnable at the latest event, and cannot remain retracted.
+        latest = Math.Max(latest, lastTick);
         foreach (var ann in saved)
         {
-            Check(ann.LearnUntil > Tick);
+            Check(ann.LearnUntil > latest);
             if (ann.Retracts == null) Check(!retractionByTarget.ContainsKey(ann.AnnouncementId));
         }
+        // Time together and standoffs used to leave the ones in that had ended by then.
+        PruneAnnouncements(Tick);
         // Saves from before #561 don't have it with what was told yet.
         var unheard = saved.Where(ann => ann.Retracts != null && TakenBackUnheard(ann.Retracts, Tick)).ToDictionary(ann => ann.Retracts!, ann => ann.Tick, StringComparer.Ordinal);
         if (unheard.Count == 0) return;
