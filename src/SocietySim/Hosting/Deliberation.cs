@@ -241,6 +241,8 @@ internal sealed partial class Behavior
         var trip=hereHazardScore>0 ? UnderWay(mind,available) : null;
         int cameFor=trip==null ? -1 : Array.FindIndex(options,o=>o.Target.TargetId==trip.First.Target.TargetId && o.Rule.ActionId==trip.First.Rule.ActionId);
         if (trip!=null && cameFor<0) options[cameFor=options.Length-1]=trip.First;
+        // They think of one step first, then of two, and so on. Otherwise someone who can't get through everything only ever thinks of what begins
+        // with the first one: have a nap and then work, and after the nap the same again. Working right away comes later, so they never get to it (#749).
         // Number each node in preorder. Skip entire tried subtrees without materializing them.
         // Only a prefix of at most depth-1 edges needs to be revalidated on a later turn.
         var spans=new int[goal.Depth];
@@ -252,16 +254,18 @@ internal sealed partial class Behavior
         int rounds=hazardActive && options.Any(o=>Ways(o.Route,here,known,identity.ActorId,true).Any(w=>w.Distance<o.Route.Distance)) ? 2 : 1;
         // Whoever has to be somewhere later starts the search again when that changes. Something they had no time for can fit then.
         string? frontier=projects ? Hash(new { goal.Revision,mind.Place,hint=ahead.Count==0 ? (object?)hint : new { hint,ahead=ahead.Select(a=>new { a.Rule.GoalId,a.Start }) },
-            dangers=hazardActive ? options.Select(o=>o.Route.Danger).Append(hereHazardScore) : null,
+            shortFirst=true,dangers=hazardActive ? options.Select(o=>o.Route.Danger).Append(hereHazardScore) : null,
             options=options.Select(o=>new { o.Target.TargetId,o.Rule.ActionId,o.Rule.Version,o.Target.Available,o.Route.Distance }) }) : null;
-        int round=spans[0]*options.Length, nodes=rounds*round;
+        int round=spans.Sum()*options.Length, nodes=rounds*round;
         int resume=projects && mind.Search?.Frontier==frontier && mind.Search?.Cursor is int pos && pos>0 && pos<nodes ? pos : 0;
-        int cursor=0,rechecked=0;
+        int cursor=0,rechecked=0,steps=0;
         string? selected=null;
         var used=new Dictionary<string,int>(StringComparer.Ordinal);
         var ways=new Dictionary<string,Dictionary<string,Route>>(StringComparer.Ordinal);
         var history=mind;
-        int expanded=0, length=0;
+        int expanded=0, looked=0, length=0;
+        // They go over the beginnings again for every length. That isn't counted, but it has an end too.
+        bool Enough() => expanded>=goal.Budget || looked>=goal.Budget*goal.Depth;
         Plan? best=null;
         // Compare gain per elapsed tick. Replanning must not let a successful preparatory
         // step keep collecting the entire value of a distant outcome on every turn.
@@ -332,20 +336,25 @@ internal sealed partial class Behavior
             [.. move.Next.Select((l,i)=>new NeedEffect(l.NeedId,Level(l,move.End)-Level(actor.Levels[i],move.End)))],known,actor);
         void Explore(LevelState[] levels, long[] missing, long at, string place, int depth, long cost, Option? first, string? follow, long prefBps = 10_000, long danger = 0, bool open = false, long walked = 0, long? since = null)
         {
-            if (depth>=goal.Depth || expanded>=goal.Budget) return;
+            if (depth>=steps || Enough()) return;
             if (!ways.TryGetValue(place,out var paths))
                 ways[place]=paths=(Journey(identity.ActorId)==null ? Routes(place,known,identity.ActorId) :
                     WeightedRoutes(place,known,null,identity.ActorId,careful:true)).ToDictionary(x=>x.Place);
-            int start=cursor;
+            int start=cursor,span=spans[goal.Depth-steps+depth];
             for (int index=0;index<options.Length;index++)
             {
-                int atNode=start+index*spans[depth];
-                if (atNode+spans[depth]<=resume) { cursor=atNode+spans[depth]; continue; }
-                if (expanded>=goal.Budget) { cursor=atNode; return; }
+                int atNode=start+index*span;
+                if (atNode+span<=resume) { cursor=atNode+span; continue; }
+                if (Enough()) { cursor=atNode; return; }
                 var o=options[index];
                 if (atNode<resume) rechecked++;
-                else expanded++;
-                cursor=atNode+spans[depth];
+                else
+                {
+                    looked++;
+                    // The beginning of a plan has been counted already, when it was a plan of its own.
+                    if (depth==steps-1) expanded++;
+                }
+                cursor=atNode+span;
                 if (!paths.TryGetValue(o.Route.Place,out var liked)) continue;
                 string id=o.Target.TargetId;
                 int prior=used.GetValueOrDefault(id);
@@ -371,14 +380,18 @@ internal sealed partial class Behavior
                 cursor=atNode+1;
                 Explore(move.Next,move.Left,move.End,o.Route.Place,depth+1,move.Expense,move.Head,move.Follow,move.Preference,move.Danger,move.Open,move.Walked,move.LeftAt);
                 used[id]=prior;
-                if (expanded>=goal.Budget) return;
+                if (Enough()) return;
             }
         }
-        Explore(actor.Levels,now,tick,mind.Place,0,0,null,null);
-        if (rounds>1 && best==null && expanded<goal.Budget) Explore(actor.Levels,now,tick,mind.Place,0,0,null,null);
+        void Think()
+        {
+            for (steps=1;steps<=goal.Depth && !Enough();steps++) Explore(actor.Levels,now,tick,here,0,0,null,null);
+        }
+        Think();
+        if (rounds>1 && best==null && !Enough()) Think();
         // At every stop they start thinking again. In danger there's no time for that: until they get back to what they set off for, it's worth
         // what it was worth when they left. So they don't turn back for something smaller that they happen to think of first (#458).
-        if (trip!=null && cursor<(cameFor+1)*spans[0])
+        if (trip!=null && cursor<round-(options.Length-1-cameFor)*spans[0])
         {
             foreach (var way in Ways(trip.First.Route,mind.Place,known,identity.ActorId,true))
             {
