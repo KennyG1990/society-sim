@@ -791,9 +791,9 @@ internal static class SustainedLeadWakeContract
     // just as they'd leave for it if they were awake, and do their share afterwards.
     private static void WorkThatCanWait(string directory)
     {
-        foreach (int first in new[] { 30, 28 }) foreach (bool works in new[] { false, true })
+        foreach (int first in new[] { 30, 28 }) foreach (bool works in new[] { false, true }) foreach (bool asks in new[] { false, true })
         {
-            using var s = EngineSession.Connect(new(1, "slw-share", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"slw-share-{first}-{works}.sim"));
+            using var s = EngineSession.Connect(new(1, "slw-share", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"slw-share-{first}-{works}-{asks}.sim"));
             s.DefineNeed(new("energy", 100, 0)); s.DefineNeed(new("duty", 100, 0)); s.DefineResource(new("slot", 1_000)); s.DefineAction(new("patrol", 1, "slot", 1, 1, [new("duty", 1)])); s.DefineAction(new("sweep", 1, "slot", 1, 1, [new("duty", 1)]));
             s.SupplyTarget(new("post", "slot", 900, 1)); s.SupplyTarget(new("yard broom", "slot", 900, 1));
             s.SetupAutonomy(new([new("home", ["yard"], ["yard broom"]) { Attributes = new() { ["clean"] = 0 } }, new("yard", ["home"], ["post"])], Retention: 500)); s.ReviseHabitat(new(1, "connect", "home", "yard", 5)); s.ReviseHabitat(new(2, "connect", "yard", "home", 5));
@@ -808,13 +808,43 @@ internal static class SustainedLeadWakeContract
             for (int t = 4; t <= 60; t++)
             {
                 To(t); if (up > 0) continue;
+                // Either the game asks in every tick, or they have to wake up by themselves.
+                if (!asks && s.SustainedActivityStatus(new("a")).Active.Single().PendingReleaseReason == null) continue;
                 var rest = s.ReportSustainedActivity(new("slw-share", $"asleep-{t}", "a", nap, "nap", "occupied", t, Elapsed: t - 3, SafeInterrupt: true));
                 if (rest.Decision == "continue") continue;
                 up = t; Require(rest.Resume.CommitmentGoalId == "guard", $"First share after {first}: they get up at {t} for {rest.Resume}."); s.ReportSustainedActivity(new("slw-share", "out", "a", nap, "nap", "released", t, Elapsed: t - 3)); To(t);
             }
             var goals = s.ReadAutonomy(new("a")).Actor!.Goals!; long? kept = goals.Single(g => g.Rule.GoalId == "guard").Fulfilled;
-            Require(up == 25 && kept == 30, $"Share every {first} ticks {works}: up at {up}, kept {kept}.");
+            Require(up == 25 && kept == 30, $"Share every {first} ticks {works}, asked {asks}: up at {up}, kept {kept}.");
             Require(!works || goals.Single(g => g.Rule.GoalId != "guard").Fulfilled >= first, $"The share comes afterwards. {string.Join(" ", goals.Select(g => g.ToString()))}");
+        }
+    }
+
+    // The other way round: they've been told where their next share can be done, and it's more important than the promise that they've made at home. But if they left for it, they'd miss that. Awake, they'd stay. So they don't get up for the share.
+    private static void WorkThatWouldCostThem(string directory)
+    {
+        foreach (bool asks in new[] { false, true })
+        {
+            using var s = EngineSession.Connect(new(1, "slw-cost", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"slw-cost-{asks}.sim"));
+            s.DefineNeed(new("energy", 100, 0)); s.DefineNeed(new("duty", 100, 0)); s.DefineResource(new("slot", 1_000)); s.DefineAction(new("patrol", 1, "slot", 1, 1, [new("duty", 1)])); s.DefineAction(new("sweep", 1, "slot", 1, 1, [new("duty", 1)]));
+            s.SupplyTarget(new("post", "slot", 900, 1)); s.SupplyTarget(new("broom", "slot", 900, 1));
+            s.SetupAutonomy(new([new("home", ["yard"], ["broom"]) { Attributes = new() { ["safe"] = 0 } }, new("yard", ["home"], ["post"])], Retention: 500)); s.ReviseHabitat(new(1, "connect", "home", "yard", 5)); s.ReviseHabitat(new(2, "connect", "yard", "home", 5));
+            s.BindActor(new("a", "a", "unit", Affiliations: ["north"])); s.AddNeed(new("a", "energy", 10)); s.AddNeed(new("a", "duty", 90)); s.EnrollActor(new("a", "home", 50));
+            s.DefineSustainedActivity(new("nap", 1, "home", IntervalTicks: 10, MinDuration: 1, MaxDuration: 200, [new("energy", 1)], StopThreshold: 100, CheckInterval: 1, SafeInterruptInterval: 1, Importance: 30, SafeToInterruptBeforeMin: true));
+            s.SetCommitment(new("a", "chore", "ops", 1, "sweep", 28, 31, Importance: 40, TargetId: "broom")); long batch = 0; void To(long tick) => s.AdvanceAutonomy(new(tick, 64, ++batch));
+            To(0); string nap = s.SustainedActivityStatus(new("a")).Active.Single().OccurrenceId; s.ReportSustainedActivity(new("slw-cost", "in", "a", nap, "nap", "entered", 0)); To(10);
+            Require(s.SetGroupPlan(new("north", 1, "home", [new("order", "safe", 60) { Enough = 9 }]) { Importance = 60, Stay = 0 }) && s.OfferProject(new("north", "watch", 1, ["order"]) { ActionId = "patrol", TargetId = "post", Within = 200 }), "Setup: work for the group."); To(11);
+            string share = s.ReadAutonomy(new("a")).Actor!.Goals!.Single(g => g.Rule.GoalId != "chore").Rule.GoalId; s.ReportDirection(new("a", share, 1, 1, 11, 180, "yard", "post", "scout", "reported"));
+            Require(s.SustainedActivityStatus(new("a")).Active.Single().PendingReleaseReason == null, "Setup: still asleep."); long up = 0;
+            for (int t = 24; t <= 60; t++)
+            {
+                To(t); if (up > 0 || !asks && s.SustainedActivityStatus(new("a")).Active.Single().PendingReleaseReason == null) continue;
+                var rest = s.ReportSustainedActivity(new("slw-cost", $"asleep-{t}", "a", nap, "nap", "occupied", t, Elapsed: t, SafeInterrupt: true));
+                if (rest.Decision == "continue") continue;
+                up = t; s.ReportSustainedActivity(new("slw-cost", "out", "a", nap, "nap", "released", t, Elapsed: t)); To(t);
+            }
+            var goals = s.ReadAutonomy(new("a")).Actor!.Goals!;
+            Require(up == 28 && goals.Single(g => g.Rule.GoalId == "chore").Fulfilled == 28, $"Asked {asks}: up at {up}. {string.Join(" ", goals.Select(g => g.ToString()))}");
         }
     }
 
@@ -1024,6 +1054,7 @@ internal static class SustainedLeadWakeContract
         TestBuildSustainedResumeMinImportanceAndStormReadOnlyPurity(directory);
         TheOtherCommitmentIsNamed(directory);
         WorkThatCanWait(directory);
+        WorkThatWouldCostThem(directory);
         TestUncoveredNeedExplorationSuppressesLeadWake(directory);
         TestCrossActorFledFromAndHereNowIsolationOutsideThink(directory);
         TestEnteringStateAndDepartPastTickEdgeCases(directory);

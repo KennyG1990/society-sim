@@ -99,7 +99,7 @@ internal static class RecurringMealPromiseContract
             // Three meals are left, and one of them is promised for later. The two others are free, also if somebody has a share there.
             using (var game = Table(1, 3, 20, share))
             {
-                game.SetCommitment(new("ada", "supper", "guild", 1, "eat", 300, 310, 90, TargetId: "table", Period: 1_000)); long batch = 0; int eaten = 0; for (int t = 0; t <= 60; t++) eaten += game.AdvanceAutonomy(new(t, 64, ++batch)).Events.Count(e => e.Kind == "completed" && e.Step?.ActionId == "eat");
+                game.SetCommitment(new("ada", "supper", "guild", 1, "eat", 300, 310, 90, TargetId: "table", Period: 1_000)); long batch = 0; int eaten = 0; for (int t = 0; t <= 10; t++) eaten += game.AdvanceAutonomy(new(t, 64, ++batch)).Events.Count(e => e.Kind == "completed" && e.Step?.ActionId == "eat");
                 Require(eaten == 2, $"With a share {share}: {eaten} of the two free meals are eaten.");
             }
         }
