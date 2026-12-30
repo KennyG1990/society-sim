@@ -30,6 +30,8 @@ internal static class LookedInVainContract
         StoppedOnTheWay();
         Crumbs();
         NobodysAgreement();
+        OneBiteOnTheWay();
+        FreshCourage();
         Tireless(Path.Combine(directory, "tireless.sim"));
         BrokenSaves(Path.Combine(directory, "broken.sim"));
         Console.WriteLine("PASS: #608 whoever looks in vain takes what's right here first, and goes on looking afterwards");
@@ -349,6 +351,45 @@ internal static class LookedInVainContract
         }
         // It doesn't keep them from finding the well, wherever it is.
         foreach (int well in new[] { 7, 19 }) { using var town = new Town(2, 20, "line", 1, 100, well: well).To(1_500); Require(town.Did("drink", 1_000) > 1, $"The well at {well}: {town.Did("drink")} drinks, {town.Did("eat")} meals."); }
+    }
+
+    // They've nothing left of anything, and right here are crumbs. What they need more is somewhere else: the well, or their bed.
+    private static void OneBiteOnTheWay()
+    {
+        foreach (var (goal, way, gives, burns, expected) in new[] { ("well", 6, 1, false, 1), ("well", 6, 20, false, 2), ("well", 2, 1, false, 0), ("well", 6, 20, true, 0), ("bed", 6, 1, false, 1), ("bed", 6, 20, false, 2), ("bed", 2, 1, false, 0), ("bed", 6, 20, true, 0) })
+        {
+            using var game = EngineSession.Connect(World()); game.DefineNeed(new("food", 100, 1)); game.DefineNeed(new("other", 100, 1, 3)); game.DefineResource(new("crumbs", 1_000)); game.DefineAction(new("eat", 1, "crumbs", 1, 1, [new("food", gives)])); game.DefineNeed(new("fun", 100, 1)); game.DefineAction(new("play", 1, "crumbs", 1, 1, [new("fun", gives)])); game.SupplyTarget(new("crumbs", "crumbs", 900, 1));
+            game.DefineResource(new("water", 1_000)); game.DefineAction(new("drink", 1, "water", 1, 1, [new("other", 90)])); game.SupplyTarget(new("well", "water", 900, 1));
+            game.DefineNeed(new("use", 100, 0)); game.DefineResource(new("view", 1_000)); game.DefineAction(new("look", 1, "view", 1, 1, [new("use", 1)])); game.SupplyTarget(new("view", "view", 900, 1));
+            game.SetupAutonomy(new([new("there", ["inn"], goal == "well" ? ["view", "well"] : ["view"]), new("inn", ["there"], ["crumbs"])], Retention: 5_000)); game.ReviseHabitat(new(1, "connect", "there", "inn", way)); game.ReviseHabitat(new(2, "connect", "inn", "there", way));
+            if (goal == "bed") game.DefineSustainedActivity(new("sleep", 1, "there", 1, 1, 50, [new("other", 20)], StopThreshold: 95, SafeToInterruptBeforeMin: true));
+            foreach (string need in new[] { "food", "fun", "other", "use" }) { if (need == "food") game.BindActor(new(Who, Who, "person")); game.AddNeed(new(Who, need, need == "use" ? 90 : 100)); }
+            // They get to know the place, and then they're back at the inn with nothing left.
+            game.EnrollActor(new(Who, "inn", 50)); game.SetCommitment(new(Who, "go", "guild", 1, "look", 0, 40, 90, "view")); game.ReportDirection(new(Who, "go", 1, 1, 0, 40, "there", "view", "town", "reported")); var log = new List<LifeEvent>(); long t = 0;
+            void Play() { var now = game.ReadAutonomy(new()); log.AddRange(game.AdvanceAutonomy(new(now.Tick + 1, 256, now.Batch + 1)).Events); t++; }
+            while (t < 45) Play(); Require(game.ReadAutonomy(new(Who)).Actor is { Place: "inn", Sightings.Length: 2 } && log.Count(e => e.Kind == "completed") == 1, "Setup: at the inn, and they know the other place.");
+            foreach (string need in new[] { "food", "fun", "other" }) game.ReportNeedDelta(new("town", "gone-" + need, Who, need, -100, t, "test", "test")); if (burns) game.ReportHazard(new("fire", "site", 1, "fire", t, 1, "sky", ["inn"])); log.Clear(); for (int i = 0; i < 30; i++) Play();
+            int bites = log.TakeWhile(e => e is not { Kind: "arrived", SiteId: "there" }).Count(e => e.Kind == "completed"); bool gone = log.Any(e => e is { Kind: "arrived", SiteId: "there" });
+            Require(gone && bites == expected, $"{goal} {way} away, {gives} a bite, burns: {burns}. They get there: {gone}, after {bites} bites. {string.Join(" ", log.Take(12).Select(e => $"{e.Tick}{e.Kind}:{e.SiteId}{e.Step?.ActionId}"))} {string.Join(" ", game.ReadBehavior(new(Who)).Levels!)}");
+        }
+    }
+
+    // What they've just begun to do something about is no reason to stay disheartened, and neither is help that's used up.
+    private static void FreshCourage()
+    {
+        // They're looking for water in vain. The only well they know has too little left for a drink. So a meal does them good.
+        using (var town = new Town(60, 6, "star", 1, 1_000, well: 1, dry: true, water: 0))
+        {
+            int most = 0, meals = 0; for (int i = 0; i < 300; i++) { int done = town.Log.Count; most = Math.Max(most, town.Ann.Lookout?.Vain ?? 0); town.To(town.Now + 1); if (!town.Log.Skip(done).Any(e => e is { Kind: "completed", Step.ActionId: "eat" })) continue; meals++; Require(town.Ann.Lookout?.Vain == null, $"Tick {town.Now}: they've eaten, and still {town.Ann.Lookout?.Vain} in vain."); }
+            Require(most > 2 && meals > 2, $"Setup: {most} in vain, {meals} meals.");
+        }
+        // They're so tired that they can't go on, and go to bed. They could have had a nap as well.
+        using (var town = new Town(60, 6, "star", 1, 1_000, bed: true, water: 0, food: 100))
+        {
+            town.Game.DefineAction(new("nap", 1, "bread", 1, 1, [new("rest", 1)])); while (town.Now < 100 && !(town.Ann.Lookout?.Vain > 1 && town.Ann.Place == "p0")) town.To(town.Now + 1); int vain = town.Ann.Lookout?.Vain ?? 0;
+            town.Game.ReportNeedDelta(new("town", "worn-out", Who, "rest", -100, town.Now, "test", "test")); while (town.Now < 120 && !town.Sleeps) town.To(town.Now + 1);
+            Require(vain > 1 && town.Sleeps && town.Ann.Lookout is { Vain: null }, $"{vain} in vain before, {town.Ann.Lookout?.Vain} once they're in bed: {town.Sleeps}, tick {town.Now}.");
+        }
     }
 
     // Only members get in. Whoever is one looks for a seat, and nobody else does (#778).

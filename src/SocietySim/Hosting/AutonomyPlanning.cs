@@ -306,9 +306,8 @@ internal sealed partial class Behavior
         // What's right here and quick comes before a way that takes at least three times as long, if there's nothing left of what it helps with and the way is for something else. They'd walk past it each time otherwise (#650).
         (Plan? Best, Plan? Now) After(Plan? all, Plan? now)
         {
-            if (bite == null || hereHazardScore > 0 || now == null || now.First.Route.Distance < BiteShare * bite.First.Rule.Duration) return (all, now);
-            var gives = now.FollowUp is { } next ? now.First.Rule.Effects.Concat(AsTheySeeIt(mind, actor, actions[next]).Effects) : now.First.Rule.Effects;
-            if (!bite.First.Rule.Effects.Any(e => e.Delta > 0 && Level(actor.Levels.First(l => l.NeedId == e.NeedId), tick) == 0 && !gives.Any(g => g.NeedId == e.NeedId && g.Delta > 0))) return (all, now);
+            if (bite == null || hereHazardScore > 0 || now == null ||
+                !IsInPassing(actor, bite.First.Rule, now.First.Route, now.FollowUp is { } next ? now.First.Rule.Effects.Concat(AsTheySeeIt(mind, actor, actions[next]).Effects) : now.First.Rule.Effects)) return (all, now);
             var first = Instead(bite.Plan, now);
             return (ReferenceEquals(all, now) ? first : all, first);
         }
@@ -438,9 +437,13 @@ internal sealed partial class Behavior
     private bool MayStart(List<Appointment>? later, long value, string place, long arrival, int duration, NeedEffect[] effects, Dictionary<string, Sighting> known, Participant actor) =>
         later == null || later.All(a => a.Value <= value || LeavesTimeFor(a, place, arrival, known, value, duration)) || HelpsAtZero(actor, effects);
 
-    // Something right here for a need with nothing left. But not the same twice in a row, or they'd never get away from a bite that's too small.
+    // Something right here for a need with nothing left. After one bite they only take another one if nothing else runs out in the meantime, or they'd never get away from two that are too small.
     private bool IsBite(Mind mind, Participant actor, Option option) => option.Route.Distance == 0 && HelpsAtZero(actor, option.Rule.Effects) && !NeverWorked(mind, option.Rule, option.Target) &&
-        !(mind.LastResult is { Kind: "completed", Step: { } did } last && last.Tick == tick && did.ActionId == option.Rule.ActionId);
+        !(mind.LastResult is { Kind: "completed" } last && last.Tick == tick && Array.Exists(actor.Levels, l => Level(l, tick) > 0 && Level(l, tick + option.Rule.Duration) == 0));
+
+    // It's quick next to the way, and the way is for something else.
+    private bool IsInPassing(Participant actor, ActionRule bite, Route way, IEnumerable<NeedEffect> goingFor) =>
+        way.Distance >= BiteShare * bite.Duration && bite.Effects.Any(e => HelpsAtZero(actor, [e]) && !goingFor.Any(g => g.NeedId == e.NeedId && g.Delta > 0));
 
     private bool HelpsAtZero(Participant actor, NeedEffect[] effects) =>
         effects.Any(e => e.Delta > 0 && actor.Levels.Any(l => l.NeedId == e.NeedId && Level(l, tick) == 0));
@@ -1030,8 +1033,13 @@ internal sealed partial class Behavior
                 bestSus = null;
         }
         long topCompetitor = Math.Max(plan?.Value ?? 0, Math.Max(assetValue, orderActionable ? orderScore : 0));
+        // They don't walk off to bed past a bite either.
+        if (bestSus != null && bestSus.Score > topCompetitor && plan?.Value == topCompetitor && hereHazardScore == 0 && BiteBefore(bestSus) is { } bite)
+            (plan, bestSus) = (bite with { Value = plan.Value, Own = bite.Value, Best = plan }, null);
         if (bestSus != null && (bestSus.Score <= topCompetitor || WaitsUp(bestSus)))
             bestSus = null;
+        Plan? BiteBefore(SustainedCandidate bed) => Search(mind, actor, Options(mind, identity, known, routes.FindAll(r => r.Distance == 0), includeRights: agreements.Count > 0)
+            .Where(o => IsBite(mind, actor, o) && IsInPassing(actor, o.Rule, bed.Route, bed.Rule.EffectsPerInterval)), known, hazardActive, hereHazardScore);
         long rival = Math.Max(Math.Max(plan?.Value??0, assetValue), bestSus?.Score ?? 0);
         var search = assigned || thinking ? null
             : FindPlaceSearch(mind,actor,identity,known,routes,rival,Later,hazardActive,hereHazardScore,promised);
