@@ -10,7 +10,7 @@ internal static class PlacePlansContract
     internal static void Check(string directory)
     {
         if (directory == "show") { Show(); return; }
-        foreach (var scene in new Action[] { TheSameRules, AlmostTheBest, NothingBetterNearby, WhatTheyAreCalled, BetterTogether, TheHarbor, WhoFoundsIt, WhatStandsStays, RoomForLater, NowBeforeLater, RoomForBoth, WhatBlocksWhat, NoPlaceForIt, Refused, NothingChanges }) scene();
+        foreach (var scene in new Action[] { TheSameRules, AlmostTheBest, NothingBetterNearby, WorthAnotherLook, WhatTheyAreCalled, BetterTogether, TheHarbor, WhoFoundsIt, WhatStandsStays, RoomForLater, NowBeforeLater, HelpIsNoExcuse, RoomForBoth, WhatBlocksWhat, NoPlaceForIt, Refused, NothingChanges }) scene();
         Console.WriteLine("PASS: #742 places planned together");
     }
 
@@ -172,12 +172,15 @@ internal static class PlacePlansContract
         return [.. all.Select(x => land.Things.Single(t => t.ThingId == x.Thing).RubricId is not { } r || fine[r].Contains(x.Spot))];
     }
 
+    private static Mixed Odd(int seed) => new(20_000 + seed, 8 + seed % 13, 2 + seed % 5, limits: seed % 5 > 0);
+
     private static void TheSameRules()
     {
         int placed = 0, without = 0, limited = 0;
-        for (int seed = 0; seed < 300; seed++)
+        // On the last few lands something only finds a place at the second or third look.
+        foreach (int seed in Enumerable.Range(0, 300).Concat([1_559, 1_758, 1_833, 2_466, 2_923]))
         {
-            var land = new Mixed(seed, 14, 4, limits: seed % 3 > 0); using var game = land.Start(); var plan = land.Plan(game, explain: true);
+            var land = seed < 300 ? new Mixed(seed, 14, 4, limits: seed % 3 > 0) : Odd(seed - 1_000); using var game = land.Start(); var plan = land.Plan(game, explain: true);
             var all = plan.Things.Where(t => t.OptionId != null).Select(t => (Thing: t.ThingId, Spot: t.OptionId!)).Concat(land.Stands.Select(s => (Thing: s.ThingId, Spot: s.OptionId))).ToArray();
             Require(all.Select(x => x.Spot).Distinct().Count() == all.Length, $"{seed}: a spot is used twice.");
             foreach (var s in land.Spots.Where(s => s.Blocks != null)) foreach (string o in s.Blocks!) Require(land.Stands.Any(x => x.OptionId == s.OptionId) && land.Stands.Any(x => x.OptionId == o) || !(all.Any(x => x.Spot == s.OptionId) && all.Any(x => x.Spot == o)), $"{seed}: {s.OptionId} and {o} can't both be used.");
@@ -210,7 +213,8 @@ internal static class PlacePlansContract
             (string Thing, string Spot)[] stood = [.. land.Stands.Select(s => (s.ThingId, s.OptionId))]; bool[] before = Keeps(game, land, stood), kept = Keeps(game, land, all);
             Require(before.Zip(kept.TakeLast(stood.Length)).All(p => !p.First || p.Second), $"{seed}: the plan harms what stands there: {Where(plan)}.");
             var open = land.Spots.Where(s => !all.Any(x => x.Spot == s.OptionId || s.Blocks?.Contains(x.Spot) == true || land.Spots.Single(o => o.OptionId == x.Spot).Blocks?.Contains(s.OptionId) == true)).ToArray();
-            foreach (string thing in plan.Things.Where(t => t.OptionId == null).Select(t => t.ThingId).Distinct())
+            // Somebody who stands there can have one limit broken and another one kept. That case has a scene of its own.
+            foreach (string thing in plan.Things.Where(t => t.OptionId == null && kept.All(k => k)).Select(t => t.ThingId).Distinct())
                 foreach (var s in open)
                 {
                     bool[] more = Keeps(game, land, [.. all, (thing, s.OptionId)]); Require(!more[^1] || kept.Zip(more).Any(p => p.First && !p.Second), $"{seed}: {thing} could still be at {s.OptionId}: {Where(plan)}.");
@@ -248,9 +252,10 @@ internal static class PlacePlansContract
     private static void NothingBetterNearby()
     {
         int tried = 0;
-        for (int seed = 0; seed < 150; seed++)
+        // The last ones are larger, and some things have no place there.
+        foreach (int seed in Enumerable.Range(0, 190))
         {
-            var land = new Mixed(2_000 + seed, 12, 4, limits: false); using var game = land.Start(); var plan = land.Plan(game); int first = land.Stands.Length;
+            var land = seed < 150 ? new Mixed(2_000 + seed, 12, 4, limits: false) : new Mixed(2_000 + seed, 16, 7, limits: false); using var game = land.Start(); var plan = land.Plan(game); int first = land.Stands.Length;
             var none = land.Things.Select(t => t with { Count = 0, Later = null }).ToArray(); var all = land.Stands.Concat(plan.Things.Where(t => t.OptionId != null).Select(t => new PlanStand(t.ThingId, t.OptionId!))).ToArray();
             long Score(PlanStand[] those) => game.PlanPlaces(new(land.Who, none, land.Spots) { Stands = those }).Score; bool Blocks(string a, string b) => a == b || land.Spots.Any(s => s.OptionId == a && s.Blocks?.Contains(b) == true || s.OptionId == b && s.Blocks?.Contains(a) == true);
             Require(Score(all) == plan.Score, $"{seed}: {plan.Score}, and {Score(all)} once it stands.");
@@ -261,6 +266,15 @@ internal static class PlacePlansContract
             }
         }
         Require(tried > 3_000, $"Setup: {tried} tried.");
+    }
+
+    // On these lands the good plan is only found if they know who'd be the nearest once somebody has left, and if they look again for a place after others have found one.
+    private static void WorthAnotherLook()
+    {
+        foreach (var (seed, least) in new[] { (9, 34_088), (434, 347_111), (6_388, 622_271) })
+        {
+            var land = Odd(seed); using var game = land.Start(); var plan = land.Plan(game); Require(plan.Score >= least, $"Land {seed}: {plan.Score} points, and there's a plan with {least}. {Where(plan)}");
+        }
     }
 
     private static void WhatTheyAreCalled()
@@ -385,8 +399,18 @@ internal static class PlacePlansContract
         var plan = game.PlanPlaces(new(["ada"], [new("Home") { RubricId = "calm", Count = 0, Later = 2 }, new("Forge")], spots)); Require(Where(plan) == "Home@limits Home@limits Forge@s0", $"The forge is needed: {Where(plan)}");
         // If the homes are needed now as well, one thing gives way instead of two.
         plan = game.PlanPlaces(new(["ada"], [new("Home") { RubricId = "calm", Count = 2 }, new("Forge")], spots)); Require(plan.Things.Where(t => t.ThingId == "Home").All(t => t.OptionId != null) && plan.Things[^1].Blocker == "limits", $"The forge gives way: {Where(plan)}");
+        plan = game.PlanPlaces(new(["ada"], [new("Forge"), new("Home") { RubricId = "calm", Count = 2 }], spots)); Require(plan.Things[0].Blocker == "limits" && plan.Things[1..].All(t => t.OptionId != null), $"The forge gives way, even if it's named first: {Where(plan)}");
         // What stands there within its limits is safe from two forges, too, though it wouldn't help to take away only one of them.
         plan = game.PlanPlaces(new(["ada"], [new("Home") { RubricId = "calm", Count = 0 }, new("Forge") { Count = 2 }], spots) { Stands = [new("Home", "s1")] }); Require(Where(plan) == "Forge@limits Forge@limits", $"The home was there first: {Where(plan)}");
+    }
+
+    // The barn needs a forge nearby, and the home can't stand one. That it would help the barn is no reason to disturb the home.
+    private static void HelpIsNoExcuse()
+    {
+        using var game = Street(); game.DefineRubric(new("calm", 1) { Relations = [new("noise") { Incoming = true, Kind = "Forge", Max = 300 }] }); game.DefineRubric(new("busy", 1) { Ways = [new() { Kind = "Forge", Max = 5 }] });
+        PlaceOption[] spots = Street(4, (i, s) => s with { Relations = [.. Enumerable.Range(0, 4).Where(o => o != i).Select(o => new SiteRelation("noise", $"s{o}", 500))] }); PlanStand home = new("Home", "s0"), barn = new("Barn", "s1");
+        PlacePlan With(params PlanStand[] stands) => game.PlanPlaces(new(["ada"], [new("Forge"), new("Home") { RubricId = "calm", Count = 0 }, new("Barn") { RubricId = "busy", Count = 0 }], spots) { Stands = stands });
+        Require(With(barn).Things.Single().OptionId != null, "Setup: the barn alone gets its forge."); Require(Where(With(home, barn)) == "Forge@limits", $"Not next to the home: {Where(With(home, barn))}");
     }
 
     // The place in the middle is the best, but whoever takes it needs all three. Then there's nothing left for the other one.

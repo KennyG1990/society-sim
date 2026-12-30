@@ -406,17 +406,18 @@ internal sealed partial class Behavior
         // A rubric can ask about the same relation more than once. It's one reason, and the place that adds most to it stands for it.
         foreach (var same in (r.Relations ?? []).Where(a => a.Points != null).GroupBy(a => (a.Relation, a.Incoming)))
         {
-            var each = same.Select(a => (Most: Highest(a, c, around), a)).Select(m => (m.Most.Other, Points: (Int128)m.a.Points!.Value * m.Most.Value * Percent(who, m.a.Leanings) / 100_00)).Where(m => m.Points != 0).ToArray();
+            var each = same.OrderBy(a => a.SiteId == null && a.Peers != true).Select(a => (Most: Highest(a, c, around), a)).Select(m => (m.Most.Other, Points: (Int128)m.a.Points!.Value * m.Most.Value * Percent(who, m.a.Leanings) / 100_00)).Where(m => m.Points != 0).ToArray();
             Int128 sum = 0;
             foreach (var m in each) sum += m.Points;
             if (sum != 0) parts.Add(new(same.Key.Incoming == true ? "relationFrom" : "relationTo", same.Key.Relation, (long)sum) { Other = each.Where(m => m.Points > 0 == sum > 0).MaxBy(m => Int128.Abs(m.Points)).Other });
         }
-        foreach (var w in r.Ways ?? [])
+        foreach (var same in (r.Ways ?? []).Where(w => w.Points != null).GroupBy(w => (w.SiteId, w.Kind)))
         {
-            if (w.Points is not int each) continue;
-            var (far, other) = around.Way(w, c.Id);
-            var points = (Int128)each * far * Percent(who, w.Leanings) / 100_00;
-            if (points != 0) parts.Add(new(w.SiteId != null ? "waySite" : w.Kind != null ? "wayKind" : "wayPeers", w.SiteId ?? w.Kind ?? "own", (long)points) { Other = other });
+            var (far, other) = around.Way(same.First(), c.Id);
+            Int128 sum = 0;
+            foreach (var w in same) sum += (Int128)w.Points!.Value * far * Percent(who, w.Leanings) / 100_00;
+            var (site, kind) = same.Key;
+            if (sum != 0) parts.Add(new(site != null ? "waySite" : kind != null ? "wayKind" : "wayPeers", site ?? kind ?? "own", (long)sum) { Other = other });
         }
         Add("distance", "ticks", (Int128)(r.Distance ?? 0) * c.Ticks);
         if (r.Peers is int close && society != null)

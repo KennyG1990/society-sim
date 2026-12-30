@@ -50,7 +50,7 @@ A spot can have `kinds` of its own. A place at the river can count as a well, wh
 Each thing goes by its own rubric, with everything else where the plan puts it. That's the same as if somebody asked `choosePlace` about this one place after everything had been built. The score of the plan is the sum of all of them, with what stands there already.
 
 - **What helps one can harm another.** If the forge has no rule about homes, it still keeps away from them, because the homes would have to suffer for it.
-- **A limit is a limit.** Nothing gets a place where it would break its own limits or those of something else. If what stands there is outside its limits already, that doesn't keep others from anything.
+- **A limit is a limit.** Nothing gets a place where it would break its own limits or those of something else. Only a limit that's broken already by what stands there doesn't keep others from anything.
 - **What comes later counts as much as what comes now,** so the well stands where it will be good for the later homes too. But nothing that's needed now goes without a place because of something for later.
 - **Two in good places are better than one in the best.** If the place in the middle takes the room of both, nobody gets it.
 - **People only plan with what you tell them** about the spots. How far it is from a spot to a site that they know is up to you as well.

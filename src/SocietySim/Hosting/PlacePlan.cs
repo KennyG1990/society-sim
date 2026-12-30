@@ -112,7 +112,7 @@ internal sealed partial class Behavior
     /// <remarks>What's equally good goes by the order in the question, never by a name.</remarks>
     private sealed class Layout
     {
-        private const int MaxRounds = 24, MaxWishes = 3, Never = 1_000_000;
+        private const int MaxRounds = 24, MaxWishes = 3;
         // So that a sum of everything can't overflow. No sensible rubric gets there.
         private const long Most = 1_000_000_000_000_000;
 
@@ -165,7 +165,8 @@ internal sealed partial class Behavior
                 return room.AsSpan(0, many);
             }
 
-            internal int? Without(int spot, int a, int b) => firstBy[spot] != a && firstBy[spot] != b ? First[spot] : secondBy[spot] != a && secondBy[spot] != b ? second[spot] : null;
+            /// <summary>What's there if these two were gone. If they're the best and the second best, they stay the best after they've traded places, so the third doesn't matter.</summary>
+            internal int Without(int spot, int a, int b) => firstBy[spot] != a && firstBy[spot] != b ? First[spot] : secondBy[spot] != a && secondBy[spot] != b ? second[spot] : Base[spot].Value;
 
             internal void Again(ReadOnlySpan<int> spots, int thing, int at, ReadOnlySpan<int> row)
             {
@@ -431,7 +432,6 @@ internal sealed partial class Behavior
                 for (int s = 0; s < values.Length; s++) score[s] += points[values[s]];
                 if (rule.Limits) for (int s = 0; s < values.Length; s++) broken[s] += rule.Broken(values[s]);
             }
-            if (whole) for (int s = 0; s < broken.Length; s++) if (broken[s] > 0) broken[s] = Never;
             foreach (var (rule, there, now) in Touched(kind))
             {
                 var asked = Asked(rule, there);
@@ -458,16 +458,6 @@ internal sealed partial class Behavior
             return found.Spot != before;
         }
 
-        // What a line comes to at a spot if two of the things were gone.
-        private int Without(Rule rule, int spot, int a, int b)
-        {
-            if (rule.Without(spot, a, b) is int known) return known;
-            int best = rule.Base[spot].Value;
-            for (int u = 0; u < kinds.Count; u++)
-                if (u != a && u != b && at[u] >= 0 && at[u] != spot && rule.Counts[kinds[u]] && Row(rule, at[u])[spot] is int value && rule.Better(value, best)) best = value;
-            return best;
-        }
-
         private bool Swap(int a, int b)
         {
             int x = at[a], y = at[b];
@@ -480,7 +470,7 @@ internal sealed partial class Behavior
                 foreach (var rule in rules[kinds[u]])
                 {
                     if (spot == at[u] && !rule.Counts[kinds[a]] && !rule.Counts[kinds[b]]) continue;
-                    int value = Without(rule, spot, a, b), now = rule.First[at[u]];
+                    int value = rule.Without(spot, a, b), now = rule.First[at[u]];
                     if (u != a && rule.Counts[kinds[a]] && Row(rule, y)[spot] is int one && rule.Better(one, value)) value = one;
                     if (u != b && rule.Counts[kinds[b]] && Row(rule, x)[spot] is int two && rule.Better(two, value)) value = two;
                     change += new Effect(rule.Broken(value), rule.Points[value]);
@@ -504,14 +494,15 @@ internal sealed partial class Behavior
                     for (int i = (notYet ? things[k].Later : things[k].Count ?? 1) ?? 0; i > 0; i--) Add(k, notYet);
             int[] all = [.. Enumerable.Range(standing, kinds.Count - standing).OrderBy(t => later[t])], now = [.. all.Where(t => !later[t])];
             Arrange(all);
-            // Nothing that's needed now goes without a place because of something for later. If it would, that has to take what's left.
+            // Nothing that's needed now goes without a place because of something for later. So if something does, they also try it with what's for later taking what's left.
             if (now.Length < all.Length && now.Count(t => at[t] < 0) is int missing and > 0)
             {
-                int[] together = at.ToArray();
+                var (rated, together) = (Rated(all), at.ToArray());
                 foreach (int t in all) Take(t);
                 Arrange(now);
-                if (now.Count(t => at[t] < 0) < missing) Fill(all);
-                else Return(all, together);
+                Fill(all);
+                int still = now.Count(t => at[t] < 0);
+                if (still > missing || still == missing && !Rated(all).Beats(rated)) Return(all, together);
             }
             return Answer(explain);
         }
@@ -532,8 +523,8 @@ internal sealed partial class Behavior
             Fill(listed);
         }
 
-        // Something without a place is worse than any score.
-        private Effect Rated(int[] order) => Whole() + new Effect(order.Count(t => at[t] < 0), 0);
+        // Something without a place is worse than any score, most of all if it's needed now.
+        private Effect Rated(int[] order) => Whole() + new Effect(order.Sum(t => at[t] >= 0 ? 0 : later[t] ? 1 : 2), 0);
 
         private void Return(int[] order, int[] before)
         {
@@ -632,13 +623,13 @@ internal sealed partial class Behavior
             }
         }
 
-        // Whether it's too loud or too close for one of the others. Whose limit is broken by what stands there already doesn't mind one more.
+        // Whether it's too loud or too close for one of the others. If that one's limit was broken before, it doesn't mind, and the thing finds its place again afterwards.
         private bool Harms(int thing)
         {
             for (int u = 0; u < kinds.Count; u++)
                 if (u != thing && at[u] >= 0)
                     foreach (var rule in rules[kinds[u]])
-                        if (rule.Limits && rule.Counts[kinds[thing]] && rule.TooMuch(Between(rule, at[u], at[thing])) && !rule.TooMuch(Value(rule, at[u], standing).Value)) return true;
+                        if (rule.Limits && rule.Counts[kinds[thing]] && rule.TooMuch(Between(rule, at[u], at[thing]))) return true;
             return false;
         }
 
@@ -692,30 +683,36 @@ internal sealed partial class Behavior
         // What speaks for this spot, compared with the average of it and those that are still free.
         private (PlaceReason[] Reasons, PlaceReason[] Parts) Reasons(int kind, int spot, int[] free, Dictionary<(string Kind, string Id), Int128> fixedOnes)
         {
-            var here = new Dictionary<(string Kind, string Id), (Int128 Points, Int128 Most, string? Other)>();
+            var here = new Dictionary<(string Kind, string Id), List<(int Line, string? Other, Int128 Points)>>();
             var total = new Dictionary<(string Kind, string Id), Int128>(fixedOnes);
-            void Count(string about, string id, Int128 points, string? other)
+            void Count(int line, string about, string id, Int128 points, string? other)
             {
-                var before = here.GetValueOrDefault((about, id));
-                here[(about, id)] = (before.Points + points, Int128.Max(before.Most, Int128.Abs(points)), before.Other == null || Int128.Abs(points) > before.Most ? other : before.Other);
+                if (!here.TryGetValue((about, id), out var lines)) here.Add((about, id), lines = []);
+                int at = lines.FindIndex(l => l.Line == line && l.Other == other);
+                if (at < 0) lines.Add((line, other, points));
+                else lines[at] = (line, other, lines[at].Points + points);
                 total[(about, id)] = total.GetValueOrDefault((about, id)) + points;
             }
             foreach (var actor in parts[kind])
-                foreach (var p in actor[spot]) Count(p.Kind, p.Id, p.Points, p.Other);
+                foreach (var p in actor[spot]) Count(-1, p.Kind, p.Id, p.Points, p.Other);
             int thing = holds[spot];
-            foreach (var rule in rules[kind])
+            for (int line = 0; line < rules[kind].Length; line++)
             {
+                var rule = rules[kind][line];
                 var (value, other) = Value(rule, spot);
-                Count(rule.Kind, rule.Id, rule.Points[value], other < 0 ? null : spots[other].Id);
+                Count(line, rule.Kind, rule.Id, rule.Points[value], other < 0 ? null : spots[other].Id);
             }
             Take(thing);
             foreach (var rule in rules[kind])
                 foreach (int s in free) total[(rule.Kind, rule.Id)] += rule.Points[Value(rule, s).Value];
             Put(thing, spot);
-            PlaceReason[] about = [.. here.Where(p => p.Value.Points / who.Length != 0).Select(p => new PlaceReason(p.Key.Kind, p.Key.Id, (long)(p.Value.Points / who.Length)) { Other = p.Value.Other })];
-            return ([.. total.Select(t => (t.Key, Points: (here.GetValueOrDefault(t.Key).Points - (free.Length == 0 ? 0 : t.Value / (free.Length + 1))) / who.Length))
+            Int128 Sum((string, string) key) => here.GetValueOrDefault(key)?.Aggregate((Int128)0, (sum, l) => sum + l.Points) ?? 0;
+            // As with choosePlace, it's the place that counts most in the same direction as all of them together.
+            string? Most((string, string) key) => Sum(key) is var sum && sum != 0 ? here[key].Where(l => l.Points != 0 && l.Points > 0 == sum > 0).MaxBy(l => Int128.Abs(l.Points)).Other : null;
+            PlaceReason[] about = [.. here.Keys.Where(k => Sum(k) / who.Length != 0).Select(k => new PlaceReason(k.Kind, k.Id, (long)(Sum(k) / who.Length)) { Other = Most(k) })];
+            return ([.. total.Select(t => (t.Key, Points: (Sum(t.Key) - (free.Length == 0 ? 0 : t.Value / (free.Length + 1))) / who.Length))
                 .Where(t => t.Key.Kind != "chance" && t.Points > 0).OrderByDescending(t => t.Points).ThenBy(t => t.Key.Kind, StringComparer.Ordinal).ThenBy(t => t.Key.Id, StringComparer.Ordinal).Take(3)
-                .Select(t => new PlaceReason(t.Key.Kind, t.Key.Id, (long)t.Points) { Other = here.GetValueOrDefault(t.Key).Other })], about);
+                .Select(t => new PlaceReason(t.Key.Kind, t.Key.Id, (long)t.Points) { Other = Most(t.Key) })], about);
         }
     }
 }
