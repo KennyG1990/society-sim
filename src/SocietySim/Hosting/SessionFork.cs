@@ -50,7 +50,6 @@ public sealed partial class EngineSession
     private readonly ForkBudget? forkBudget;
     private HostPlan currentPlan = null!;
     private string[]? currentDomains;
-    private string? judgment;
     private readonly Dictionary<string, EngineSession> activeForks = new(StringComparer.Ordinal);
     private long forkSequence;
 
@@ -66,7 +65,8 @@ public sealed partial class EngineSession
         image = clonedImage;
         Volatile.Write(ref publishedEpoch, Volatile.Read(ref parent.publishedEpoch));
         LoadTerminalActors(image);
-        Apply(plan, domains, parent.judgment);
+        // How people decide is in the image.
+        Apply(plan, domains, null);
     }
 
     public EngineSession Fork(ForkOptions? options = null)

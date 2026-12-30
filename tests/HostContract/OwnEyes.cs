@@ -7,7 +7,7 @@ internal static class OwnEyesContract
 {
     internal static void Check(string directory)
     {
-        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, ThirtyLives, ClearlyBetter, NothingLeft, HowPicky, FreeTime, InDanger, OwnMoment, AlwaysTheSame, () => Kept(directory), Refused);
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, ThirtyLives, ClearlyBetter, NothingLeft, HowPicky, RightHere, GoesOn, TwoSteps, CupForNothing, LooksAround, FreeTime, InDanger, OwnMoment, SameAsTold, AlwaysTheSame, () => Kept(directory), Refused);
     }
 
     private static void Require(bool ok, string why)
@@ -62,18 +62,108 @@ internal static class OwnEyesContract
             }
     }
 
+    private sealed record Meal(string Id, int Far, string Does, int Gives, int Takes = 1);
+    private static EngineSession Fed(string who, (string Place, int Far, int Gives)[] food, int level, bool storm = false) => Knows(who, [.. food.Select(f => new Meal(f.Place, f.Far, f.Place, f.Gives))], level, storm);
+
     // Somebody at home who gets hungry and has been to every place where there's food.
-    private static EngineSession Fed(string who, (string Place, int Far, int Gives)[] food, int level, bool storm = false)
+    private static EngineSession Knows(string who, Meal[] food, int level, bool storm = false, int threshold = 80)
     {
-        var game = EngineSession.Connect(World("taste", "own")); game.DefineNeed(new("food", 100, 0)); int map = 0; game.DefineNeed(new("use", 100, 0)); game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "food", 100)); game.AddNeed(new(who, "use", 90));
-        foreach (var (place, _, gives) in food) { game.DefineResource(new(place, 1_000)); game.DefineAction(new("eat-" + place, 1, place, 1, 1, [new("food", gives)])); game.SupplyTarget(new(place, place, 900, 1)); game.DefineResource(new("view-" + place, 1_000)); game.DefineAction(new("look-" + place, 1, "view-" + place, 1, 1, [new("use", 1)])); game.SupplyTarget(new("view-" + place, "view-" + place, 900, 1)); }
-        game.SetupAutonomy(new([new("home", [.. food.Select(f => f.Place + "-yard")], []), .. food.Select(f => new Site(f.Place + "-yard", ["home"], [f.Place, "view-" + f.Place]))], Retention: 5_000)); foreach (var (place, far, _) in food) { game.ReviseHabitat(new(++map, "connect", "home", place + "-yard", far)); game.ReviseHabitat(new(++map, "connect", place + "-yard", "home", far)); }
+        var game = EngineSession.Connect(World("taste", "own")); game.DefineNeed(new("food", 100, 0, 8)); int map = 0; game.DefineNeed(new("use", 100, 0)); game.BindActor(new(who, who, "person")); game.AddNeed(new(who, "food", 100)); game.AddNeed(new(who, "use", 90));
+        foreach (var f in food.DistinctBy(f => f.Does)) { game.DefineResource(new(f.Does, 10_000)); game.DefineAction(new("eat-" + f.Does, 1, f.Does, 1, f.Takes, [new("food", f.Gives)]) { Discretionary = threshold < 80 ? true : null }); }
+        var away = food.Where(f => f.Far > 0).ToArray(); foreach (var f in food) game.SupplyTarget(new(f.Id, f.Does, 900, 1));
+        foreach (var f in away) { game.DefineResource(new("view-" + f.Id, 1_000)); game.DefineAction(new("look-" + f.Id, 1, "view-" + f.Id, 1, 1, [new("use", 1)])); game.SupplyTarget(new("view-" + f.Id, "view-" + f.Id, 900, 1)); }
+        game.SetupAutonomy(new([new("home", [.. away.Select(f => f.Id + "-yard")], [.. food.Except(away).Select(f => f.Id)]), .. away.Select(f => new Site(f.Id + "-yard", ["home"], [f.Id, "view-" + f.Id]))], Retention: 5_000)); foreach (var f in away) { game.ReviseHabitat(new(++map, "connect", "home", f.Id + "-yard", f.Far)); game.ReviseHabitat(new(++map, "connect", f.Id + "-yard", "home", f.Far)); }
         // They've been everywhere and are at home again before they get hungry, so they choose between all of them.
-        game.EnrollActor(new(who, "home", 80)); long now = 0;
-        foreach (var (place, _, _) in food) { game.SetCommitment(new(who, "look-" + place, "guild", 1, "look-" + place, now, now + 60, 90, "view-" + place)); game.ReportDirection(new(who, "look-" + place, 1, 1, now, now + 60, place + "-yard", "view-" + place, "town", "reported")); Require(Play(game, now += 60).Any(e => e.Kind == "completed"), $"Setup: {who} looks at {place}."); }
+        game.EnrollActor(new(who, "home", threshold)); long now = 0;
+        foreach (var f in away) { game.SetCommitment(new(who, "look-" + f.Id, "guild", 1, "look-" + f.Id, now, now + 60, 90, "view-" + f.Id)); game.ReportDirection(new(who, "look-" + f.Id, 1, 1, now, now + 60, f.Id + "-yard", "view-" + f.Id, "town", "reported")); Require(Play(game, now += 60).Any(e => e.Kind == "completed"), $"Setup: {who} looks at {f.Id}."); }
         Require(game.ReadAutonomy(new(who)).Actor!.Place == "home", "Setup: at home again."); game.ReportNeedDelta(new("taste", "hungry", who, "food", level - 100, now, "test", "test"));
-        if (storm) { foreach (string roof in (string[])["home", .. food.Select(f => f.Place + "-yard")]) game.ReviseHabitat(new(++map, "shelter", roof)); game.ReportHazard(new("storm", "global", 1, "storm", now, 1, "sky")); }
+        if (storm) { foreach (string roof in (string[])["home", .. away.Select(f => f.Id + "-yard")]) game.ReviseHabitat(new(++map, "shelter", roof)); game.ReportHazard(new("storm", "global", 1, "storm", now, 1, "sky")); }
         return game;
+    }
+
+    private static string Eats(EngineSession game) => Play(game, game.ReadAutonomy(new()).Tick + 60).First(e => e.Kind == "completed").Step!.TargetId!;
+    private static Dictionary<string, int> Count(Func<string, string> what) => People("p", 40).Select(what).GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
+
+    // They don't go next door for the bread that they have at home, but some of them do for the stew. And something else to do later doesn't make them any less picky.
+    private static void RightHere()
+    {
+        foreach (bool later in new[] { false, true })
+        {
+            var ate = Count(w =>
+            {
+                using var game = Knows(w, [new("here", 0, "bread", 60, 3), new("next", 1, "bread", 60, 3), new("stall", 1, "stew", 60, 3)], 50); long now = game.ReadAutonomy(new()).Tick;
+                if (later) { game.SetCommitment(new(w, "later", "guild", 1, "look-stall", now + 200, now + 260, 90, "view-stall")); game.ReportDirection(new(w, "later", 1, 1, now, now + 260, "stall-yard", "view-stall", "town", "reported")); }
+                return Eats(game);
+            });
+            Require(ate.Count == 2 && !ate.ContainsKey("next") && ate.Values.Min() > 8, $"{(later ? "With a promise" : "With nothing else to do")}: {JsonSerializer.Serialize(ate)}");
+        }
+        // Two different things can be about as far, even if one of them alone would be too far for the same.
+        var apart = Count(w => { using var game = Knows(w, [new("near", 4, "bread", 60, 3), new("off", 7, "stew", 60, 3)], 50); return Eats(game); }); Require(apart.Count == 2 && apart.Values.Min() > 4, $"4 and 7 away: {JsonSerializer.Serialize(apart)}");
+        // Nobody goes into danger because they like what's there.
+        var fire = Count(w => { using var game = Knows(w, [new("near", 4, "bread", 60, 3), new("off", 4, "stew", 60, 3)], 50); game.ReportHazard(new("fire", "site", 1, "fire", game.ReadAutonomy(new()).Tick, 1, "sky", ["off-yard"])); return Eats(game); }); Require(fire.Count == 1 && fire.ContainsKey("near"), $"With a small fire: {JsonSerializer.Serialize(fire)}");
+        // In their free time, too, something else can be next door.
+        var free = Count(w => { using var game = Knows(w, [new("here", 0, "carve", 40, 3), new("next", 1, "sing", 40, 3)], 60, threshold: 40); game.SetDiscretionaryPolicy(new(w, 1, new(true, SocialWeight: 0, GatheringWeight: 0, SelfMaintenanceWeight: 10))); return Eats(game); }); Require(free.Count == 2 && free.Values.Min() > 8, $"In their free time: {JsonSerializer.Serialize(free)}");
+    }
+
+    // Whoever is on the way to the inn goes on, even if there's something about as good right here that they'd have liked more.
+    private static void GoesOn()
+    {
+        var ate = Count(w =>
+        {
+            using var game = EngineSession.Connect(World("taste", "own")); game.DefineNeed(new("food", 100, 0, 8)); game.DefineNeed(new("use", 100, 0)); foreach (var (a, gives, takes, there) in new[] { ("bread", 60, 10, false), ("stew", 60, 10, true), ("look", 1, 1, true) }) { game.DefineResource(new(a, 1_000)); game.DefineAction(new(a, 1, a, 1, takes, [new(a == "look" ? "use" : "food", gives)])); if (there) game.SupplyTarget(new(a, a, 900, 1)); }
+            game.SetupAutonomy(new([new("home", ["square"], []), new("square", ["home", "inn"], []), new("inn", ["square"], ["stew", "look"])], Retention: 5_000)); int map = 0; foreach (var (from, to, far) in new[] { ("home", "square", 2), ("square", "inn", 3) }) { game.ReviseHabitat(new(++map, "connect", from, to, far)); game.ReviseHabitat(new(++map, "connect", to, from, far)); }
+            game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "food", 100)); game.AddNeed(new(w, "use", 90)); game.EnrollActor(new(w, "home", 80)); game.SetCommitment(new(w, "look", "guild", 1, "look", 0, 60, 90, "look")); game.ReportDirection(new(w, "look", 1, 1, 0, 60, "inn", "look", "town", "reported")); Require(Play(game, 60).Any(e => e.Kind == "completed") && game.ReadAutonomy(new(w)).Actor!.Place == "home", $"Setup: {w} has seen the inn.");
+            game.ReportNeedDelta(new("taste", "hungry", w, "food", -50, 60, "test", "test")); Play(game, 61); Require(game.ReadAutonomy(new(w)).Actor!.Step is { Destination: "square" or "inn" }, $"Setup: {w} is on the way."); game.SupplyTarget(new("bread", "bread", 900, 1)); game.ReviseHabitat(new(++map, "attach", "square", "bread")); return Eats(game);
+        });
+        Require(ate.Count == 1 && ate.ContainsKey("stew"), JsonSerializer.Serialize(ate));
+    }
+
+    // Tea needs a cup first, broth doesn't. What counts is what they get in the end, so whoever fetches a cup also drinks the tea. And if they're cold, all of them take what warms more, however many cups they have.
+    private static void TwoSteps()
+    {
+        foreach (var (warm, some) in new[] { (50, true), (0, false) })
+        {
+            var did = Count(w =>
+            {
+                using var game = EngineSession.Connect(World("taste", "own")); game.DefineNeed(new("warmth", 100, 0, 50)); game.DefineNeed(new("cup", 100, 0, 1));
+                foreach (var (does, effects) in new (string, NeedEffect[])[] { ("fetch", [new("cup", 10)]), ("tea", [new("warmth", 48), new("cup", -90)]), ("broth", [new("warmth", 44)]) }) { game.DefineResource(new(does, 1_000)); game.DefineAction(new(does, 1, does, 1, does == "broth" ? 2 : 1, effects)); game.SupplyTarget(new(does, does, 900, 1)); }
+                game.SetupAutonomy(new([new("home", [], ["fetch", "tea", "broth"])])); game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "warmth", warm)); game.AddNeed(new(w, "cup", 85)); game.EnrollActor(new(w, "home", 60)); return string.Join(" ", Play(game, 12).Where(e => e.Kind == "completed").Take(2).Select(e => e.Step!.TargetId).TakeWhile((t, i) => i == 0 || t != "fetch"));
+            });
+            Require(did.Keys.Where(k => k.StartsWith("fetch")).All(k => k == "fetch tea") && did.GetValueOrDefault("fetch tea") > 8 && did.Keys.Any(k => k.StartsWith("broth")) == some, $"With {warm} left: {JsonSerializer.Serialize(did)}");
+        }
+    }
+
+    // If the tea is where it burns a little, nobody even fetches the cup for it. Broth is just as good.
+    private static void CupForNothing()
+    {
+        foreach (bool burns in new[] { false, true })
+        {
+            var did = Count(w =>
+            {
+                using var game = Knows(w, [new("stove", 0, "broth", 48, 3), new("inn", 1, "tea", 45)], 50); game.DefineNeed(new("cup", 10, 0, 1)); game.AddNeed(new(w, "cup", 3)); game.DefineResource(new("shelf", 1_000)); game.SupplyTarget(new("shelf", "shelf", 900, 1)); game.ReviseHabitat(new(3, "attach", "home", "shelf"));
+                game.DefineAction(new("fetch", 1, "shelf", 1, 1, [new("cup", 2)])); game.DefineAction(new("eat-tea", 2, "tea", 1, 1, [new("food", 45), new("cup", -5)])); if (burns) game.ReportHazard(new("fire", "site", 1, "fire", game.ReadAutonomy(new()).Tick, 1, "sky", ["inn-yard"]));
+                return Eats(game);
+            });
+            Require(did.ContainsKey("shelf") == !burns && did.ContainsKey("stove"), $"{(burns ? "With" : "Without")} a fire at the inn: {JsonSerializer.Serialize(did)}");
+        }
+    }
+
+    // Nobody knows where there's food. Everybody begins with one of the near places, never with the far one or the one that burns, and nobody looks twice at the same place before they've seen all of them.
+    private static void LooksAround()
+    {
+        // The same for people who soon forget what they've seen, as long as they know that they've looked there.
+        foreach (int memory in new[] { 5_000, 12 })
+        {
+            var first = Count(w =>
+            {
+                using var game = EngineSession.Connect(World("taste", "own")); game.DefineNeed(new("food", 100, 0)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("bread", 1, "bread", 1, 1, [new("food", 60)])); game.SupplyTarget(new("bread", "bread", 900, 1)); int map = 0;
+                (string Place, int Far)[] places = [("barn", 4), ("cove", 4), ("den", 5), ("elm", 5), ("fen", 9), ("glen", 4)]; game.SetupAutonomy(new([new("home", [.. places.Select(p => p.Place)], []), .. places.Select(p => new Site(p.Place, ["home"], p.Place == "fen" ? ["bread"] : []))], Retention: memory));
+                foreach (var (place, far) in places) { game.ReviseHabitat(new(++map, "connect", "home", place, far)); game.ReviseHabitat(new(++map, "connect", place, "home", far)); }
+                game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "food", 50)); game.EnrollActor(new(w, "home", 80)); game.ReportHazard(new("fire", "site", 1, "fire", 0, 1, "sky", ["glen"]));
+                string[] went = [.. Play(game, 90).Where(e => e.Kind == "arrived" && e.SiteId != "home").Select(e => e.SiteId!)]; int all = Array.IndexOf(went, "fen"); Require(all >= 4 && went.Take(all).Distinct().Count() == all, $"{w} goes to {string.Join(", ", went)}."); return went[0];
+            });
+            Require(first.Count == 4 && !first.ContainsKey("fen") && !first.ContainsKey("glen"), $"With a memory of {memory}: {JsonSerializer.Serialize(first)}");
+        }
     }
 
     // Taste only decides between things that are about as good. Everybody takes what's clearly better, and nobody goes twice as far for the same.
@@ -103,12 +193,12 @@ internal static class OwnEyesContract
     // With half of it left, something may be worth 7.5 % less, and it may take half as long again. What helps with two things is as urgent as the more urgent one.
     private static void HowPicky()
     {
-        foreach (var (level, fun, big, small, ticks, some) in new[] { (50, 80, 30, 28, 2, true), (50, 80, 30, 27, 2, true), (50, 80, 30, 26, 2, false), (80, 80, 20, 13, 2, true), (80, 80, 20, 12, 2, false), (0, 80, 30, 29, 2, false), (50, 80, 30, 30, 3, true), (50, 80, 30, 30, 4, false), (80, 0, 20, 19, 2, false) })
+        foreach (var (level, fun, big, small, ticks, joy, way, some) in new[] { (50, 80, 30, 28, 2, 1, 0, true), (50, 80, 30, 27, 2, 1, 0, true), (50, 80, 30, 26, 2, 1, 0, false), (80, 80, 20, 13, 2, 1, 0, true), (80, 80, 20, 12, 2, 1, 0, false), (0, 80, 30, 29, 2, 1, 0, false), (50, 80, 30, 30, 3, 1, 0, true), (50, 80, 30, 30, 4, 1, 0, false), (80, 0, 20, 19, 2, 1, 0, false), (50, 2, 30, 28, 2, -1, 0, true), (50, 80, 30, 30, 2, 1, 1, true), (50, 80, 30, 30, 2, 1, 2, false) })
         {
             using var game = EngineSession.Connect(World("taste", "own")); game.DefineNeed(new("food", 100, 0)); game.DefineNeed(new("fun", 100, 0));
-            foreach (var (a, gives, takes) in new[] { ("big", big, 2), ("small", small, ticks) }) { game.DefineResource(new(a, 1_000)); game.DefineAction(new(a, 1, a, 1, takes, [new("food", gives), new("fun", 1)])); game.SupplyTarget(new(a, a, 900, 1)); }
-            int took = People("p", 60).Count(w => { game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "food", level)); game.AddNeed(new(w, "fun", fun)); return game.ChooseAction(new(w, 1, 0, [new("small"), new("big")])).Intent!.ActionId == "small"; });
-            Require(some ? took is > 10 and < 50 : took == 0, $"With {level} and {fun} left, {took} of 60 take {small} in {ticks} instead of {big} in 2.");
+            foreach (var (a, gives, takes) in new[] { ("big", big, 2), ("small", small, ticks) }) { game.DefineResource(new(a, 1_000)); game.DefineAction(new(a, 1, a, 1, takes, [new("food", gives), new("fun", joy)])); game.SupplyTarget(new(a, a, 900, 1)); }
+            int took = People("p", 60).Count(w => { game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "food", level)); game.AddNeed(new(w, "fun", fun)); return game.ChooseAction(new(w, 1, 0, [new("small", way), new("big")])).Intent!.ActionId == "small"; });
+            Require(some ? took is > 10 and < 50 : took == 0, $"With {level} and {fun} left, {took} of 60 take {small} in {ticks}, {way} away, instead of {big} in 2.");
         }
     }
 
@@ -151,14 +241,43 @@ internal static class OwnEyesContract
         }
     }
 
-    // Everybody gets up at a moment of their own, but never far from what the game says. At 100 it's always.
+    // Everybody gets up at a moment of their own, but never far from what the game says, and at another one for each need. At 100 it's always.
     private static void OwnMoment()
     {
-        foreach (var (threshold, low, high) in new[] { (70, 62, 78), (5, 1, 13), (100, 99, 100) })
+        int[] Leaves(string need, int threshold)
         {
-            using var game = Settle(World("village", "own"), Village, People("p", 40), start: 100, threshold: threshold); var left = Play(game, 100).Where(e => e.Kind == "explore").GroupBy(e => e.ActorId).Select(g => 100 - (int)g.First().Tick).ToArray();
-            Require(left.Length == 40 && left.Min() >= low - 1 && left.Max() <= high && (threshold == 100 || left.Distinct().Count() > 4), $"At {threshold} they leave between {left.Min()} and {left.Max()}, {left.Distinct().Count()} different moments.");
+            using var game = EngineSession.Connect(World("village", "own")); game.DefineNeed(new(need, 100, 1)); game.SetupAutonomy(new([new("home", ["inn"], []), new("inn", ["home"], [])])); string[] who = People("p", 40);
+            foreach (string w in who) { game.BindActor(new(w, w, "person")); game.AddNeed(new(w, need, 100)); game.EnrollActor(new(w, "home", threshold)); }
+            var left = Play(game, 120).Where(e => e.Kind == "explore").GroupBy(e => e.ActorId!).ToDictionary(g => g.Key, g => 100 - (int)g.First().Tick); return [.. who.Select(w => left.GetValueOrDefault(w, -99))];
         }
+        // They get up at the first tick at which there's less left than their own number.
+        foreach (var (threshold, low, high, many) in new[] { (70, 61, 77, 13), (4, 0, 11, 6), (97, 88, 98, 6), (100, 99, 100, 1) }) { var left = Leaves("food", threshold); Require(left.Min() >= low && left.Max() <= high && left.Distinct().Count() >= many, $"At {threshold} they leave between {left.Min()} and {left.Max()}, {left.Distinct().Count()} different moments."); }
+        int other = Leaves("food", 70).Zip(Leaves("fun", 70)).Count(x => x.First != x.Second); Require(other > 30, $"Only {other} of 40 have another moment for another need.");
+    }
+
+    // Whoever gets up a bit earlier lives exactly like somebody with that threshold, in everything: naps, free time, company, looking around and helping each other. There's one thing of each kind, so taste has no say.
+    private static void SameAsTold()
+    {
+        int differ = 0; var seen = new HashSet<string>();
+        foreach (string who in People("p", 24))
+        {
+            EngineSession Live(string how, int threshold, bool alone)
+            {
+                var game = EngineSession.Connect(new(1, "village", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]) { Judgment = how }); game.DefineNeed(new("strength", 100, 1)); int map = 0;
+                foreach (var (does, gives, takes, free) in new[] { ("meal", 45, 3, false), ("whittle", 6, 2, true) }) { game.DefineResource(new(does, 1_000_000)); game.DefineAction(new(does, 1, does, 1, takes, [new("strength", gives)]) { Discretionary = free ? true : null }); game.SupplyTarget(new(does, does, 900_000, 1)); }
+                game.SetupAutonomy(new([new("home", ["green"], ["whittle"]), new("green", ["home", "inn"], []) { Tags = ["meet"] }, new("inn", ["green"], ["meal"])], Retention: 5_000));
+                foreach (var (from, to, far) in new[] { ("home", "green", 3), ("green", "inn", 2) }) { game.ReviseHabitat(new(++map, "connect", from, to, far)); game.ReviseHabitat(new(++map, "connect", to, from, far)); }
+                if (!alone) game.DefineSustainedActivity(new("nap", 1, "home", 2, 4, 40, [new("strength", 1)], StopThreshold: 90, SafeToInterruptBeforeMin: true)); if (!alone) game.DefineSustainedActivity(new("evening", 1, "green", 2, 4, 20, [new("strength", 1)], WindowStart: 90, WindowEnd: 110, Period: 120, SafeToInterruptBeforeMin: true));
+                foreach (string w in alone ? [who] : new[] { who, "ben" }) { game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "strength", 100)); game.EnrollActor(new(w, "home", w == "ben" ? 100 : threshold)); if (!alone) game.SetDiscretionaryPolicy(new(w, 1, new(true, 6, 2, 0, 100, 25, GatheringTags: ["meet"]) { CompanyWeight = 40 })); }
+                if (!alone) { game.RecordSocial(new($"{who}-ben", 0, who, "bond", "ben") { Affinity = 60 }); }
+                return game;
+            }
+            int leaves; using (var game = Live("own", 60, true)) leaves = 100 - (int)Play(game, 100).First(e => e.Kind == "explore").Tick + 1;
+            string Lived(string how, int threshold) { using var game = Live(how, threshold, false); var log = Play(game, 150); game.ReportNeedDelta(new("village", "cold", who, "strength", -9, 150, "sky", "rain", Wake: true)); log.AddRange(Play(game, 500)); foreach (var e in log) seen.Add(e.Kind); return string.Join(" ", log.Select(e => $"{e.Tick}:{e.ActorId}:{e.Kind}:{e.SiteId}")); }
+            string own = Lived("own", 60), told = Lived("exact", leaves), other = Lived("exact", 60); Require(own == told, $"{who}, who gets up at {leaves}: {First(own, told)}"); differ += own == other ? 0 : 1;
+        }
+        Require(differ > 15, $"{differ} of 24 live as if they had another threshold. {string.Join(" ", seen)}");
+        static string First(string a, string b) { string[] x = a.Split(' '), y = b.Split(' '); int i = Enumerable.Range(0, Math.Min(x.Length, y.Length)).FirstOrDefault(i => x[i] != y[i], Math.Min(x.Length, y.Length) - 1); return $"{x[i]}, and with that threshold {y[i]}"; }
     }
 
     // It's no chance: the same world gives the same lives, in steps of any size and with little time to think, and another world has other people in it.

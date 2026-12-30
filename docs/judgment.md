@@ -10,7 +10,7 @@ Check `judgmentVersion: 1` on `behavior`. New worlds work like this from the sta
 - **Favourites only decide between things that are about the same.** That's when one is worth at most 15 % less than the best, and it takes at most half as long again with the way there. What's clearly better or clearly nearer still wins, and nobody walks for the same thing that they have right here.
 - **The more urgent it is, the less picky they are.** With half of a need left, the 15 % become 7.5 %. With nothing left, they take what's best. The same goes while they're in danger themselves, and if the way there is dangerous.
 - **Everybody gets up at a moment of their own.** Each need bothers somebody up to 8 points earlier or later than the `threshold` you enroll them with. At 100 it's always.
-- **They look around in different directions.** Of the places they've never seen, everybody begins with another one, as long as it's at most half as far again as the nearest.
+- **They look around in different directions.** Of the places they've never seen, everybody begins with another one, as long as that one is at most half as far again as the nearest and there's no danger on the way.
 - **They stay with what they've set off for,** as long as it's still about as good as anything else.
 - **What works becomes a habit.** Each success makes the same thing worth more to them next time. So people who begin differently go on differently.
 

@@ -597,7 +597,6 @@ public sealed partial class EngineSession : IDisposable
         workday = nextWorkday;
         identities = nextIds;
         behavior = nextBehavior;
-        this.judgment = judgment;
         if (behavior != null && judgment != null) behavior.Judges = judgment == "own";
         social = nextSocial;
         if (social != null)

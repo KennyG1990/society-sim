@@ -61,6 +61,10 @@ def main():
                 game.call("save")
         checked = subprocess.run([dotnet, CLI, "check-config", manifest("wise")], capture_output=True, text=True, encoding="utf-8")
         assert checked.returncode == 2 and [p["code"] for p in json.loads(checked.stdout)["problems"]] == ["unsupportedJudgment"], checked.stdout
+    # Everything that waits for somebody's threshold has to ask for the one of this person and this need. It's easy to forget in a new place, and hardly anybody would notice.
+    source = Path(__file__).resolve().parents[1] / "src" / "SocietySim" / "Hosting"
+    direct = [file.name for file in source.glob("*.cs") if file.name != "Outlook.cs" and re.search(r"Profile\.Threshold\b(?! is )", file.read_text(encoding="utf-8-sig"))]
+    assert not direct, f"Use Bothers instead of the threshold itself: {direct}"
     print("PASS: how people choose (#763)")
 
 

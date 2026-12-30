@@ -386,8 +386,8 @@ internal sealed partial class Behavior
             // The ways get longer from here on.
             if (!turn.Later) break;
         }
-        // Of the places they've never seen that are about as near, everybody begins with another one. Only danger makes them take the nearest.
-        if (Judges && first is { Later: false } near && best!.Danger == 0)
+        // Of the places they've never seen that are about as near, everybody begins with another one, but never with a dangerous one.
+        if (Judges && first is { Later: false } near)
         {
             int most = -1;
             foreach (var r in routes)
