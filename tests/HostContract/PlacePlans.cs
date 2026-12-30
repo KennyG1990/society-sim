@@ -10,7 +10,7 @@ internal static class PlacePlansContract
     internal static void Check(string directory)
     {
         if (directory == "show") { Show(); return; }
-        foreach (var scene in new Action[] { TheSameRules, AlmostTheBest, NothingBetterNearby, WorthAnotherLook, WhatTheyAreCalled, BetterTogether, TheHarbor, WhoFoundsIt, WhatStandsStays, RoomForLater, NowBeforeLater, HelpIsNoExcuse, RoomForBoth, HousesInAField, WhyThere, WhoseItIs, WhatTheyLike, WhoIsGone, ThereIsAnEnd, WhatBlocksWhat, NoPlaceForIt, ToTaste, Refused, NothingChanges }) scene();
+        foreach (var scene in new Action[] { TheSameRules, AlmostTheBest, NothingBetterNearby, WorthAnotherLook, WhatTheyAreCalled, BetterTogether, TheHarbor, WhoFoundsIt, EverybodyHasASay, WhatStandsStays, RoomForLater, NowBeforeLater, HelpIsNoExcuse, RoomForBoth, HousesInAField, WhyThere, WhoseItIs, WhatTheyLike, WhoIsGone, ThereIsAnEnd, WhatBlocksWhat, NoPlaceForIt, ToTaste, Refused, NothingChanges }) scene();
         Console.WriteLine("PASS: #742 places planned together");
     }
 
@@ -377,6 +377,15 @@ internal static class PlacePlansContract
         var (low, both, high) = (Height(-100), Height(-100, 100), Height(100)); Require(low < both && both < high, $"Homes of those who don't care for a view stand at {low}, with both at {both}, and of those who love it at {high}.");
         // Who's named first doesn't matter.
         Require(Height(100, -100) == both, "The order of the founders counts.");
+    }
+
+    // They all want the same, but everybody has another idea of what's nice. So another founder mostly means another village, alone or next to Ada.
+    private static void EverybodyHasASay()
+    {
+        string[] all = [.. Enumerable.Range(0, 10).Select(i => $"with{i}")]; using var game = Founders(["ada", .. all]);
+        int Villages(Land land, Func<string, string[]> who) => all.Select(other => Where(game.PlanPlaces(new(who(other), Village, land.Spots)))).Distinct().Count();
+        var lands = Enumerable.Range(1, 4).Select(seed => new Land(seed)).ToArray(); int[] alone = [.. lands.Select(l => Villages(l, other => [other]))], withAda = [.. lands.Select(l => Villages(l, other => ["ada", other]))];
+        Require(alone.Sum() >= 36 && withAda.Sum() >= 30, $"Different villages by ten founders: {string.Join(" ", alone)}. By ten with Ada: {string.Join(" ", withAda)}.");
     }
 
     /// <summary>A street with places in a row, one tick from each to the next.</summary>

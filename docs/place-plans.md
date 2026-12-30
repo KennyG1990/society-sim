@@ -67,7 +67,7 @@ Nobody builds a village exactly as planned. [People](judgment.md) know roughly w
 - It only goes to a free spot that one of the `ways` leads to directly from where the plan had it. Without `ways` nothing moves.
 - It only goes there if that's about as good. It may lose 12 % of what the best spot has ahead of an ordinary one.
 - No limit is broken for it.
-- Everybody in `actorIds` has a say, one after the other. Two founders never build the same village on the same land, and the same founder always gives the same answer.
+- Everybody in `actorIds` has a say, one after the other. Another founder mostly means another village on the same land, and the same founders always give the same answer.
 
 It's still a plan. On 289 of 300 pieces of land, the village was better than one where each thing got its place without a thought for the next. The daily ways were a quarter shorter, and 11 homes had noise or smoke instead of 51.
 
