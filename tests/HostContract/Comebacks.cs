@@ -207,20 +207,20 @@ internal static class ComebacksContract
         int alone = Meals("nothing"); Require(alone > 15, $"{alone} meals."); foreach (string also in new[] { "tag", "free time", "right" }) Require(Meals(also) == alone, $"{also}: {Meals(also)} meals instead of {alone}."); Require(Meals("snack") > 12, $"{Meals("snack")} meals next to the snacks.");
     }
 
-    // The bread on the table was there again after one tick once. When they stand in front of the empty table, they see that it's empty, and don't try to eat from it.
+    // Once there was new bread on the table a tick after they'd eaten the last of it. When they stand in front of the empty table, they see that it's empty, and don't try to eat from it.
     private static void WhatTheySee()
     {
         foreach (string execution in new[] { "sim", "host" })
         {
-            using var game = EngineSession.Connect(new(1, "table", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])); game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 30)])); game.SupplyTarget(new("table", "bread", 1, 1)); int revision = 1;
+            using var game = EngineSession.Connect(new(1, "table", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])); game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 10)])); game.SupplyTarget(new("table", "bread", 2, 1)); bool again = false;
             game.SetupAutonomy(new([new("home", [], ["table"])], Execution: execution, Retention: 5_000)); game.BindActor(new(Who, Who, "person")); game.AddNeed(new(Who, "food", 40)); game.EnrollActor(new(Who, "home", 95)); int ate = 0;
             for (long t = 1; t <= 60; t++)
             {
-                int there = game.ReadAutonomy(new(Who)).Actor!.Sightings.SingleOrDefault()?.Targets[0].Available ?? 1; if (t is 3 or 20) { game.SupplyTarget(new("table", "bread", 2, ++revision)); there = 2; }
+                int there = game.ReadAutonomy(new(Who)).Actor!.Sightings.SingleOrDefault()?.Targets[0].Available ?? 2; if (there == 0 && !again) { game.SupplyTarget(new("table", "bread", 2, 2)); there = 2; again = true; }
                 foreach (var e in Play(game, t)) if (e.Kind == "completed") ate++;
                 if (game.ReadAutonomy(new(Who)).Actor is { Step: { ActionId: "eat" } step } she) { Require(there >= 2, $"{execution}, tick {t}: they eat from an empty table."); if (she.Waiting == true && step.DueTick <= t && game.RespondAutonomy(new(Who, step.Token, true)).Kind == "completed") ate++; }
             }
-            Require(ate == 2 && game.ReadAutonomy(new(Who)).Actor!.Comebacks is [{ Within: <= 3 }], $"{execution}: {ate} meals, {string.Join(" ", game.ReadAutonomy(new(Who)).Actor!.Comebacks ?? [])}");
+            Require(ate == 2 && game.ReadAutonomy(new(Who)).Actor!.Comebacks is [{ Within: 1 }], $"{execution}: {ate} meals, {string.Join(" ", game.ReadAutonomy(new(Who)).Actor!.Comebacks ?? [])} {string.Join(" ", game.ReadAutonomy(new(Who)).Actor!.Sightings[0].Missing ?? [])}");
         }
     }
 
