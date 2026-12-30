@@ -145,7 +145,7 @@ internal sealed partial class Behavior
 
     private static SiteRelation Mirrored(SiteRelation r, string from) => new(r.Relation, from, r.Value) { Incoming = r.Incoming == true ? null : true };
 
-    // Whoever has been at one of the two places knows how they relate, as it was then. If they've been at both, the later visit counts. The visits are in the order in which they were made, so that also goes for two in the same tick.
+    // Whoever has been at one of the two places knows how they relate, as it was then. If they've been at both, the later visit counts. The visits are in the order in which they were made, and each one keeps what they knew before about a place that they can't see from there.
     private IEnumerable<(string Site, SiteRelation Relation, long Tick)> Related(Sighting[] visits)
     {
         var places = visits.Select((s, i) => (s.SiteId, i)).ToDictionary(s => s.SiteId, s => s.i, StringComparer.Ordinal);
@@ -155,7 +155,7 @@ internal sealed partial class Behavior
                 long when = r.Tick ?? visits[i].Tick;
                 if (r.Tick != null && tick - when >= World.Retention) continue;
                 bool both = places.TryGetValue(r.Other, out int other);
-                if (both && (visits[other].Tick > when || visits[other].Tick == when && other > i)) continue;
+                if (both && other > i) continue;
                 yield return (visits[i].SiteId, r, when);
                 if (both) yield return (r.Other, Mirrored(r, visits[i].SiteId), when);
             }
