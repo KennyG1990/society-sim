@@ -226,7 +226,7 @@ internal sealed partial class Social
             return Moved(before, (int)Math.Clamp(before.Affinity + gain / 10_000, Math.Min(before.Affinity, -t.Most), Math.Max(before.Affinity, t.Most))) with { Part = (int)(gain % 10_000) };
         }
         Keep(new(a, b, (old?.Times ?? 0) + 1, at, After(a, b), After(b, a)));
-        Tick = Math.Max(Tick, at);
+        GetsTo(at);
         return true;
     }
 

@@ -1196,9 +1196,10 @@ internal sealed partial class Social
             value.RestoreRules(image.Relations);
             foreach (var e in image.Events)
                 if (!value.Apply(e, ids, null, true)) throw new ArgumentException();
+            long latest = value.Tick;
             value.RestoreShared(image.Relations, ids);
             value.RestoreStandoffs(image.Standoffs, ids);
-            value.RestoreAnnouncements(image.Announcements, ids);
+            value.RestoreAnnouncements(image.Announcements, ids, latest);
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException)
         { throw new InvalidDataException("Inconsistent social history.", e); }
