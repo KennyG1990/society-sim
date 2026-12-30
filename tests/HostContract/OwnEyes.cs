@@ -152,17 +152,17 @@ internal static class OwnEyesContract
     private static void LooksAround()
     {
         // The same for people who soon forget what they've seen, as long as they know that they've looked there.
-        foreach (int memory in new[] { 5_000, 12 })
+        foreach (var (memory, longer) in new[] { (5_000, 1), (24, 1), (500_000, 100) })
         {
             var first = Count(w =>
             {
                 using var game = EngineSession.Connect(World("taste", "own")); game.DefineNeed(new("food", 100, 0)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("bread", 1, "bread", 1, 1, [new("food", 60)])); game.SupplyTarget(new("bread", "bread", 900, 1)); int map = 0;
-                (string Place, int Far)[] places = [("barn", 4), ("cove", 4), ("den", 5), ("elm", 5), ("fen", 9), ("glen", 4)]; game.SetupAutonomy(new([new("home", [.. places.Select(p => p.Place)], []), .. places.Select(p => new Site(p.Place, ["home"], p.Place == "fen" ? ["bread"] : []))], Retention: memory));
-                foreach (var (place, far) in places) { game.ReviseHabitat(new(++map, "connect", "home", place, far)); game.ReviseHabitat(new(++map, "connect", place, "home", far)); }
+                (string Place, int Far)[] places = [("barn", 8), ("cove", 8), ("den", 10), ("elm", 10), ("fen", 18), ("glen", 8)]; game.SetupAutonomy(new([new("home", [.. places.Select(p => p.Place)], []), .. places.Select(p => new Site(p.Place, ["home"], p.Place == "fen" ? ["bread"] : []))], Retention: memory));
+                foreach (var (place, far) in places) { game.ReviseHabitat(new(++map, "connect", "home", place, far * longer)); game.ReviseHabitat(new(++map, "connect", place, "home", far * longer)); }
                 game.BindActor(new(w, w, "person")); game.AddNeed(new(w, "food", 50)); game.EnrollActor(new(w, "home", 80)); game.ReportHazard(new("fire", "site", 1, "fire", 0, 1, "sky", ["glen"]));
-                string[] went = [.. Play(game, 90).Where(e => e.Kind == "arrived" && e.SiteId != "home").Select(e => e.SiteId!)]; int all = Array.IndexOf(went, "fen"); Require(all >= 4 && went.Take(all).Distinct().Count() == all, $"{w} goes to {string.Join(", ", went)}."); return went[0];
+                string[] went = [.. Play(game, 180 * longer, step: longer).Where(e => e.Kind == "arrived" && e.SiteId != "home").Select(e => e.SiteId!)]; int all = Array.IndexOf(went, "fen"); Require(all >= 4 && went.Take(all).Distinct().Count() == all, $"{w} goes to {string.Join(", ", went)}."); return went[0];
             });
-            Require(first.Count == 4 && !first.ContainsKey("fen") && !first.ContainsKey("glen"), $"With a memory of {memory}: {JsonSerializer.Serialize(first)}");
+            Require(first.Count == 4 && !first.ContainsKey("fen") && !first.ContainsKey("glen"), $"With a memory of {memory} and ways {longer} times as long: {JsonSerializer.Serialize(first)}");
         }
     }
 
