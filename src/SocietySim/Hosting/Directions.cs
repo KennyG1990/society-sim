@@ -126,6 +126,8 @@ internal sealed partial class Behavior
         }
         end=Math.Min(start+c.End-c.Start,horizon);
         if (start>=d.Until || start>=horizon || start>MaxTick) return null;
+        // Whoever knows a place for it goes by that. Then there's nothing to look for, and no reason to be there early.
+        if (start>tick && routes.Any(r=>known.TryGetValue(r.Place,out var s) && Serves(m,c,s,rule.Units,start) && MayWorkAt(m,c,r))) return null;
         var route=routes.FirstOrDefault(r=>r.Place==d.SiteId);
         bool unsafeSite=society?.Avoid(d.ActorId,d.SiteId,tick)==true || AccessDenied(d);
         if (route==null || unsafeSite || rule.RequiredTag!=null && !identity.Tags.Contains(rule.RequiredTag))
@@ -194,7 +196,7 @@ internal sealed partial class Behavior
                 depart=Math.Min(depart,start-route.Distance);
                 continue;
             }
-            if (!Keeps(lead) || ahead!=null && CanWait(lead,ahead(),before,known)) continue;
+            if (!Keeps(lead)) continue;
             // It's time to leave by the way they like best. In danger another one can still leave them time for what they were about to do.
             if (hazardActive && before!=null && LeavesTimeFor(lead,before.First.Route,known,before.Own??before.Value,before.First.Rule.Duration)) continue;
             chosen=route;

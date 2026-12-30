@@ -8,7 +8,7 @@ internal static class BothChoresContract
 
     internal static void Check(string directory)
     {
-        foreach (var scene in new Action[] { TheFarOneFirst, OnlyTimeForOne, TheBiggerOther, WhatComesLater, WhatElseIsOpen, StrengthForBoth, EnoughForBoth, HungryFirst, ToldWhatTheyKnow, ToldOfAnotherPlace, ToldOfAPlace, AsleepWithTips, EveryPair, SomeDays }) scene();
+        foreach (var scene in new Action[] { TheFarOneFirst, OnlyTimeForOne, TheBiggerOther, WhatComesLater, WhatElseIsOpen, StrengthForBoth, EnoughForBoth, TooTiredForBoth, StillWorthIt, OnceForTwo, AgainAndAgain, TheirWordFirst, HungryFirst, ToldWhatTheyKnow, ToldOfAnotherPlace, ToldOfAPlace, AsleepWithTips, EveryPair, SomeDays }) scene();
         Console.WriteLine("PASS: #738 #739 whoever has time for both does both");
     }
 
@@ -25,9 +25,9 @@ internal static class BothChoresContract
         {
             (this.roads, this.who, this.home) = (roads, who, "p" + home); Game.DefineNeed(new("strength", 100, 0)); Game.DefineNeed(new("use", 100, 0)); if (bread) { Game.DefineNeed(new("food", 100, 1, 3)); Game.DefineResource(new("bread", 90_000)); Game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 90)])); Game.SupplyTarget(new("shelf", "bread", 90_000, 1)); }
             foreach (var (id, _, duration) in works) { Game.DefineResource(new(id, 90_000)); Game.DefineAction(new("do-" + id, 1, id, 1, duration, uses == 0 ? [new("use", 1)] : [new("use", 1), new("strength", -uses)])); Game.SupplyTarget(new(id, id, stock, 1)); }
-            Game.SetupAutonomy(new([.. Enumerable.Range(0, roads.Length + 1).Select(i => new Site("p" + i, [.. new[] { i - 1, i + 1 }.Where(n => n >= 0 && n <= roads.Length).Select(n => "p" + n)], [.. works.Where(w => w.Place == i).Select(w => w.Id), .. bread && i == home ? new[] { "shelf" } : []]))], Retention: 5_000));
+            Game.SetupAutonomy(new([.. Enumerable.Range(0, roads.Length + 1).Select(i => new Site("p" + i, [.. new[] { i - 1, i + 1 }.Where(n => n >= 0 && n <= roads.Length).Select(n => "p" + n)], [.. works.Where(w => w.Place == i).Select(w => w.Id), .. bread && i == home ? new[] { "shelf" } : []]) { Attributes = new() { ["places"] = 1 } })], Retention: 5_000));
             for (int i = 0; i < roads.Length; i++) foreach (var (from, to) in new[] { (i, i + 1), (i + 1, i) }) Require(Game.ReviseHabitat(new(++map, "connect", "p" + from, "p" + to, roads[i])), "Setup: a road.");
-            Game.BindActor(new(who, who, "person")); Game.AddNeed(new(who, "strength", strength)); Game.AddNeed(new(who, "use", 100)); if (bread) Game.AddNeed(new(who, "food", 40)); Game.EnrollActor(new(who, "p" + home));
+            Game.BindActor(new(who, who, "person", Affiliations: ["north"])); Game.AddNeed(new(who, "strength", strength)); Game.AddNeed(new(who, "use", 100)); if (bread) Game.AddNeed(new(who, "food", 40)); Game.EnrollActor(new(who, "p" + home));
         }
 
         /// <summary>They've been everywhere and are at home again.</summary>
@@ -155,6 +155,79 @@ internal static class BothChoresContract
         {
             using var row = new Row([5], 0, [("near", 0, 4), ("far", 1, 4)], stock: stock); row.LookAround(); long now = row.Now; row.Promise("near", now, now + 31, 80); row.Promise("far", now, now + 11, 50); row.Promise("far", now + 30, now + 60, 70); row.To(now + 70);
             Require(row.What == does, $"{stock} over there: {row.What}");
+        }
+    }
+
+    private static string Did(Row row, long now) => string.Join(" ", row.Did.Select(d => $"{d.Did}@{d.Begun - now}"));
+
+    // They're worn out, and rest is more important to them than the small promise far away. If they went there first, they'd go to bed instead of it, and miss both. So they do the big one first, as if there was no other.
+    private static void TooTiredForBoth()
+    {
+        foreach (bool far in new[] { false, true })
+        {
+            using var row = new Row([5], 0, [("near", 0, 4), ("far", 1, 4)]); row.LookAround(); row.Game.DefineNeed(new("energy", 100, 0)); row.Game.AddNeed(new("ada", "energy", 0)); long now = row.Now;
+            row.Game.DefineSustainedActivity(new("nap", 1, "p0", IntervalTicks: 1, MinDuration: 30, MaxDuration: 60, [new("energy", 2)], StopThreshold: 100, CheckInterval: 1, SafeInterruptInterval: 1, Importance: 50, SafeToInterruptBeforeMin: false));
+            row.Promise("near", now, now + 31, 80); if (far) row.Promise("far", now, now + 11, 20); string? nap = null; long began = 0;
+            for (long t = now + 1; t <= now + 60; t++)
+            {
+                row.To(t); if (row.Game.SustainedActivityStatus(new("ada")).Active.SingleOrDefault() is not { } active) { nap = null; continue; }
+                if (nap == null) { nap = active.OccurrenceId; began = t; row.Game.ReportSustainedActivity(new("row", $"in-{t}", "ada", nap, "nap", "entered", t)); continue; }
+                if (row.Game.ReportSustainedActivity(new("row", $"at-{t}", "ada", nap, "nap", "occupied", t, Elapsed: (int)(t - began), SafeInterrupt: true)).Decision != "continue") { row.Game.ReportSustainedActivity(new("row", $"out-{t}", "ada", nap, "nap", "released", t, Elapsed: (int)(t - began))); nap = null; }
+            }
+            Require(Did(row, now) == "near@4", $"Far one {far}: {Did(row, now)}");
+        }
+    }
+
+    // The smaller one takes the strength that makes the bigger one worthwhile. So they leave it.
+    private static void StillWorthIt()
+    {
+        foreach (var (strength, did) in new[] { (60, "far@9"), (100, "home@4 far@13") })
+        {
+            using var row = new Row([5], 0, [("home", 0, 4), ("far", 1, 4)], strength: strength, uses: 30); row.LookAround(); long now = row.Now; row.Promise("far", now, now + 30, 50); row.Promise("home", now, now + 6, 40); row.To(now + 60);
+            Require(Did(row, now) == did, $"{strength} strength: {Did(row, now)}");
+        }
+    }
+
+    // Two promises can ask for the same work, and doing it once is enough for both. Far away that's two big ones with something for one of them only, and one small one here. Or two small ones here, one of which could also wait until later.
+    private static void OnceForTwo()
+    {
+        using (var row = new Row([5], 0, [("home", 0, 5), ("far", 1, 4)], stock: 1))
+        {
+            row.LookAround(); long now = row.Now; row.Promise("far", now, now + 24, 90); row.Promise("far", now, now + 12, 80); row.Promise("home", now, now + 6, 20); row.To(now + 60); Require(Did(row, now) == "far@9", $"Two for the far one: {Did(row, now)}");
+        }
+        using (var row = new Row([5], 0, [("home", 0, 4), ("far", 1, 4)]))
+        {
+            row.LookAround(); long now = row.Now; row.Promise("far", now, now + 30, 90); row.Promise("home", now, now + 6, 40); row.Promise("home", now, now + 19, 45); row.To(now + 60); Require(Did(row, now) == "home@4 far@13", $"Two for the one at home: {Did(row, now)}");
+        }
+    }
+
+    // Something small comes up again and again. If there's time for the next turn afterwards, this one still counts. But if it's due again before they'd get to the big one, that one would never have its turn.
+    private static void AgainAndAgain()
+    {
+        using (var row = new Row([5], 0, [("home", 0, 4), ("far", 1, 4)]))
+        {
+            row.LookAround(); long now = row.Now; row.Promise("far", now, now + 40, 90); Require(row.Game.SetCommitment(new("ada", "again", "guild", 1, "do-home", now, now + 6, 40, "home", 25)), "Setup: every 25 ticks."); row.To(now + 32); Require(Did(row, now) == "home@4 far@13 home@29", $"Every 25 ticks: {Did(row, now)}");
+        }
+        using (var row = new Row([1], 0, [("near", 0, 4), ("again", 1, 6)]))
+        {
+            row.LookAround(); long now = row.Now; row.Promise("near", now, now + 18, 90); Require(row.Game.SetCommitment(new("ada", "again", "guild", 1, "do-again", now, now + 8, 80, "again", 8)), "Setup: every 8 ticks."); row.To(now + 18); Require(row.Did.Any(d => d.Did == "near"), $"Every 8 ticks: {Did(row, now)}");
+        }
+    }
+
+    // There's time for their share for the group before the big one. But then they'd be too late for something small. If they've only planned that, the share is worth more. If they've given somebody their word, that comes first, and the share waits for its next turn.
+    private static void TheirWordFirst()
+    {
+        foreach (bool word in new[] { false, true })
+        {
+            using var row = new Row([5], 0, [("share", 0, 4), ("small", 0, 4), ("big", 1, 4)]); row.LookAround(); row.Game.BindActor(new("bo", "bo", "person")); row.Game.AddNeed(new("bo", "use", 100)); row.Game.EnrollActor(new("bo", "p0")); row.To(row.Now + 1); long now = row.Now;
+            if (word)
+            {
+                Require(row.Game.SubmitOffer(new("deal", 1, "ada", "bo", "guild", now + 2, [new("t", "do-small", 1, "small", now + 13, now + 18)])), "Setup: an offer."); var answer = row.Game.ConsiderOffer(new("deal", 1, "ada", "guild"));
+                Require(answer.Token != null && row.Game.AuthorizeOffer(new("deal", 1, "ada", "guild", answer.TermId!, answer.Token, true)), $"Setup: they agree. {answer.Decision} {answer.Reason}");
+            }
+            else row.Promise("small", now + 13, now + 18, 40);
+            row.Promise("big", now, now + 40, 90); Require(row.Game.SetGroupPlan(new("north", 1, "p0", [new("rest", "places", 60) { Enough = 9 }]) { Importance = 70, PressingImportance = 70 }) && row.Game.OfferProject(new("north", "job", 1, ["rest"]) { ActionId = "do-share", TargetId = "share", Within = 12 }), "Setup: a share.");
+            row.To(now + 24); Require(Did(row, now) == (word ? "big@9 small@18 share@22" : "share@4 big@13 share@22"), $"Their word {word}: {Did(row, now)}");
         }
     }
 

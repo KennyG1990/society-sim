@@ -604,7 +604,7 @@ internal sealed partial class Behavior
                 !LeavesTimeFor(p, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
             // Getting up isn't the same as beginning it. Once they're awake, they see whether they begin it or do something else first.
             bool Keeps(Appointment a) => !Sleeps(a) && ahead().All(b =>
-                b.Remembered || b.Rule.GoalId == d.GoalId || !ComesFirst(b, a, promised, known) ||
+                b.Rule.GoalId == d.GoalId || !ComesFirst(b, a, promised, known) ||
                 LeavesTimeFor(b, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
 
             if (ReadLead(m, row, identity, actor, known, routes, out _, out _,
@@ -1426,7 +1426,7 @@ internal sealed partial class Behavior
 
             // Whether a share for the group comes first is only clear once it's time to leave, so it never keeps them from looking.
             bool Keeps(Appointment a) => Later().All(b =>
-                b.Remembered || b.Rule.ProjectId != null || b.Rule.GoalId == d.GoalId || b.Value <= a.Value ||
+                b.Rule.ProjectId != null || b.Rule.GoalId == d.GoalId || b.Value <= a.Value ||
                 LeavesTimeFor(b, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
 
             if (ReadLead(m, row, identity, actor, known, routes, out _, out _,

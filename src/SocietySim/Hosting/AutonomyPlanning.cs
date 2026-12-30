@@ -427,7 +427,7 @@ internal sealed partial class Behavior
     // Everything they start leaves time for every later commitment that is worth more (#427). With two steps, that's the end
     // of the second. What helps a need at 0 doesn't wait, for the same reason as exploring.
     private bool MayStart(List<Appointment>? later, long value, string place, long arrival, int duration, NeedEffect[] effects, Dictionary<string, Sighting> known, Participant actor) =>
-        later == null || later.All(a => a.Remembered || a.Value <= value || LeavesTimeFor(a, place, arrival, known, value, duration)) || HelpsAtZero(actor, effects);
+        later == null || later.All(a => a.Value <= value || LeavesTimeFor(a, place, arrival, known, value, duration)) || HelpsAtZero(actor, effects);
 
     // Something right here for a need with nothing left, and they're about to go for something else. After one bite they only take another one if nothing else runs out over it, or they'd never get away from two that are too small or undo each other.
     private bool IsBite(Mind mind, Participant actor, Option option, IEnumerable<NeedEffect> goingFor) => option.Route.Distance == 0 && !NeverWorked(mind, option.Rule, option.Target) &&
@@ -1178,7 +1178,7 @@ internal sealed partial class Behavior
             }
         }
         // The later commitment it's time to leave for. One that starts sooner must not make them miss one worth more.
-        bool ComesBefore(Appointment b, Appointment a) => !b.Remembered && b.Rule.GoalId != a.Rule.GoalId && ComesFirst(b, a, promised, known) &&
+        bool ComesBefore(Appointment b, Appointment a) => b.Rule.GoalId != a.Rule.GoalId && ComesFirst(b, a, promised, known) &&
             !LeavesTimeFor(b, a.Route.Place, Math.Max(tick, LeavesAt(a)) + a.Route.Distance, known, a.Value, actions[a.Rule.ActionId].Duration);
         // What they give up for something else is no reason to leave or to stay. For people with free time, what they give up themselves is no reason to give up something else either.
         // Group work that they may not begin yet is neither. But if they may by the time it opens, they stay close enough for it in their free time.
