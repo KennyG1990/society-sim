@@ -2,7 +2,7 @@
 
 Historical research, edited for host-independent terminology. [Research guide](../README.md)
 
-<b>Status:</b> reconcile only, read only. Nothing is built. Retrieval was prioritized on 2026-10-28. Land M5, then <b>C5</b>: the retrieval query is built from the whole situation and feeds every mode. Then Phase 3 scoping. This page is the what-exists / what-is-proposed, shown to Ken before any code (the reconcile-first rule).
+<b>Status:</b> reconcile only, read only. Nothing is built. Retrieval was prioritized on 2026-10-28. Land M5, then <b>C5</b>: the retrieval query is built from the whole situation and feeds every mode. Then Phase 3 scoping. This page is the what-exists / what-is-proposed, written before any code (the reconcile-first rule).
 
 <b>Binding text.</b>
 
@@ -39,7 +39,7 @@ The compiler (<code>CompileDecisionEnvironment</code>) already supports async <b
    - <b>memories by the situation</b>, for governors (the station manager has a card) and autonomy (the AI commander, where he has one), as <code>OfficerContext</code> already does for officers;
    - <b>the faction's intel ledger by relevance</b>, for councils and autonomy, instead of the first N;
    - doctrine and the Code by the situation: already done for officers, then extended to councils (the realm's own law, #888).
-3. <b>Truth labels kept</b> (§5.2 and Ken's governing principle, truth in the data and character in the reading). A retrieved item keeps its label: engine fact, report, rumour or belief. Retrieval selects; it never relabels.
+3. <b>Truth labels kept</b> (§5.2 and the governing principle: truth in the data and character in the reading). A retrieved item keeps its label: engine fact, report, rumour or belief. Retrieval selects; it never relabels.
 4. <b>The OFF switch</b> is a SETTINGS row, "Briefings chosen by the situation": OFF / BY NAMES / BY NAMES AND MEANING. OFF is today's fixed blocks byte for byte, held by each mode's existing parity gate. BY NAMES costs no LLM calls. BY NAMES AND MEANING adds one cached embedding per changed situation (category <code>embed</code>, #906).
 
 ## 3. Measure first (the measure-the-live-state rule), before any build
@@ -98,7 +98,7 @@ The real newscast prompt (the census handler, the live 158-pair list), posted to
 - The snapshot in the LIVE fixture: 67 pairs kept (those naming one of the 7 factions in the news), 91 left out ("most of them involving khaak, yaki and buccaneers"); 3,390 -> 1,561 characters; the whole prompt 5,055 -> 3,190.
 - The quiet fixture names no faction, so both arms got the same prompt and the same reply.
 - Limits: one sample per arm. The third column is crude: most of those factions are in the kept pairs or the summary line, and the anchor's identity names every faction; it does not separate grounded from invented war claims.
-- <b>Decision, by the rule Ken approved (not worse on validity or fronts covered): the default is BY NAMES.</b>
+- <b>Decision, by the rule (not worse on validity or fronts covered): the default is BY NAMES.</b>
 
 ## 4. Slices (after Q1-Q4, each with its gate and probes)
 
@@ -124,12 +124,12 @@ After these comes Phase 3, scoping: who is allowed to know what, starting with #
 
 The census fixture has 11 moves (1,401 characters). The live text is not logged, only its size, so how much of it is reasons and how much labels is <b>not measured</b>.
 
-<b>The risk to state first:</b> the reasons and terms are what a council weighs for war or peace. Ken's rules - the LLM decides, and facts are never filters (#904) - mean any Tier 1 trim must not hide a reason that bears on a move it may choose.
+<b>The risk to state first:</b> the reasons and terms are what a council weighs for war or peace. The rules - the LLM decides, and facts are never filters (#904) - mean any Tier 1 trim must not hide a reason that bears on a move it may choose.
 
 <b>Proposed, in order:</b>
 
 - <b>C5f-0 (an instrument, no prompt change).</b> The briefing record counts the moves: how many, by kind, and the characters in reasons, terms and fronts (<code>council.moves=4822[23 moves: 9 war-side, 6 ultimatum ...; reasons 2,100]</code>). Parity held byte for byte. This measures where the 45% goes.
-- <b>C5f-1 (after the measurement, shown to Ken).</b> SPEC-416 v2 s6 Tier 0 / Tier 1. Every move keeps its exact JSON line. The long detail is kept for the targets the situation names and shortened to a count for the rest ("3 dated reasons on record - say the move to see them"). This is only built if the measurement shows the bulk is in detail the situation does not touch, and only if a floor test shows no change in which moves the councils choose.
+- <b>C5f-1 (after the measurement).</b> SPEC-416 v2 s6 Tier 0 / Tier 1. Every move keeps its exact JSON line. The long detail is kept for the targets the situation names and shortened to a count for the rest ("3 dated reasons on record - say the move to see them"). This is only built if the measurement shows the bulk is in detail the situation does not touch, and only if a floor test shows no change in which moves the councils choose.
 
 ## 5. D13 follow-up found during this reconcile
 
@@ -151,7 +151,7 @@ The bulk is repeated same-kind lines. The candidate C5f-1 instead groups the sam
 
 That has to be measured on the floor model. Does it still pick legal targets, and does the choice of move change?
 
-Decision after 3+ councils, shown to Ken before any build.
+Decision after 3+ councils, before any build.
 
 <b>Council 2</b> - Buccaneers, t=260606, 4,483 chars in all (C5d-0 deployed in batch 56):
 
@@ -176,7 +176,7 @@ Decision after 3+ councils, shown to Ken before any build.
 | Buccaneers | 108 | 65 | 0 | hold x1 |
 | Holy Order | 5,277 | 4,338 (82%) | 863 (16%) | denounce x12, ultimatum x7, seek\_peace / surrender / demand\_reparations host each |
 
-<b>C5f-1 proposal (for Ken - nothing built):</b> group same-kind moves into ONE exact line with the legal target list. For example:
+<b>C5f-1 proposal (nothing built):</b> group same-kind moves into ONE exact line with the legal target list. For example:
 
 <code>- "action":"denounce","target":"<one of: local, local, local, ...>" = denounce one realm at peace with you</code>
 
