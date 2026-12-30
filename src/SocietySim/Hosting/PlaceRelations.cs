@@ -137,7 +137,7 @@ internal sealed partial class Behavior
         bool Hidden(string other) => bound.Contains(other) && HiddenFrom(m.Profile.ActorId, site.SiteId, other);
         var all = site.Relations ?? [];
         var open = all.Where(r => !Hidden(r.Other)).ToArray();
-        SiteRelation[] kept = m.Sightings.All(s => s.Relations == null) ? [] : [.. Related([.. m.Sightings.Where(s => (s.SiteId == site.SiteId || bound.Contains(s.SiteId)) && tick - s.Tick < World.Retention)])
+        SiteRelation[] kept = m.Sightings.All(s => s.Relations == null) ? [] : [.. Related([.. m.Sightings.Where(s => s.SiteId == site.SiteId || bound.Contains(s.SiteId))])
             .Select(r => r.Site == site.SiteId ? r.Relation with { Tick = r.Tick } : r.Relation.Other == site.SiteId ? Mirrored(r.Relation, r.Site) with { Tick = r.Tick } : null).OfType<SiteRelation>()
             .Where(r => Hidden(r.Other)).DistinctBy(r => (r.Relation, r.Other, r.Incoming)).OrderByDescending(r => r.Tick).ThenBy(r => r, Comparer<SiteRelation>.Create(InOrder)).Take(MaxSiteRelations - open.Length)];
         return kept.Length > 0 ? Sorted(open.Concat(kept)) : open.Length == all.Length ? site.Relations : open.Length == 0 ? null : open;
