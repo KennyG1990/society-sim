@@ -398,7 +398,7 @@ internal sealed partial class Behavior
             if (arrival+rule.Duration>term.End) continue;
             long score=Expected(m,option,Score(actor,rule,arrival,option.Route.Distance,term.Family));
             // A less reliable counterparty raises the minimum benefit. Never authorize a losing exchange.
-            long value=score*trust/50-Math.Max(0,50-trust)*10L;
+            long value=score*trust/50-Math.Max(0,50-trust)*10L-HomeOfferPenalty(p.ActorId,option.Route.Place,known);
             if (value<=highest) continue;
             highest=value;
             best=term;

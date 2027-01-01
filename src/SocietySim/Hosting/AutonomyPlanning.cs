@@ -202,6 +202,7 @@ internal sealed partial class Behavior
     {
         Plan? best = null;
         string? trip = mind.LastResult is { Kind: "arrived", Step: { Purpose: "seek", NextAction: not null, TargetId: { } aim } } ? aim : null;
+        var homeDists = HomeDistances(mind.Profile.ActorId, known);
         // While they're in danger themselves, they take the best, and nothing else counts.
         bool picky = Judges && hereHazardScore == 0;
         var found = later == null && trip == null && !picky ? null : new List<(Start First, IEnumerable<Start> All)>();
@@ -226,6 +227,8 @@ internal sealed partial class Behavior
                 long arrival = tick + way.Distance;
                 if (arrival + option.Rule.Duration > MaxTick) continue;
                 long gain = Expected(mind, option, Score(actor, option.Rule, arrival, way.Distance, option.FamilyOverride));
+                if (gain > 0 && homeDists != null)
+                    gain += HomeAttachmentScoreDelta(mind.Profile.ActorId, mind.Place, way.Place, homeDists);
                 if (gain <= 0 || hazardActive && (checkDanger ? !HazardAllows(way, gain, hereHazardScore) : way.Danger > safest) || !Keeps(option, way)) continue;
                 yield return new(By(option, way), null, arrival, gain, way.Distance);
             }
@@ -286,6 +289,8 @@ internal sealed partial class Behavior
                     }
                 }
                 long gain = Expected(mind, first, Expected(mind, second, joint));
+                if (gain > 0 && homeDists != null)
+                    gain += HomeAttachmentScoreDelta(mind.Profile.ActorId, mind.Place, second.Route.Place, homeDists);
                 if (gain <= 0 || hazardActive && (!HazardAllows(way, gain, hereHazardScore) || !HazardAllows(distance == 0 || UnderARoof(first.Route.Place, known) ? next : next with { Distance = way.Distance + first.Rule.Duration + distance }, gain, hereHazardScore, way))) continue;
                 yield return new(first, second, due - second.Rule.Duration, gain, way.Distance + distance, next.Danger);
             }
@@ -383,11 +388,15 @@ internal sealed partial class Behavior
         // Where they've found a bite helps with one need. If they also look for something else, a few more of the others have their turn before that, the more often they've been back: 1, 2 to 3, 4 to 7 … times.
         // Otherwise they'd never get further than that if they soon forget what they've seen (#608).
         bool othersTurn = mind.Lookout is { } looks && (looks.Again == true || looks.Breaks is int breaks && looks.Needs.Length > 1 && (looks.Vain ?? 0) <= System.Numerics.BitOperations.Log2((uint)breaks) + 1);
+        var attachment = HomeAttachmentOf(id);
+        bool limitExplore = attachment is { Strength: >= 75 } && !Array.Exists(actors[id].Levels, l => Level(l, tick) == 0);
+        var homeDists = limitExplore ? HomeDistances(id, known) : null;
+        bool OutsideComfort(string place) => homeDists != null && (!homeDists.TryGetValue(place, out int d) || d > attachment!.ComfortRadius);
         Route? best = null;
         Turn? first = null;
         foreach (var r in routes)
         {
-            if (known.ContainsKey(r.Place)) continue;
+            if (known.ContainsKey(r.Place) || OutsideComfort(r.Place)) continue;
             var turn = TurnOf(r, since ?? tick, places, othersTurn, society?.Avoid(id, r.Place, tick) == true);
             if (first is { } other && !turn.Before(other) || Open(r) is not { } way) continue;
             best = way;
@@ -401,13 +410,13 @@ internal sealed partial class Behavior
         {
             // They go on to where they've set off for. What's about as near is something else at every step, so they could turn around each time and never get anywhere.
             // But not if it's become much farther than they thought, because a road is closed or it burns there.
-            if (mind.Lookout?.Toward is { } aim && routes.Find(r => r.Place == aim) is { } on && !known.ContainsKey(aim) &&
+            if (mind.Lookout?.Toward is { } aim && routes.Find(r => r.Place == aim) is { } on && !known.ContainsKey(aim) && !OutsideComfort(aim) &&
                 !TurnOf(on, since ?? tick, places, othersTurn, society?.Avoid(id, aim, tick) == true).Later && Open(on) is { Danger: 0 } further && AboutAsFar(further.Distance, mind.Lookout.Way ?? further.Distance)) return further;
             int most = -1;
             foreach (var r in routes)
             {
                 int draws = Own("looks", id, r.Place, 1_000);
-                if (draws <= most || known.ContainsKey(r.Place)) continue;
+                if (draws <= most || known.ContainsKey(r.Place) || OutsideComfort(r.Place)) continue;
                 var turn = TurnOf(r, since ?? tick, places, othersTurn, society?.Avoid(id, r.Place, tick) == true);
                 if (!turn.Later && AboutAsFar(turn.Way, near.Way) && Open(r) is { Danger: 0 } way) (most, best) = (draws, way);
             }

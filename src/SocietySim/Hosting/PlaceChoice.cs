@@ -48,13 +48,22 @@ public sealed record Rubric(string RubricId, int Version)
 /// <param name="Settle">After this many counted ticks, places weigh as much as what the actor began with.</param>
 public sealed record Upbringing(long Until, int Weight, long Settle);
 
-/// <summary>Who an actor is. Only leanings can change after the first revision.</summary>
+/// <summary>How strongly an actor prefers staying within a comfort radius of their home site, avoiding away errands, returning when displaced, and declining distant offers.</summary>
+public sealed record HomeAttachment(
+    int Strength,
+    int ComfortRadius = 0,
+    int AwayPenalty = 25,
+    int ReturnBonus = 0,
+    int OfferPenalty = 25);
+
+/// <summary>Who an actor is. Only leanings and home attachment can change after the first revision.</summary>
 public sealed record Character(string ActorId, int Revision)
 {
     public Dictionary<string, int>? Leanings { get; init; }
     public string[]? Parents { get; init; }
     public Dictionary<string, int>? Likings { get; init; }
     public Upbringing? Upbringing { get; init; }
+    public HomeAttachment? Attachment { get; init; }
 }
 
 /// <summary>Where an actor lives from this tick on, and which kinds of place that is.</summary>
@@ -104,7 +113,10 @@ public sealed record PlaceChoice(string ActorId, string RubricId, long Tick, str
 }
 
 public sealed record CharacterQuery(string ActorId);
-public sealed record CharacterView(string ActorId, long Tick, int Revision, Dictionary<string, int> Leanings, Dictionary<string, int> Likings, HomeReport? Home);
+public sealed record CharacterView(string ActorId, long Tick, int Revision, Dictionary<string, int> Leanings, Dictionary<string, int> Likings, HomeReport? Home)
+{
+    public HomeAttachment? Attachment { get; init; }
+}
 
 public sealed partial class EngineSession
 {
@@ -241,6 +253,16 @@ internal sealed partial class Behavior
         return true;
     }
 
+    private static HomeAttachment? Checked(HomeAttachment? a)
+    {
+        if (a == null) return null;
+        Require(a.Strength is >= 0 and <= 100, "Home attachment strength goes from 0 to 100.");
+        Require(a.ComfortRadius is >= 0 and <= MaxWay, $"Home comfort radius goes from 0 to {MaxWay} ticks.");
+        Require(a.AwayPenalty is >= 0 and <= MaxPoints && a.ReturnBonus is >= 0 and <= MaxPoints && a.OfferPenalty is >= 0 and <= MaxPoints,
+            $"Home attachment weights go from 0 to {MaxPoints}.");
+        return a.Strength == 0 ? null : a;
+    }
+
     private static Character Checked(Character c)
     {
         ModuleCatalog.CheckId(c.ActorId, "actorId");
@@ -248,15 +270,28 @@ internal sealed partial class Behavior
         Require(c.Revision > 0 && parents?.Contains(c.ActorId, StringComparer.Ordinal) != true, "Invalid character.");
         if (c.Upbringing is { } u)
             Require(u.Until is >= 0 and <= MaxTick && u.Weight is >= 1 and <= 100 && u.Settle is >= 1 and <= MaxTick, "Invalid upbringing.");
-        return c with { Leanings = Levels(c.Leanings, MaxLeanings, 100, "leanings"), Likings = Levels(c.Likings, MaxLikings, 100, "likings"), Parents = parents };
+        return c with
+        {
+            Leanings = Levels(c.Leanings, MaxLeanings, 100, "leanings"),
+            Likings = Levels(c.Likings, MaxLikings, 100, "likings"),
+            Parents = parents,
+            Attachment = Checked(c.Attachment)
+        };
     }
 
     internal bool SetCharacter(Character input, ActorIdentities ids)
     {
+        bool explicitAttachment = input.Attachment != null;
         var next = Checked(input);
         var old = characters.GetValueOrDefault(next.ActorId);
         // The upbringing stays from the first revision on, so repeating it with a later one is fine.
-        if (next.Revision > 1) next = next with { Upbringing = next.Upbringing ?? old?.Given.Upbringing };
+        // Omitting attachment on a later revision preserves the prior value; passing strength 0 clears it.
+        if (next.Revision > 1)
+            next = next with
+            {
+                Upbringing = next.Upbringing ?? old?.Given.Upbringing,
+                Attachment = explicitAttachment ? next.Attachment : old?.Given.Attachment
+            };
         if (old != null && old.Given.Revision == next.Revision)
         {
             Require(Same(old.Given, next), "Conflicting character revision.");
@@ -266,7 +301,7 @@ internal sealed partial class Behavior
         CheckPresent(next.ActorId, ids);
         if (old != null)
         {
-            Require(next.Parents == null && next.Likings == null && next.Upbringing == old.Given.Upbringing, "Only leanings can change after the first revision.");
+            Require(next.Parents == null && next.Likings == null && next.Upbringing == old.Given.Upbringing, "Only leanings and home attachment can change after the first revision.");
             characters[next.ActorId] = old with { Given = next };
             return true;
         }
@@ -345,12 +380,50 @@ internal sealed partial class Behavior
 
     internal int LeaningOf(string who, string leaning) => characters.GetValueOrDefault(who)?.Given.Leanings?.GetValueOrDefault(leaning) ?? 0;
 
+    internal HomeAttachment? HomeAttachmentOf(string actor) => characters.GetValueOrDefault(actor)?.Given.Attachment is { Strength: > 0 } att ? att : null;
+
+    private Dictionary<string, int>? HomeDistances(string actor, Dictionary<string, Sighting> known)
+    {
+        if (HomeAttachmentOf(actor) == null || HomeOf(actor) is not { } home || !known.ContainsKey(home)) return null;
+        var dists = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var route in Routes(home, known, actor, careful: false))
+            dists[route.Place] = route.Distance;
+        return dists;
+    }
+
+    private long HomeAttachmentScoreDelta(string actor, string currentPlace, string targetPlace, Dictionary<string, int> homeDists)
+    {
+        if (HomeAttachmentOf(actor) is not { } att) return 0;
+        int targetDist = homeDists.TryGetValue(targetPlace, out int td) ? td : MaxWay;
+        int hereDist = homeDists.TryGetValue(currentPlace, out int hd) ? hd : MaxWay;
+        long delta = 0;
+        if (targetDist > att.ComfortRadius && att.AwayPenalty > 0)
+            delta -= (long)att.AwayPenalty * (targetDist - att.ComfortRadius) * att.Strength / 100;
+        if (hereDist > att.ComfortRadius && targetDist < hereDist && att.ReturnBonus > 0)
+            delta += (long)att.ReturnBonus * att.Strength / 100;
+        return delta;
+    }
+
+    private long HomeOfferPenalty(string actor, string targetPlace, Dictionary<string, Sighting> known)
+    {
+        if (HomeAttachmentOf(actor) is not { OfferPenalty: > 0 } att || HomeOf(actor) is not { } home) return 0;
+        if (targetPlace == home) return 0;
+        var homeDists = HomeDistances(actor, known);
+        if (homeDists == null) return 0;
+        int dist = homeDists.TryGetValue(targetPlace, out int d) ? d : MaxWay;
+        int excess = Math.Max(0, dist - att.ComfortRadius);
+        return excess == 0 ? 0 : (long)att.OfferPenalty * excess * att.Strength / 100;
+    }
+
     internal CharacterView CharacterStatus(CharacterQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
         var c = characters.GetValueOrDefault(query.ActorId) ?? throw new ArgumentException("This actor has no character.");
         return new(query.ActorId, tick, c.Given.Revision, new(c.Given.Leanings ?? [], StringComparer.Ordinal), LikingsOf(c, EndOf(query.ActorId)),
-            c.Home is { } home ? home with { Kinds = home.Kinds?.ToArray() } : null);
+            c.Home is { } home ? home with { Kinds = home.Kinds?.ToArray() } : null)
+        {
+            Attachment = c.Given.Attachment
+        };
     }
 
     private sealed record Candidate(string Id, Dictionary<string, int>? Attributes, string[]? Kinds, string[]? Peers, long Ticks)
@@ -425,6 +498,19 @@ internal sealed partial class Behavior
             var points = (Int128)each * far * Percent(who, w.Leanings) / 100_00;
             if (points != 0) parts.Add(new(w.SiteId != null ? "waySite" : w.Kind != null ? "wayKind" : "wayPeers", w.SiteId ?? w.Kind ?? "own", (long)points) { Other = other });
         }
+        if (HomeAttachmentOf(who) is { } att && HomeOf(who) is { } home && around.DistanceFrom(home, c.Id) is int homeDist)
+        {
+            if (homeDist > att.ComfortRadius && att.AwayPenalty > 0)
+            {
+                long penalty = -(long)att.AwayPenalty * (homeDist - att.ComfortRadius) * att.Strength / 100;
+                if (penalty != 0) parts.Add(new("homeAnchor", home, penalty) { Other = c.Id });
+            }
+            else if (homeDist <= att.ComfortRadius && att.ReturnBonus > 0)
+            {
+                long bonus = (long)att.ReturnBonus * att.Strength / 100;
+                if (bonus != 0) parts.Add(new("homeAnchor", home, bonus) { Other = home });
+            }
+        }
         Add("distance", "ticks", (Int128)(r.Distance ?? 0) * c.Ticks);
         if (r.Peers is int close && society != null)
             foreach (string peer in c.Peers ?? [])
@@ -458,8 +544,8 @@ internal sealed partial class Behavior
         Require(query.SiteIds == null || query.Options == null, "Name sites or options, not both.");
         CheckPresent(who, ids);
         Candidate[] known;
-        // Only a rubric that asks about relations or ways needs to know what's around.
-        bool relate = rubric.Relations != null || rubric.Ways != null;
+        // Only a rubric that asks about relations or ways, or a home-attached actor, needs to know what's around.
+        bool relate = rubric.Relations != null || rubric.Ways != null || (HomeAttachmentOf(who) != null && HomeOf(who) != null);
         var self = minds.GetValueOrDefault(who);
         Sighting[] visits = self != null && (relate || query.Options == null) ? [.. Seen(self)] : [];
         var seen = visits.ToDictionary(s => s.SiteId, StringComparer.Ordinal);

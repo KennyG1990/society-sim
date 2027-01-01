@@ -100,10 +100,25 @@ internal sealed partial class Behavior
     private sealed class Surroundings(Func<string, string[]?> kinds, HashSet<string> homes, IEnumerable<string> places, Func<Dictionary<string, List<(string From, int Ticks)>>> into)
     {
         private readonly Dictionary<RubricWay, Dictionary<string, List<(string Other, int Ticks)>>> found = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<string, Dictionary<string, List<(string Other, int Ticks)>>> fromOrigin = new(StringComparer.Ordinal);
         private Dictionary<string, List<(string From, int Ticks)>>? all;
 
         internal bool Is(string place, string kind) => kinds(place)?.Contains(kind, StringComparer.Ordinal) == true;
         internal bool Home(string place) => homes.Contains(place);
+
+        // Shortest tick distance from a specific origin site (e.g., an actor's home anchor) to a candidate place,
+        // or null if the origin is not present in the actor's known graph.
+        internal int? DistanceFrom(string origin, string place)
+        {
+            if (origin == place) return 0;
+            var graph = all ??= into();
+            if (!graph.ContainsKey(origin) && !places.Contains(origin, StringComparer.Ordinal)) return null;
+            if (!fromOrigin.TryGetValue(origin, out var near))
+                fromOrigin.Add(origin, near = Nearest([origin], graph));
+            foreach (var (other, ticks) in near.GetValueOrDefault(place) ?? [])
+                if (other == origin) return ticks;
+            return MaxWay;
+        }
 
         // To the nearest place that the rubric asks about. If there's none, or it's farther, it counts as far as it goes.
         internal (int Value, string? Other) Way(RubricWay asked, string place)
