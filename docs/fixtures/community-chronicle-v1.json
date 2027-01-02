@@ -1,0 +1,964 @@
+{
+  "contractVersion": 1,
+  "description": "Verified CLI probe and session fixture for CommunityChronicle (communityChronicle: 1).",
+  "probe": {
+    "command": "modules",
+    "capabilityKey": "communityChronicle",
+    "capability": {
+      "module": "chronicle",
+      "version": 1
+    }
+  },
+  "manifest": {
+    "version": 1,
+    "world": "vale-fixture",
+    "provides": [
+      "actorIds",
+      "witnesses"
+    ],
+    "enable": [
+      "identity",
+      "memory",
+      "social",
+      "chronicle"
+    ],
+    "requiresCapabilities": {
+      "communityChronicle": 1
+    }
+  },
+  "steps": [
+    {
+      "label": "bind-nv-bramble",
+      "op": "bindActor",
+      "data": {
+        "actorId": "nv-bramble",
+        "hostKey": "bramble-n",
+        "kind": "person",
+        "displayName": "Bramble",
+        "capabilities": [
+          "witness"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "bind-nv-greta",
+      "op": "bindActor",
+      "data": {
+        "actorId": "nv-greta",
+        "hostKey": "greta-n",
+        "kind": "person",
+        "displayName": "Greta",
+        "capabilities": [
+          "witness"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "bind-nv-kid",
+      "op": "bindActor",
+      "data": {
+        "actorId": "nv-kid",
+        "hostKey": "kid-n",
+        "kind": "person",
+        "displayName": "Moss",
+        "capabilities": [
+          "witness"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "bind-nv-tutor",
+      "op": "bindActor",
+      "data": {
+        "actorId": "nv-tutor",
+        "hostKey": "tutor-n",
+        "kind": "person",
+        "displayName": "Rowan",
+        "capabilities": [
+          "witness"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "bind-nv-elder",
+      "op": "bindActor",
+      "data": {
+        "actorId": "nv-elder",
+        "hostKey": "elder-n",
+        "kind": "person",
+        "displayName": "Alder",
+        "capabilities": [
+          "witness"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "bind-sv-bramble",
+      "op": "bindActor",
+      "data": {
+        "actorId": "sv-bramble",
+        "hostKey": "bramble-s",
+        "kind": "person",
+        "displayName": "Bramble",
+        "capabilities": [
+          "witness"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "bind-sv-outsider",
+      "op": "bindActor",
+      "data": {
+        "actorId": "sv-outsider",
+        "hostKey": "outsider",
+        "kind": "person",
+        "displayName": "Guest",
+        "capabilities": [
+          "witness"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "seed-nv-bramble",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-j-bramble",
+        "tick": 1,
+        "communityId": "north-vale",
+        "kind": "joinCommunity",
+        "actorId": "nv-bramble",
+        "stage": "adult",
+        "occupation": "baker",
+        "outcome": "seed"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "seed-nv-greta",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-j-greta",
+        "tick": 1,
+        "communityId": "north-vale",
+        "kind": "joinCommunity",
+        "actorId": "nv-greta",
+        "stage": "adult",
+        "occupation": "smith",
+        "outcome": "seed"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "seed-nv-tutor",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-j-tutor",
+        "tick": 1,
+        "communityId": "north-vale",
+        "kind": "joinCommunity",
+        "actorId": "nv-tutor",
+        "stage": "adult",
+        "occupation": "teacher",
+        "outcome": "seed"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "seed-nv-elder",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-j-elder",
+        "tick": 1,
+        "communityId": "north-vale",
+        "kind": "joinCommunity",
+        "actorId": "nv-elder",
+        "stage": "elder",
+        "outcome": "seed"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "seed-sv-bramble",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "sv-j-bramble",
+        "tick": 1,
+        "communityId": "south-vale",
+        "kind": "joinCommunity",
+        "actorId": "sv-bramble",
+        "stage": "adult",
+        "occupation": "miner",
+        "outcome": "seed"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "birth-nv-kid",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-b-kid",
+        "tick": 4,
+        "communityId": "north-vale",
+        "kind": "joinCommunity",
+        "actorId": "nv-kid",
+        "stage": "infant",
+        "outcome": "birth"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "parent-bio",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-p-bio",
+        "tick": 4,
+        "communityId": "north-vale",
+        "kind": "parent",
+        "actorId": "nv-kid",
+        "relatedActorId": "nv-bramble",
+        "relationKind": "biological"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "parent-adoptive",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-p-adopt",
+        "tick": 5,
+        "communityId": "north-vale",
+        "kind": "parent",
+        "actorId": "nv-kid",
+        "relatedActorId": "nv-greta",
+        "relationKind": "adoptive"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "partner-begin",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-part-1",
+        "tick": 5,
+        "communityId": "north-vale",
+        "kind": "partner",
+        "actorId": "nv-bramble",
+        "relatedActorId": "nv-greta",
+        "outcome": "begin"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "guardian-tutor",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-guard-1",
+        "tick": 5,
+        "communityId": "north-vale",
+        "kind": "guardian",
+        "actorId": "nv-kid",
+        "relatedActorId": "nv-tutor",
+        "outcome": "assign"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "guardian-elder",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-guard-2",
+        "tick": 7,
+        "communityId": "north-vale",
+        "kind": "guardian",
+        "actorId": "nv-kid",
+        "relatedActorId": "nv-elder",
+        "outcome": "assign"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "partner-end",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-part-end",
+        "tick": 8,
+        "communityId": "north-vale",
+        "kind": "partner",
+        "actorId": "nv-bramble",
+        "relatedActorId": "nv-greta",
+        "outcome": "end"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "reject-plan",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-plan-bad",
+        "tick": 9,
+        "communityId": "north-vale",
+        "kind": "constructionComplete",
+        "actorId": "nv-bramble",
+        "targetId": "windmill",
+        "outcome": "plan"
+      },
+      "ok": false,
+      "error": "Only host-attested 'completed' construction outcomes are admissible; a plan is not a completed structure. (Parameter 'outcome')"
+    },
+    {
+      "label": "tie-oven",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-t9-a",
+        "tick": 9,
+        "communityId": "north-vale",
+        "kind": "constructionComplete",
+        "actorId": "nv-bramble",
+        "targetId": "bakery-oven",
+        "summary": "Built brick oven.",
+        "outcome": "completed",
+        "evidenceIds": [
+          "doc-oven"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "tie-loaf",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-t9-b",
+        "tick": 9,
+        "communityId": "north-vale",
+        "kind": "accomplishment",
+        "actorId": "nv-bramble",
+        "targetId": "harvest-loaf",
+        "summary": "Baked winter reserve.",
+        "salience": 75,
+        "evidenceIds": [
+          "doc-loaf"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "tie-occ",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-t9-c",
+        "tick": 9,
+        "communityId": "north-vale",
+        "kind": "setOccupation",
+        "actorId": "nv-bramble",
+        "occupation": "master-baker"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "leave-elder",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-leave-elder",
+        "tick": 10,
+        "communityId": "north-vale",
+        "kind": "leaveCommunity",
+        "actorId": "nv-elder",
+        "outcome": "dismissal"
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "death-bramble",
+      "op": "recordCommunityFact",
+      "data": {
+        "eventId": "nv-death-bramble",
+        "tick": 11,
+        "communityId": "north-vale",
+        "kind": "death",
+        "actorId": "nv-bramble",
+        "outcome": "confirmed",
+        "summary": "Fell in winter frost.",
+        "evidenceIds": [
+          "cert-bramble"
+        ]
+      },
+      "ok": true,
+      "response": {
+        "applied": true
+      }
+    },
+    {
+      "label": "denied-outsider",
+      "op": "communityHistory",
+      "data": {
+        "world": "vale-fixture",
+        "communityId": "north-vale",
+        "audience": "authorized",
+        "viewerId": "sv-outsider"
+      },
+      "ok": true,
+      "response": {
+        "contractVersion": 1,
+        "world": "vale-fixture",
+        "communityId": "north-vale",
+        "audience": "authorized",
+        "asOfTick": 11,
+        "authorized": false,
+        "totalCount": 0,
+        "items": [],
+        "deniedReason": "unauthorized_viewer"
+      }
+    },
+    {
+      "label": "history-page-1",
+      "op": "communityHistory",
+      "data": {
+        "world": "vale-fixture",
+        "communityId": "north-vale",
+        "audience": "authorized",
+        "viewerId": "nv-greta",
+        "sinceTick": 9,
+        "limit": 2
+      },
+      "ok": true,
+      "response": {
+        "contractVersion": 1,
+        "world": "vale-fixture",
+        "communityId": "north-vale",
+        "audience": "authorized",
+        "asOfTick": 11,
+        "authorized": true,
+        "totalCount": 5,
+        "items": [
+          {
+            "eventId": "nv-t9-a",
+            "tick": 9,
+            "source": "community",
+            "kind": "constructionComplete",
+            "salience": 50,
+            "summary": "Built brick oven.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "nv-bramble"
+            ],
+            "evidenceIds": [
+              "doc-oven"
+            ],
+            "targetId": "bakery-oven",
+            "outcome": "completed"
+          },
+          {
+            "eventId": "nv-t9-b",
+            "tick": 9,
+            "source": "community",
+            "kind": "accomplishment",
+            "salience": 75,
+            "summary": "Baked winter reserve.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "nv-bramble"
+            ],
+            "evidenceIds": [
+              "doc-loaf"
+            ],
+            "targetId": "harvest-loaf"
+          }
+        ],
+        "nextCursor": "eyJ2IjoxLCJ2aWV3IjoiaGlzdG9yeSIsIndvcmxkIjoidmFsZS1maXh0dXJlIiwiY29tbXVuaXR5SWQiOiJub3J0aC12YWxlIiwiYXVkaWVuY2UiOiJhdXRob3JpemVkIiwiYXNPZlRpY2siOjExLCJsYXN0VGljayI6OSwibGFzdElkIjoibnYtdDktYiIsImxhc3RTb3VyY2UiOiJjb21tdW5pdHkiLCJ2aWV3ZXJJZCI6Im52LWdyZXRhIiwic2luY2VUaWNrIjo5fQ"
+      }
+    },
+    {
+      "label": "history-page-2",
+      "op": "communityHistory",
+      "data": {
+        "world": "vale-fixture",
+        "communityId": "north-vale",
+        "audience": "authorized",
+        "viewerId": "nv-greta",
+        "sinceTick": 9,
+        "limit": 2,
+        "cursor": "eyJ2IjoxLCJ2aWV3IjoiaGlzdG9yeSIsIndvcmxkIjoidmFsZS1maXh0dXJlIiwiY29tbXVuaXR5SWQiOiJub3J0aC12YWxlIiwiYXVkaWVuY2UiOiJhdXRob3JpemVkIiwiYXNPZlRpY2siOjExLCJsYXN0VGljayI6OSwibGFzdElkIjoibnYtdDktYiIsImxhc3RTb3VyY2UiOiJjb21tdW5pdHkiLCJ2aWV3ZXJJZCI6Im52LWdyZXRhIiwic2luY2VUaWNrIjo5fQ"
+      },
+      "ok": true,
+      "response": {
+        "contractVersion": 1,
+        "world": "vale-fixture",
+        "communityId": "north-vale",
+        "audience": "authorized",
+        "asOfTick": 11,
+        "authorized": true,
+        "totalCount": 5,
+        "items": [
+          {
+            "eventId": "nv-t9-c",
+            "tick": 9,
+            "source": "community",
+            "kind": "setOccupation",
+            "salience": 50,
+            "summary": "nv-bramble began work as master-baker.",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "nv-bramble"
+            ],
+            "evidenceIds": []
+          },
+          {
+            "eventId": "nv-leave-elder",
+            "tick": 10,
+            "source": "community",
+            "kind": "leaveCommunity",
+            "salience": 50,
+            "summary": "nv-elder left north-vale (dismissal).",
+            "visibility": "public",
+            "basis": "public",
+            "actors": [
+              "nv-elder"
+            ],
+            "evidenceIds": [],
+            "outcome": "dismissal"
+          }
+        ],
+        "nextCursor": "eyJ2IjoxLCJ2aWV3IjoiaGlzdG9yeSIsIndvcmxkIjoidmFsZS1maXh0dXJlIiwiY29tbXVuaXR5SWQiOiJub3J0aC12YWxlIiwiYXVkaWVuY2UiOiJhdXRob3JpemVkIiwiYXNPZlRpY2siOjExLCJsYXN0VGljayI6MTAsImxhc3RJZCI6Im52LWxlYXZlLWVsZGVyIiwibGFzdFNvdXJjZSI6ImNvbW11bml0eSIsInZpZXdlcklkIjoibnYtZ3JldGEiLCJzaW5jZVRpY2siOjl9"
+      }
+    },
+    {
+      "label": "families-view",
+      "op": "communityFamilies",
+      "data": {
+        "world": "vale-fixture",
+        "communityId": "north-vale",
+        "audience": "authorized",
+        "viewerId": "nv-greta"
+      },
+      "ok": true,
+      "response": {
+        "contractVersion": 1,
+        "world": "vale-fixture",
+        "communityId": "north-vale",
+        "audience": "authorized",
+        "asOfTick": 11,
+        "authorized": true,
+        "totalMembers": 5,
+        "members": [
+          {
+            "actorId": "nv-bramble",
+            "displayName": "Bramble",
+            "status": "deceased",
+            "stage": "adult",
+            "hasUnknownParents": true,
+            "parents": [],
+            "children": [
+              {
+                "linkId": "nv-p-bio",
+                "kind": "parent",
+                "actorId": "nv-kid",
+                "relatedActorId": "nv-bramble",
+                "sinceTick": 4,
+                "active": true,
+                "visibility": "public",
+                "basis": "public",
+                "evidenceIds": [],
+                "actorName": "Moss",
+                "relatedActorName": "Bramble"
+              }
+            ],
+            "partners": [
+              {
+                "linkId": "nv-part-1",
+                "kind": "partner",
+                "actorId": "nv-bramble",
+                "relatedActorId": "nv-greta",
+                "sinceTick": 5,
+                "endedTick": 8,
+                "active": false,
+                "visibility": "public",
+                "basis": "public",
+                "evidenceIds": [],
+                "actorName": "Bramble",
+                "relatedActorName": "Greta"
+              }
+            ],
+            "guardians": [],
+            "dependents": []
+          },
+          {
+            "actorId": "nv-elder",
+            "displayName": "Alder",
+            "status": "departed",
+            "stage": "elder",
+            "hasUnknownParents": true,
+            "parents": [],
+            "children": [],
+            "partners": [],
+            "guardians": [],
+            "dependents": [
+              {
+                "linkId": "nv-guard-2",
+                "kind": "guardian",
+                "actorId": "nv-kid",
+                "relatedActorId": "nv-elder",
+                "sinceTick": 7,
+                "active": true,
+                "visibility": "public",
+                "basis": "public",
+                "evidenceIds": [],
+                "actorName": "Moss",
+                "relatedActorName": "Alder"
+              }
+            ]
+          },
+          {
+            "actorId": "nv-greta",
+            "displayName": "Greta",
+            "status": "active",
+            "stage": "adult",
+            "hasUnknownParents": true,
+            "parents": [],
+            "children": [
+              {
+                "linkId": "nv-p-adopt",
+                "kind": "adoptiveParent",
+                "actorId": "nv-kid",
+                "relatedActorId": "nv-greta",
+                "sinceTick": 5,
+                "active": true,
+                "visibility": "public",
+                "basis": "public",
+                "evidenceIds": [],
+                "actorName": "Moss",
+                "relatedActorName": "Greta"
+              }
+            ],
+            "partners": [
+              {
+                "linkId": "nv-part-1",
+                "kind": "partner",
+                "actorId": "nv-bramble",
+                "relatedActorId": "nv-greta",
+                "sinceTick": 5,
+                "endedTick": 8,
+                "active": false,
+                "visibility": "public",
+                "basis": "public",
+                "evidenceIds": [],
+                "actorName": "Bramble",
+                "relatedActorName": "Greta"
+              }
+            ],
+            "guardians": [],
+            "dependents": []
+          },
+          {
+            "actorId": "nv-kid",
+            "displayName": "Moss",
+            "status": "active",
+            "stage": "infant",
+            "hasUnknownParents": false,
+            "parents": [
+              {
+                "linkId": "nv-p-bio",
+                "kind": "parent",
+                "actorId": "nv-kid",
+                "relatedActorId": "nv-bramble",
+                "sinceTick": 4,
+                "active": true,
+                "visibility": "public",
+                "basis": "public",
+                "evidenceIds": [],
+                "actorName": "Moss",
+                "relatedActorName": "Bramble"
+              },
+              {
+                "linkId": "nv-p-adopt",
+                "kind": "adoptiveParent",
+                "actorId": "nv-kid",
+                "relatedActorId": "nv-greta",
+                "sinceTick": 5,
+                "active": true,
+                "visibility": "public",
+                "basis": "public",
+                "evidenceIds": [],
+                "actorName": "Moss",
+                "relatedActorName": "Greta"
+              }
+            ],
+            "children": [],
+            "partners": [],
+            "guardians": [
+              {
+                "linkId": "nv-guard-1",
+                "kind": "guardian",
+                "actorId": "nv-kid",
+                "relatedActorId": "nv-tutor",
+                "sinceTick": 5,
+                "endedTick": 7,
+                "active": false,
+                "visibility": "public",
+                "basis": "public",
+                "evidenceIds": [],
+                "actorName": "Moss",
+                "relatedActorName": "Rowan"
+              },
+              {
+                "linkId": "nv-guard-2",
+                "kind": "guardian",
+                "actorId": "nv-kid",
+                "relatedActorId": "nv-elder",
+                "sinceTick": 7,
+                "active": true,
+                "visibility": "public",
+                "basis": "public",
+                "evidenceIds": [],
+                "actorName": "Moss",
+                "relatedActorName": "Alder"
+              }
+            ],
+            "dependents": []
+          },
+          {
+            "actorId": "nv-tutor",
+            "displayName": "Rowan",
+            "status": "active",
+            "stage": "adult",
+            "hasUnknownParents": true,
+            "parents": [],
+            "children": [],
+            "partners": [],
+            "guardians": [],
+            "dependents": [
+              {
+                "linkId": "nv-guard-1",
+                "kind": "guardian",
+                "actorId": "nv-kid",
+                "relatedActorId": "nv-tutor",
+                "sinceTick": 5,
+                "endedTick": 7,
+                "active": false,
+                "visibility": "public",
+                "basis": "public",
+                "evidenceIds": [],
+                "actorName": "Moss",
+                "relatedActorName": "Rowan"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "label": "census-view",
+      "op": "communityCensus",
+      "data": {
+        "world": "vale-fixture",
+        "communityId": "north-vale",
+        "audience": "world",
+        "periodStart": 1,
+        "asOfTick": 11
+      },
+      "ok": true,
+      "response": {
+        "contractVersion": 1,
+        "world": "vale-fixture",
+        "communityId": "north-vale",
+        "audience": "world",
+        "periodStart": 1,
+        "asOfTick": 11,
+        "authorized": true,
+        "opening": 4,
+        "births": 1,
+        "arrivals": 0,
+        "deaths": 1,
+        "departures": 1,
+        "closing": 3,
+        "reconciled": true,
+        "byStage": [
+          {
+            "key": "adult",
+            "count": 2
+          },
+          {
+            "key": "infant",
+            "count": 1
+          }
+        ],
+        "byOccupation": [
+          {
+            "key": "smith",
+            "count": 1
+          },
+          {
+            "key": "teacher",
+            "count": 1
+          },
+          {
+            "key": "unknown",
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "memorials-view",
+      "op": "communityMemorials",
+      "data": {
+        "world": "vale-fixture",
+        "communityId": "north-vale",
+        "audience": "public"
+      },
+      "ok": true,
+      "response": {
+        "contractVersion": 1,
+        "world": "vale-fixture",
+        "communityId": "north-vale",
+        "audience": "public",
+        "asOfTick": 11,
+        "authorized": true,
+        "totalCount": 1,
+        "memorials": [
+          {
+            "actorId": "nv-bramble",
+            "displayName": "Bramble",
+            "deathTick": 11,
+            "deathEventId": "nv-death-bramble",
+            "deathSummary": "Fell in winter frost.",
+            "lastStage": "adult",
+            "lastRoles": [
+              "master-baker"
+            ],
+            "publicAccomplishments": [
+              {
+                "eventId": "nv-t9-a",
+                "tick": 9,
+                "kind": "constructionComplete",
+                "summary": "Built brick oven.",
+                "evidenceIds": [
+                  "doc-oven"
+                ]
+              },
+              {
+                "eventId": "nv-t9-b",
+                "tick": 9,
+                "kind": "accomplishment",
+                "summary": "Baked winter reserve.",
+                "evidenceIds": [
+                  "doc-loaf"
+                ]
+              }
+            ],
+            "relatives": [
+              {
+                "linkId": "nv-p-bio",
+                "kind": "parent",
+                "actorId": "nv-kid",
+                "relatedActorId": "nv-bramble",
+                "sinceTick": 4,
+                "active": true,
+                "visibility": "public",
+                "basis": "public",
+                "evidenceIds": [],
+                "actorName": "Moss",
+                "relatedActorName": "Bramble"
+              },
+              {
+                "linkId": "nv-part-1",
+                "kind": "partner",
+                "actorId": "nv-bramble",
+                "relatedActorId": "nv-greta",
+                "sinceTick": 5,
+                "endedTick": 8,
+                "active": false,
+                "visibility": "public",
+                "basis": "public",
+                "evidenceIds": [],
+                "actorName": "Bramble",
+                "relatedActorName": "Greta"
+              }
+            ],
+            "evidenceIds": [
+              "cert-bramble"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -133,7 +133,7 @@ There's enough to eat, so Ada and Bob both build:
 
 | Field of `offerProject` | Meaning |
 | --- | --- |
-| `actionId`, `targetId` | What a worker does, and where. An action needs a positive effect on a need that they have, so define one for work if you don't have any. |
+| `actionId`, `targetId` | What a worker does, and where. They need every need that it changes. It doesn't have to do them any good: with `effects: []` it's only work. |
 | `within` | Each worker does one share in so many ticks, at least as many as it takes. Leave time for the way. |
 | `most` | No more than so many work on it at once. |
 | `family` | The kind of work. Whoever [likes](inclinations.md) it is asked first. |

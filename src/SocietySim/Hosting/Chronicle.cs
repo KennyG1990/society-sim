@@ -58,7 +58,10 @@ public sealed record ChronicleExplanation(
 
 public sealed record ChronicleStatusView(string View, int TotalEntries, ChronicleNodeView[] Entries);
 
-internal sealed record ChronicleImage(ChronicleEntry[] Entries);
+internal sealed record ChronicleImage(ChronicleEntry[] Entries)
+{
+    public CommunityChronicleImage? Community { get; init; }
+}
 
 /// <summary>How somebody can know of an entry: by evidence that they hold, or because somebody has told them the entry itself.</summary>
 internal sealed record KnownThrough(Func<string, string, long, string?> Evidence, Func<string, long, bool>? Heard = null);
@@ -70,7 +73,9 @@ internal sealed class ChronicleBook
     private readonly Dictionary<string, ChronicleEntry> byId = new(StringComparer.Ordinal);
     private long lastTick;
 
-    private static string[] NormalizeIds(string[]? raw, string field, int max = 64)
+    internal CommunityChronicleBook Community { get; } = new();
+
+    internal static string[] NormalizeIds(string[]? raw, string field, int max = 64)
     {
         if (raw == null) return [];
         if (raw.Length > max)
@@ -170,7 +175,8 @@ internal sealed class ChronicleBook
         return true;
     }
 
-    internal long LastTick => lastTick;
+    internal long LastTick => Math.Max(lastTick, Community.LastTick);
+    internal IReadOnlyList<ChronicleEntry> EntriesSnapshot() => ordered;
     internal bool HasEntry(string entryId) => byId.ContainsKey(entryId);
     internal bool TryGetEntry(string entryId, out ChronicleEntry entry) => byId.TryGetValue(entryId, out entry!);
 
@@ -187,6 +193,7 @@ internal sealed class ChronicleBook
             foreach (string ev in e.EvidenceIds!)
                 ids.Add(ev);
         }
+        ids.UnionWith(Community.ReferencedEvidenceIds());
         return ids;
     }
 
@@ -436,7 +443,10 @@ internal sealed class ChronicleBook
         return new(query.View, matched.Count, latest);
     }
 
-    public ChronicleImage Capture() => new(ordered.ToArray());
+    public ChronicleImage Capture() => new(ordered.ToArray()) { Community = Community.Capture() };
+
+    public ChronicleImage CaptureCompacted(int? retainCommunityFacts) =>
+        new(ordered.ToArray()) { Community = Community.CaptureCompacted(retainCommunityFacts) };
 
     public static ChronicleBook Restore(ChronicleImage image)
     {
@@ -496,8 +506,10 @@ internal sealed class ChronicleBook
                     }
                 }
             }
+            if (image.Community != null)
+                book.Community.RestoreFrom(image.Community);
         }
-        catch (ArgumentException ex)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
             throw new InvalidDataException("Invalid chronicle checkpoint data.", ex);
         }

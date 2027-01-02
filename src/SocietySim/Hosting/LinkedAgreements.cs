@@ -1048,7 +1048,7 @@ internal sealed partial class Behavior
 
         foreach (var d in duties)
         {
-            var rule = actions[d.ActionId];
+            var rule = AsTheySeeIt(m, actor, actions[d.ActionId]);
             if (rule.Version != d.Version || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag)))
                 return (false, false, 0);
 
@@ -1096,13 +1096,13 @@ internal sealed partial class Behavior
             }
 
             long raw = Score(actor, rule, arrival, dist, d.Family);
-            long singleDutyValue = (raw > 0 ? Expected(m, option, raw) : raw) - d.EstimatedCost;
+            long singleDutyValue = (raw > 0 ? Expected(m, option, raw) : raw) - d.EstimatedCost - HomeOfferPenalty(p.ActorId, option.Route.Place, known);
             bundleValue += (BigInteger)singleDutyValue * count;
         }
 
         foreach (var r in rights)
         {
-            var rule = actions[r.ActionId];
+            var rule = AsTheySeeIt(m, actor, actions[r.ActionId]);
             if (rule.Version != r.Version || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag)))
                 return (false, false, 0);
 

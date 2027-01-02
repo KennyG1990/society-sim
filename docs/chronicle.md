@@ -58,3 +58,7 @@ In the [delta feed](host-ergonomics.md), telling an entry is always private. A s
 ## `br2` Epoch Compaction Protection
 
 Under `checkpointEncoding: "br2"`, every observation ID matching a chronicle entry's `evidenceIds` or `entryId` (whether `chronicle` is active or parked) is pinned alongside `law` citations so epoch compaction never folds away chronicle-referenced evidence.
+
+## Community Chronicle Views
+
+For opt-in per-community projections (`history`, `families`, `census`, and `memorials`) with audience authorization, explicit family/guardian intervals, demographic reconciliation, and host-attested death memorials (`communityChronicle: 1`), see [`community-chronicle.md`](community-chronicle.md).

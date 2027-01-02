@@ -65,7 +65,9 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? InclinationVersion { get; init; }
     public int? InclinationRolloverVersion { get; init; }
     public int? PlaceChoiceVersion { get; init; }
+    public int? HomeAttachmentVersion { get; init; }
     public int? JudgmentVersion { get; init; }
+    public int? FindingOutVersion { get; init; }
     public int? PlaceRelationVersion { get; init; }
     public int? PlacePlanVersion { get; init; }
     public int? CapabilityLadderVersion { get; init; }
@@ -118,6 +120,8 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? ChronicleVersion { get; init; }
     /// <summary>1: `tell` takes the ID of a chronicle entry.</summary>
     public int? ChronicleTellVersion { get; init; }
+    public int? CommunityChronicleVersion { get; init; }
+    public int? CommunityVisitSummaryVersion { get; init; }
     public int? MarketDynamicsVersion { get; init; }
     public int? MarketPricingVersion { get; init; }
     public int? MarketHistoryVersion { get; init; }
@@ -167,7 +171,10 @@ public static class ModuleCatalog
     public static ModuleSpec[] Describe() =>
     [
         new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus"]) { IdentityVersion = 1, DisplayNameVersion = 1, LifecycleVersion = 1, HouseholdVersion = 1 },
-        new("chronicle", [], ["causalChronicle"], ["recordChronicle", "explainChronicle", "chronicleStatus"]) { ChronicleVersion = 1, ChronicleTellVersion = 1 },
+        new("chronicle", [], ["causalChronicle"],
+            ["recordChronicle", "explainChronicle", "chronicleStatus", "recordCommunityFact",
+             "communityHistory", "communityFamilies", "communityCensus", "communityMemorials", "communityVisitSummary"])
+        { ChronicleVersion = 1, ChronicleTellVersion = 1, CommunityChronicleVersion = 1, CommunityVisitSummaryVersion = 1 },
         new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity", "social", "economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1, MultiHeirEstateVersion = 1, FundedDispatchVersion = 1, SecretBallotVersion = 1, UtilityVersion = 1, FacilityVersion = 1, MarketZoneVersion = 1 },
         new("cooperation", [], ["mutualAid"], ["setCooperation", "cooperationStatus"], ["institutions", "behavior"]) { CooperationVersion = 1 },
         new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1, DecisionPacketVersion = 1, DecisionRetrievalVersion = 1 },
@@ -243,7 +250,7 @@ public static class ModuleCatalog
                 StationaryCustodyVersion = 1, PassiveChangeVersion = 1, AgreementVersion = 1, LinkedAgreementVersion = 1, WindowReleaseVersion = 1,
                 SustainedActivityVersion = 1, SustainedEventCompactionVersion = 1, ExecutionPreemptionVersion = 1, TargetReplenishmentVersion = 1,
                 TargetReconciliationVersion = 1, HabitatCompactionVersion = 2, NeedDeltaVersion = 1, NeedReconciliationVersion = 1, RuntimeLongevityVersion = 1,
-                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, PlaceChoiceVersion = 1, JudgmentVersion = 1, PlaceRelationVersion = 1, PlacePlanVersion = 1, CompanyVersion = 1, CapabilityLadderVersion = 1, GroupPlanVersion = 2, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1, ActionMemoryVersion = 1 },
+                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, PlaceChoiceVersion = 1, HomeAttachmentVersion = 1, JudgmentVersion = 1, FindingOutVersion = 1, PlaceRelationVersion = 1, PlacePlanVersion = 1, CompanyVersion = 1, CapabilityLadderVersion = 1, GroupPlanVersion = 2, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1, ActionMemoryVersion = 1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "setMemoryPolicy", "recall", "recallSummaries"]) { MemoryFoldingVersion = 2, MemoryRetentionVersion = 2 },
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
         {
@@ -324,6 +331,8 @@ public static class ModuleCatalog
                 problems.Add(new("", "invalidCompaction", "Use retainMarketSignals in 0..100000."));
             if (compaction.RetainTrades is < 0 or > 100_000)
                 problems.Add(new("", "invalidCompaction", "Use retainTrades in 0..100000."));
+            if (compaction.RetainCommunityFacts is < 1 or > 100_000)
+                problems.Add(new("", "invalidCompaction", "Use retainCommunityFacts in 1..100000."));
         }
         if (!ValidId(manifest.World)) problems.Add(new("", "invalidWorld", "Supply a stable world or save-branch ID."));
         var provides = Names(manifest.Provides, "provides");

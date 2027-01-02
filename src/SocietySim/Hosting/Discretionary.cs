@@ -245,8 +245,8 @@ internal sealed partial class Behavior
         return policy with { GatheringTags = tags };
     }
 
-    private static Enrollment NormalizeEnrollment(Enrollment profile, bool restoring) =>
-        profile.Discretionary == null
+    private static Enrollment NormalizeEnrollment(Enrollment given, bool restoring) =>
+        NormalizeLearning(given, restoring) is var profile && profile.Discretionary == null
             ? profile
             : profile with { Discretionary = NormalizeDiscretionaryPolicy(profile.Discretionary, restoring) };
 
@@ -1355,11 +1355,7 @@ internal sealed partial class Behavior
                 long raw = baseScore * affectBps / 10_000L;
                 raw = Expected(mind, option, raw);
                 raw = PreferenceMultiplier(dState, "action", option.Rule.ActionId, raw);
-                if (option.Rule.Family is string actFam)
-                {
-                    int famBps = FamilyPreferenceBps(id, actFam, tick);
-                    if (famBps != 10_000) raw = Math.Max(1L, raw * famBps / 10_000L);
-                }
+                if (FondnessBps(id, option.Rule, null, tick) is var fondness and not 10_000) raw = Math.Max(1L, raw * fondness / 10_000L);
                 raw += siteMemoryValence.GetValueOrDefault(option.Route.Place) + Standing(option.Route.Place);
                 raw -= option.Rule.Cost + option.Route.Distance * 12L;
                 if (raw <= 0) continue;
@@ -1486,6 +1482,7 @@ internal sealed partial class Behavior
                     if (IsSuppressed(mind, rule.ActionId, rule.Version, target.TargetId))
                         continue;
                     if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
+                    rule = AsTheySeeIt(mind, actor, rule);
                     long finish = tick + route.Distance + rule.Duration;
                     if (finish > MaxTick || finish > departCap) continue;
                     if (rule.Effects.Any(e => e.Delta < 0 &&
@@ -1544,6 +1541,7 @@ internal sealed partial class Behavior
         long finish = tick + route.Distance + rule.Duration;
         if (finish > MaxTick || finish > departCap) return null;
         if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) return null;
+        rule = AsTheySeeIt(mind, actor, rule);
         if (rule.Effects.Any(e => e.Delta < 0 &&
             Level(actor.Levels.First(l => l.NeedId == e.NeedId), finish) + e.Delta < 0))
             return null;

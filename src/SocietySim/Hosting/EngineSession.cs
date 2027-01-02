@@ -196,7 +196,28 @@ public sealed partial class EngineSession : IDisposable
         ValidateFundedDispatches(loaded);
         ValidateAdjudications(loaded);
         ValidateContests(loaded);
-        if (loaded.Chronicle != null) ChronicleBook.Restore(loaded.Chronicle);
+        if (loaded.Chronicle != null)
+        {
+            var restoredChronicle = ChronicleBook.Restore(loaded.Chronicle);
+            if (loaded.Chronicle.Community != null)
+            {
+                ActorIdentities? restoredIds = loaded.Identities != null ? ActorIdentities.Restore(loaded.Identities) : null;
+                if (restoredIds != null)
+                    restoredChronicle.Community.ValidateIdentities(restoredIds);
+                else if (plan.Enabled.Contains("identity") &&
+                         loaded.Chronicle.Community.Facts.Any(f => f.Kind != "setAccess"))
+                    throw new InvalidDataException("Missing identity state for stored community chronicle.");
+                else if (checkedMemory != null)
+                    restoredChronicle.Community.ValidateWitnesses(checkedMemory.Registered);
+                else if (plan.Enabled.Contains("memory"))
+                    restoredChronicle.Community.ValidateWitnesses(static _ => false);
+
+                LifecycleBook? restoredLifecycle = loaded.Lifecycle != null && restoredIds != null
+                    ? LifecycleBook.Restore(loaded.Lifecycle, restoredIds)
+                    : null;
+                restoredChronicle.Community.ValidateWithLifecycle(restoredLifecycle);
+            }
+        }
         ValidateMarkets(loaded, world);
         ValidateCoalitions(loaded);
         ValidateAffect(loaded);
@@ -733,8 +754,8 @@ public sealed partial class EngineSession : IDisposable
                 ?? [],
             StringComparer.Ordinal);
         foreach (string id in chronicle?.ReferencedEvidenceIds()
-            ?? image.Chronicle?.Entries.SelectMany(e => (e.EvidenceIds ?? []).Append(e.EntryId))
-            ?? [])
+            ?? (image.Chronicle?.Entries.SelectMany(e => (e.EvidenceIds ?? []).Append(e.EntryId)) ?? [])
+               .Concat(image.Chronicle?.Community?.Facts.SelectMany(f => (f.EvidenceIds ?? []).Append(f.EventId)) ?? []))
             protectedObs.Add(id);
         foreach (string id in coalitions?.ReferencedEvidenceIds()
             ?? image.Coalitions?.Events.Where(e => e.Breach != null).Select(e => e.Breach!.EvidenceId)
@@ -772,7 +793,7 @@ public sealed partial class EngineSession : IDisposable
             Lifecycle = lifecycle?.Capture() ?? image.Lifecycle,
             Contests = contests?.Capture() ?? image.Contests,
             Households = households?.Capture() ?? image.Households,
-            Chronicle = chronicle?.Capture() ?? image.Chronicle,
+            Chronicle = chronicle?.CaptureCompacted(compactionPolicy.RetainCommunityFacts) ?? image.Chronicle,
             Markets = marketImg,
             Coalitions = coalitions?.Capture() ?? image.Coalitions,
             Affect = affect?.Capture() ?? image.Affect,
@@ -952,6 +973,8 @@ public sealed partial class EngineSession : IDisposable
         t = Math.Max(t, MemoryImageTick(img.Memory));
         t = Math.Max(t, MaxTickOrZero(img.Households?.Events, e => e.Tick));
         t = Math.Max(t, MaxTickOrZero(img.Chronicle?.Entries, e => e.Tick));
+        t = Math.Max(t, MaxTickOrZero(img.Chronicle?.Community?.Facts, f => f.Tick));
+        t = Math.Max(t, img.Chronicle?.Community?.Compacted?.FoldedThroughTick ?? 0);
         t = Math.Max(t, MaxTickOrZero(img.Contests?.Outcomes, o => o.Tick));
         t = Math.Max(t, CivicImageTick(img.Civic));
         return t;
@@ -2133,7 +2156,8 @@ public sealed partial class EngineSession : IDisposable
         }
         var whereabouts = behavior?.WhereaboutsOf(request.MigrantIds?.Distinct(StringComparer.Ordinal) ?? []);
         bool applied = book.DispatchCaravan(request, identities!, ActiveDepSeq, CheckCaravanParticipantFree, CheckMigrantEligible,
-            economy, commerce, lifecycle, chronicle, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+            economy, commerce, lifecycle, chronicle, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount,
+            validatePendingLifecycle: events => ValidatePendingLifecycleWithCommunity(lifecycle, events));
         bool recorded = RecordApplied(
             applied, request.Tick, "network", "dispatchCaravan", eventId: request.EventId, actorId: request.LeaderId,
             siteId: request.FromSiteId, subjectId: request.ToSiteId, referenceId: request.CaravanId,
@@ -2164,7 +2188,8 @@ public sealed partial class EngineSession : IDisposable
         }
         var whereabouts = MigrantsNow(book, request.CaravanId);
         bool applied = book.ReportCaravanEvent(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
-            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount,
+            validatePendingLifecycle: events => ValidatePendingLifecycleWithCommunity(lifecycle, events));
         bool recorded = RecordApplied(
             applied,
             request.Tick, "network", "caravan_" + request.Kind, eventId: request.EventId,
@@ -2191,7 +2216,8 @@ public sealed partial class EngineSession : IDisposable
         }
         var whereabouts = MigrantsNow(book, request.CaravanId);
         bool applied = book.ArriveCaravan(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
-            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount,
+            validatePendingLifecycle: events => ValidatePendingLifecycleWithCommunity(lifecycle, events));
         bool recorded = RecordApplied(
             applied,
             request.Tick, "network", "arriveCaravan", eventId: request.EventId,

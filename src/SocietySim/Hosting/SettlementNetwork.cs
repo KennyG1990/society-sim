@@ -791,7 +791,8 @@ internal sealed class NetworkBook
         bool restore = false,
         Action<Trade>? recordTrade = null,
         Action? recordPayment = null,
-        Action<LifecycleEvent>? consumeLifecycle = null)
+        Action<LifecycleEvent>? consumeLifecycle = null,
+        Action<IEnumerable<LifecycleEvent>>? validatePendingLifecycle = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ModuleCatalog.CheckId(input.EventId, "eventId");
@@ -954,6 +955,12 @@ internal sealed class NetworkBook
             }
         }
 
+        var migrantEvents = migrants.Select(m => new LifecycleEvent(
+            DeterministicId($"{input.EventId}/mig/{m}"), input.Tick, m, "migrate",
+            HomeSite: input.FromSiteId, Reason: "caravan:" + input.CaravanId)).ToArray();
+        if (!restore && migrantEvents.Length > 0)
+            validatePendingLifecycle?.Invoke(migrantEvents);
+
         // Commit cross-module custody mutations after all preflight checks pass.
         if (input.CoinEscrow > 0)
         {
@@ -981,15 +988,12 @@ internal sealed class NetworkBook
             cargoStates.Add(new(cargoKey, item.LotId, owner, item.Good, item.Units));
         }
 
-        foreach (string m in migrants)
+        foreach (var migEv in migrantEvents)
         {
-            string migEvId = DeterministicId($"{input.EventId}/mig/{m}");
-            var migEv = new LifecycleEvent(migEvId, input.Tick, m, "migrate",
-                HomeSite: input.FromSiteId, Reason: "caravan:" + input.CaravanId);
             if (!restore)
             {
                 if (!lifecycle!.Record(migEv, ids, _ => false, restore: false))
-                    throw new InvalidOperationException($"Failed to record caravan migration for '{m}'.");
+                    throw new InvalidOperationException($"Failed to record caravan migration for '{migEv.ActorId}'.");
             }
             else
             {
@@ -1035,7 +1039,8 @@ internal sealed class NetworkBook
         bool restore = false,
         Action<Trade>? recordTrade = null,
         Action? recordPayment = null,
-        Action<LifecycleEvent>? consumeLifecycle = null)
+        Action<LifecycleEvent>? consumeLifecycle = null,
+        Action<IEnumerable<LifecycleEvent>>? validatePendingLifecycle = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ModuleCatalog.CheckId(input.EventId, "eventId");
@@ -1245,6 +1250,12 @@ internal sealed class NetworkBook
                     }
                 }
 
+                var abortArrivals = caravan.MigrantIds.Select(m => new LifecycleEvent(
+                    DeterministicId($"{input.EventId}/ret/{m}"), input.Tick, m, "arrive",
+                    HomeSite: caravan.FromSiteId, Reason: "caravanAbort:" + caravan.CaravanId)).ToArray();
+                if (!restore && abortArrivals.Length > 0)
+                    validatePendingLifecycle?.Invoke(abortArrivals);
+
                 for (int i = 0; i < surviving.Length; i++)
                 {
                     var cargo = surviving[i];
@@ -1275,15 +1286,12 @@ internal sealed class NetworkBook
                     caravan.RemainingCoinEscrow = 0;
                 }
 
-                foreach (string m in caravan.MigrantIds)
+                foreach (var arrEv in abortArrivals)
                 {
-                    string retMigId = DeterministicId($"{input.EventId}/ret/{m}");
-                    var arrEv = new LifecycleEvent(retMigId, input.Tick, m, "arrive",
-                        HomeSite: caravan.FromSiteId, Reason: "caravanAbort:" + caravan.CaravanId);
                     if (!restore)
                     {
                         if (!lifecycle!.Record(arrEv, ids, _ => false, restore: false))
-                            throw new InvalidOperationException($"Failed to return migrant '{m}' on caravan abort.");
+                            throw new InvalidOperationException($"Failed to return migrant '{arrEv.ActorId}' on caravan abort.");
                     }
                     else
                     {
@@ -1331,7 +1339,8 @@ internal sealed class NetworkBook
         bool restore = false,
         Action<Trade>? recordTrade = null,
         Action? recordPayment = null,
-        Action<LifecycleEvent>? consumeLifecycle = null)
+        Action<LifecycleEvent>? consumeLifecycle = null,
+        Action<IEnumerable<LifecycleEvent>>? validatePendingLifecycle = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ModuleCatalog.CheckId(input.EventId, "eventId");
@@ -1451,6 +1460,12 @@ internal sealed class NetworkBook
             }
         }
 
+        var arriveMigrants = caravan.MigrantIds.Select(m => new LifecycleEvent(
+            DeterministicId($"{input.EventId}/arr/{m}"), input.Tick, m, "arrive",
+            HomeSite: caravan.ToSiteId, Reason: "caravan:" + caravan.CaravanId)).ToArray();
+        if (!restore && arriveMigrants.Length > 0)
+            validatePendingLifecycle?.Invoke(arriveMigrants);
+
         for (int i = 0; i < surviving.Length; i++)
         {
             var cargo = surviving[i];
@@ -1491,15 +1506,12 @@ internal sealed class NetworkBook
             caravan.RemainingCoinEscrow = 0;
         }
 
-        foreach (string m in caravan.MigrantIds)
+        foreach (var arrEv in arriveMigrants)
         {
-            string arrEvId = DeterministicId($"{input.EventId}/arr/{m}");
-            var arrEv = new LifecycleEvent(arrEvId, input.Tick, m, "arrive",
-                HomeSite: caravan.ToSiteId, Reason: "caravan:" + caravan.CaravanId);
             if (!restore)
             {
                 if (!lifecycle!.Record(arrEv, ids, _ => false, restore: false))
-                    throw new InvalidOperationException($"Failed to complete migration arrival for '{m}'.");
+                    throw new InvalidOperationException($"Failed to complete migration arrival for '{arrEv.ActorId}'.");
             }
             else
             {

@@ -22,7 +22,9 @@ public sealed record VeracityReport(string EventId, string Origin, string Speake
 internal sealed partial class Social
 {
     private readonly Dictionary<string, Disposition> personalities = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, DeceptionRecord> deceptions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DeceptionRecord> deceptionsByEvent = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<string>> deceptionsByOrigin = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> exposedByEvent = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<string>> liesBySpeaker = new(StringComparer.Ordinal);
     private readonly HashSet<(string Victim, string Origin)> exposedLies = [];
     private readonly Dictionary<(string Victim, string Liar), int> caughtCounts = [];
@@ -34,7 +36,7 @@ internal sealed partial class Social
     internal bool HasActiveLie(string speaker, string recipient, string subject, string predicate, long tick) =>
         liesBySpeaker.TryGetValue(speaker, out var ids) && ids.Any(id =>
         {
-            var d = deceptions[id];
+            var d = deceptionsByEvent[id];
             return d.Recipient == recipient && d.Subject == subject && d.Predicate == predicate &&
                 tick < d.Until && !d.Exposed;
         });
@@ -194,9 +196,10 @@ internal sealed partial class Social
         {
             throw new ArgumentException("Exposing deception requires contradicting evidence held by the accuser.");
         }
-        if (!deceptions.TryGetValue(received.Origin, out var lie) || lie.Speaker != b)
+        if (DeceptionOf(received) is not { } lie || lie.Speaker != b)
             throw new ArgumentException("Report was not an intentional deception by this speaker.");
-        deceptions[received.Origin] = lie with { Exposed = true };
+        deceptionsByEvent[lie.EventId] = lie with { Exposed = true };
+        exposedByEvent[e.EventId] = lie.EventId;
         exposedLies.Add((a, reference));
         int count = caughtCounts.GetValueOrDefault((a, b)) + 1;
         caughtCounts[(a, b)] = count;
@@ -250,7 +253,7 @@ internal sealed partial class Social
         int honesty = recordedHonesty.GetValueOrDefault(ev.EventId, PersonalityOf(ev.ActorId).Honesty);
         if (ev.Kind == "lie")
         {
-            var d = MadeUp(ev.EventId, d => d.EventId == ev.EventId)!;
+            var d = deceptionsByEvent[ev.EventId];
             return new(d.EventId, d.EventId, d.Speaker, d.Recipient, d.Classification, d.Motive,
                 d.ContradictedOrigin, d.KnownValue, d.ClaimedValue, d.Exposed, honesty);
         }
@@ -259,7 +262,7 @@ internal sealed partial class Social
         if (ev.Kind == "courier")
         {
             string origin = ev.Reference ?? ev.EventId;
-            if (ev.FalseClaim == true && MadeUp(origin, d => d.EventId == ev.EventId) is { } cd)
+            if (ev.FalseClaim == true && deceptionsByEvent.TryGetValue(ev.EventId, out var cd))
             {
                 return new(ev.EventId, origin, cd.Speaker, cd.Recipient, cd.Classification, cd.Motive,
                     cd.ContradictedOrigin, cd.KnownValue, cd.ClaimedValue, cd.Exposed, honesty);
@@ -271,21 +274,54 @@ internal sealed partial class Social
 
     // Everything that anybody saw, by what it was about and who saw it, in the order in which it was recorded.
     private readonly Dictionary<(string Subject, string Predicate), Dictionary<string, List<SocialEvent>>> sightings = [];
-    // A lie can have the same ID as what somebody made up in a letter. Then the later one is in deceptions, and the earlier ones are here.
-    private readonly Dictionary<string, List<DeceptionRecord>> sameId = new(StringComparer.Ordinal);
 
     private void MakeUp(string origin, DeceptionRecord claim)
     {
-        if (deceptions.TryGetValue(origin, out var earlier))
-        {
-            if (!sameId.TryGetValue(origin, out var list)) sameId.Add(origin, list = []);
-            list.Add(earlier);
-        }
-        deceptions[origin] = claim;
+        deceptionsByEvent[claim.EventId] = claim;
+        if (!deceptionsByOrigin.TryGetValue(origin, out var ids)) deceptionsByOrigin.Add(origin, ids = []);
+        ids.Add(claim.EventId);
     }
 
-    private DeceptionRecord? MadeUp(string origin, Func<DeceptionRecord, bool> which) =>
-        deceptions.TryGetValue(origin, out var last) && which(last) ? last : sameId.GetValueOrDefault(origin)?.LastOrDefault(which);
+    private DeceptionRecord? MadeUp(string origin, Func<DeceptionRecord, bool> which)
+    {
+        if (!deceptionsByOrigin.TryGetValue(origin, out var ids)) return null;
+        for (int i = ids.Count - 1; i >= 0; i--)
+        {
+            var d = deceptionsByEvent[ids[i]];
+            if (which(d)) return d;
+        }
+        return null;
+    }
+
+    private SocialReport SourceReport(SocialReport report)
+    {
+        var cur = report;
+        while (cur.Hops > 0 && cur.Speaker != null &&
+               events.TryGetValue(cur.Receipt, out var ev) &&
+               (ev.Kind is "tell" or "instruction" || ev.Kind == "courier" && ev.FalseClaim != true) &&
+               inbox.TryGetValue(cur.Speaker, out var box) && box.TryGetValue(cur.Origin, out var prev) &&
+               prev.Retracts == null &&
+               eventIndex[prev.Receipt] < eventIndex[cur.Receipt] &&
+               (ev.Kind is "tell" or "instruction"
+                   ? prev.Receipt == cur.Parent
+                   : prev.Observer == cur.Observer && prev.Subject == cur.Subject && prev.Predicate == cur.Predicate && prev.Value == cur.Value))
+        {
+            cur = prev;
+        }
+        return cur;
+    }
+
+    private DeceptionRecord? DeceptionOf(SocialReport report, int? maxEventIndex = null)
+    {
+        if (report.Retracts != null || report.AnnouncementSite != null) return null;
+        var root = SourceReport(report);
+        if (root.Hops == 0 || root.AnnouncementSite != null) return null;
+        return deceptionsByEvent.TryGetValue(root.Receipt, out var d) &&
+            (maxEventIndex == null || eventIndex[d.EventId] <= maxEventIndex.Value) &&
+            d.Speaker == root.Observer &&
+            d.Subject == root.Subject && d.Predicate == root.Predicate && d.ClaimedValue == root.Value
+            ? d : null;
+    }
 
     // What somebody saw last before that event.
     private SocialEvent? LastBefore(List<SocialEvent> own, int at)
@@ -305,7 +341,9 @@ internal sealed partial class Social
     // Whether it was right when they said it, or when the letter arrived. What happens later doesn't change that (#561).
     private VeracityReport CheckForwardedVeracity(SocialEvent ev, string origin, string recipient, int honesty)
     {
-        SocialReport? rep = inbox.TryGetValue(recipient, out var rBox) ? rBox.GetValueOrDefault(origin) : null;
+        SocialReport? rep = ev.Kind == "tell" && ev.Entry is not { Via: null } && inbox.TryGetValue(ev.ActorId, out var sBox) && sBox.TryGetValue(origin, out var told)
+            ? told
+            : inbox.TryGetValue(recipient, out var rBox) ? rBox.GetValueOrDefault(origin) : null;
         SocialEvent? origEv = events.GetValueOrDefault(origin);
         string subject = rep?.Subject ?? origEv?.Subject ?? "";
         string predicate = rep?.Predicate ?? origEv?.Predicate ?? "";
@@ -316,7 +354,7 @@ internal sealed partial class Social
         string? contradictedOrigin = null;
         string? knownTruth = null;
         bool isFalse = false;
-        if (MadeUp(origin, d => eventIndex[d.EventId] <= at && (rep == null || d.Speaker == rep.Observer)) is { } lie)
+        if (rep != null && DeceptionOf(rep, at) is { } lie)
         {
             isFalse = true;
             contradictedOrigin = lie.ContradictedOrigin;
@@ -343,6 +381,18 @@ internal sealed partial class Social
             null, contradictedOrigin, knownTruth, claimed, false, honesty);
     }
 
+    private static bool IsSensitiveDirectEvent(SocialEvent ev) =>
+        ev.Private || ev.Entry != null || ev.FalseClaim == true ||
+        ev.Kind is "lie" or "deception" or "personality";
+
+    internal bool IsSensitiveEvent(string eventId) =>
+        IsDeception(eventId) ||
+        (events.TryGetValue(eventId, out var ev) &&
+         (IsSensitiveDirectEvent(ev) ||
+          (ev.Kind == "withdraw" && ev.Reference != null &&
+           (IsDeception(ev.Reference) ||
+            (events.TryGetValue(ev.Reference, out var refEv) && IsSensitiveDirectEvent(refEv))))));
+
     internal bool IsEventPrivate(string eventId) =>
         events.TryGetValue(eventId, out var ev) &&
         (ev.Private || ev.FalseClaim == true || ev.Kind is "lie" or "deception" or "personality");
@@ -358,24 +408,24 @@ internal sealed partial class Social
             (e.Kind != "announceDelivery" && e.AnnouncementSite == null && e.Observer == actorId));
 
     internal DeceptionRecord[] AllDeceptionsForActor(string actorId, long asOfTick) =>
-        deceptions
-            .Where(kv => kv.Value.Speaker == actorId && kv.Value.Tick <= asOfTick)
-            .Select(kv =>
+        deceptionsByEvent.Values
+            .Where(d => d.Speaker == actorId && d.Tick <= asOfTick)
+            .Select(d =>
             {
                 bool exposedAsOf = events.Values.Any(ex => ex.Kind == "expose" && ex.Tick <= asOfTick &&
-                    (ex.Reference == kv.Key || ex.Reference == kv.Value.EventId));
-                return kv.Value with { Exposed = exposedAsOf };
+                    exposedByEvent.GetValueOrDefault(ex.EventId) == d.EventId);
+                return d with { Exposed = exposedAsOf };
             })
             .OrderBy(d => d.Tick)
             .ThenBy(d => d.EventId, StringComparer.Ordinal)
             .ToArray();
 
     internal DeceptionRecord[] ExposedDeceptionsForViewer(string actorId, string viewerId, long asOfTick) =>
-        deceptions
-            .Where(kv => kv.Value.Speaker == actorId && kv.Value.Tick <= asOfTick &&
+        deceptionsByEvent.Values
+            .Where(d => d.Speaker == actorId && d.Tick <= asOfTick &&
                 events.Values.Any(ex => ex.Kind == "expose" && ex.ActorId == viewerId &&
-                    ex.Tick <= asOfTick && (ex.Reference == kv.Key || ex.Reference == kv.Value.EventId)))
-            .Select(kv => kv.Value with { Exposed = true })
+                    ex.Tick <= asOfTick && exposedByEvent.GetValueOrDefault(ex.EventId) == d.EventId))
+            .Select(d => d with { Exposed = true })
             .OrderBy(d => d.Tick)
             .ThenBy(d => d.EventId, StringComparer.Ordinal)
             .ToArray();
@@ -387,7 +437,7 @@ internal sealed partial class Social
         string? speakerName = identities?.DisplayNameOf(q.ActorId);
         foreach (string lieId in ids)
         {
-            var d = deceptions[lieId];
+            var d = deceptionsByEvent[lieId];
             if (d.Recipient == q.ListenerId && d.Tick <= q.AsOfTick && q.AsOfTick < d.Until && !d.Exposed)
                 yield return new(Fingerprint(q.ActorId, "deception/" + d.EventId), "intelligence", "deception",
                     q.ActorId, d.Tick, d.Text ?? $"{d.Subject} {d.Predicate} {d.ClaimedValue}", Subject: d.Subject,

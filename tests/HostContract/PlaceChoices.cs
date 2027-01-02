@@ -761,9 +761,9 @@ internal static partial class PlaceChoicesContract
         void Characters(string expected, Character c) => Refused(expected, () => game.SetCharacter(c));
         Characters("Conflicting character revision.", ada with { Leanings = null });
         Characters("Expected the next character revision.", ada with { Revision = 3 });
-        Characters("Only leanings can change after the first revision.", new("ada", 2) { Likings = Of(("open", 1)) });
-        Characters("Only leanings can change after the first revision.", new("ada", 2) { Parents = ["bob"] });
-        Characters("Only leanings can change after the first revision.", new("ada", 2) { Upbringing = new(5, 2, 4) });
+        Characters("Only leanings and home attachment can change after the first revision.", new("ada", 2) { Likings = Of(("open", 1)) });
+        Characters("Only leanings and home attachment can change after the first revision.", new("ada", 2) { Parents = ["bob"] });
+        Characters("Only leanings and home attachment can change after the first revision.", new("ada", 2) { Upbringing = new(5, 2, 4) });
         Characters("The leanings go from -100 to 100.", new("bob", 1) { Leanings = Of(("calm", 101)) });
         Characters("The likings go from -100 to 100.", new("bob", 1) { Likings = Of(("calm", -101)) });
         Characters("Up to 32 leanings are allowed.", new("bob", 1) { Leanings = Enumerable.Range(0, 33).ToDictionary(i => $"l{i}", _ => 1) });

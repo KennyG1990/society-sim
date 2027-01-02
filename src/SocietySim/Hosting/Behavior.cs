@@ -444,12 +444,8 @@ internal sealed partial class Behavior(string world)
         }
         if (score > 0 && AffectBias != null)
             score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(actor.ActorId, action, departure) / 10_000));
-        if (score > 0 && (familyOverride ?? action.Family) is string fam)
-        {
-            int famBps = FamilyPreferenceBps(actor.ActorId, fam, departure);
-            if (famBps != 10_000)
-                score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * famBps / 10_000));
-        }
+        if (score > 0 && FondnessBps(actor.ActorId, action, familyOverride, departure) is var fondness and not 10_000)
+            score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * fondness / 10_000));
         return score;
     }
 
@@ -586,7 +582,7 @@ internal sealed partial class Behavior(string world)
                 int level = Level(levels[i], outcome.Tick) + effect.Delta;
                 if (level < 0)
                 {
-                    Require(outcome.ClampNeedUnderflow == true, "Insufficient level at completion. Decline the intent.");
+                    Require(outcome.ClampNeedUnderflow == true || Learns(outcome.ActorId), "Insufficient level at completion. Decline the intent.");
                     level = 0;
                 }
                 levels[i] = levels[i] with { Level = Math.Min(level, needs[effect.NeedId].Capacity), At = outcome.Tick };

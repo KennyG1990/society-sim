@@ -323,9 +323,7 @@ internal sealed partial class Behavior
             score+=highest;
             if (score > 0 && AffectBias != null)
                 score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(identity.ActorId, o.Rule, tick) / 10_000));
-            int stepBps = o.Rule.Family is string actFam
-                ? FamilyPreferenceBps(identity.ActorId, actFam, tick)
-                : 10_000;
+            int stepBps = FondnessBps(identity.ActorId, o.Rule, null, tick);
             long nextPrefBps = prefBps == 10_000 && stepBps == 10_000
                 ? 10_000L
                 : Math.Clamp(prefBps * stepBps / 10_000L, 3_500L, 20_000L);

@@ -145,6 +145,10 @@ public sealed partial class EngineSession
             if (terminalActors.Contains(input.ActorId) ||
                 (social != null ? !social.Present(input.ActorId) : parkedExits?.ContainsKey(input.ActorId) == true))
                 throw new ArgumentException("Actor has permanently retired, exited, or died.");
+            if (IsCommunityChronicleDeceased(input.ActorId))
+                throw new InvalidOperationException($"Death was already recorded for actor '{input.ActorId}' in community chronicle.");
+            if (input.GuardianId != null && IsCommunityChronicleDeceased(input.GuardianId))
+                throw new InvalidOperationException($"Death was already recorded for actor '{input.GuardianId}' in community chronicle.");
             if (input.GuardianId != null && Departed(input.GuardianId))
                 throw new ArgumentException("Guardian has departed, exited, or died.");
             if (input.GuardianId != null && NetworkInTransit(input.GuardianId))
@@ -158,6 +162,9 @@ public sealed partial class EngineSession
                 else if (input.Kind == "migrate")
                     behavior.CheckLifecycleBlock(input.ActorId, allowEnrolled: false, input.Tick);
             }
+            ValidatePendingLifecycleWithCommunity(book, [input],
+                a => HasBlockingCommitments(a, input.Tick),
+                a => HasWorkEligibilityBlockers(a, input.Tick));
         }
         string[]? grieving = input.Kind == "death" && affect != null && !book.HasEvent(input.EventId)
             ? book.GuardianAndWardsOf(input.ActorId)

@@ -47,10 +47,13 @@ internal sealed partial class StoryWriter
     private readonly HashSet<string> names = new(StringComparer.Ordinal);
     private readonly string execution;
     private int roads;
+    // In every third story, some people have to find out what things do for them. Their dice are their own, so the rest of the story stays the same.
+    private readonly Random? strange;
 
     internal StoryWriter(int seed, int length = 120, string? encoding = null, string[]? modules = null, string? execution = null, string? with = null)
     {
         dice = new(seed);
+        strange = seed % 3 == 0 ? new(seed ^ 770) : null;
         this.length = length;
         this.execution = execution ?? One(["sim", "sim", "host", "host", "mixed"]);
         modules ??= Modules(with);
@@ -163,14 +166,15 @@ internal sealed partial class StoryWriter
         // In some worlds many needs are equally urgent, and then something else has to decide.
         bool alike = Often(40);
         foreach (string need in needs) yield return Step.Of("defineNeed", new NeedRule(need, One([10, 100]), dice.Next(0, 4), alike ? 1 : dice.Next(1, 3)));
-        foreach (string good in goods) yield return Step.Of("defineResource", new ResourceRule(good, 1_000));
+        foreach (string good in goods) yield return Step.Of("defineResource", new ResourceRule(good, 1_000) { Looks = strange?.Next(3) switch { 0 => ["red", "round"], 1 => ["red"], _ => null } });
         foreach (string action in actions)
         {
             // Some things people only do because they've agreed on it.
             bool agreed = Often(25);
             string good = One(goods);
             (agreed ? duties : works).Add((action, good));
-            yield return Step.Of("defineAction", new ActionRule(action, 1, good, dice.Next(1, 4), dice.Next(1, 4), [new(One(needs), dice.Next(1, 60))], Cost: dice.Next(0, 3)) { AgreementOnly = agreed ? true : null });
+            yield return Step.Of("defineAction", new ActionRule(action, 1, good, dice.Next(1, 4), dice.Next(1, 4), Does(One(needs), dice.Next(1, 60)), Cost: dice.Next(0, 3)) { AgreementOnly = agreed ? true : null });
+            NeedEffect[] Does(string need, int gives) => (agreed ? null : strange?.Next(6)) switch { 0 => [], 1 => [new(need, -gives)], _ => [new(need, gives)] };
         }
         var ways = places.ToDictionary(p => p, _ => new HashSet<string>(StringComparer.Ordinal));
         for (int i = 1; i < places.Length; i++) Join(places[i], places[dice.Next(i)]);
@@ -197,7 +201,8 @@ internal sealed partial class StoryWriter
             foreach (string need in needs.Where(_ => Often(90))) yield return Step.Of("addNeed", new InitialNeed(who, need, alike ? One([0, 5, 100]) : dice.Next(0, 101)));
             // Whoever has free time gets by with less, otherwise there's always something more urgent.
             var free = Often(50) ? new DiscretionaryPolicy(true, dice.Next(1, 9), dice.Next(1, 9), AllowExplore: Often(30)) { CompanyWeight = Often(70) ? dice.Next(0, 201) : null } : null;
-            yield return Step.Of("enrollActor", new Enrollment(who, One(places), free == null ? dice.Next(30, 101) : dice.Next(1, 40), dice.Next(0, 101), Often(50)) { Discretionary = free });
+            yield return Step.Of("enrollActor", new Enrollment(who, One(places), free == null ? dice.Next(30, 101) : dice.Next(1, 40), dice.Next(0, 101), Often(50)) { Discretionary = free, Learns = strange?.Next(2) == 0 ? true : null });
+            if (strange?.Next(3) == 0) yield return Step.Of("setInclination", new InclinationUpdate(who, "red", strange.Next(-100, 101), 1, 0, "game"));
         }
         foreach (var step in Founding()) yield return step;
     }

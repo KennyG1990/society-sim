@@ -36,7 +36,7 @@ internal sealed partial class SavingChangesNothing : StoryRule
 {
     internal override string Name => "saving changes nothing";
     private StoryGame? twin;
-    private bool folds, numbered;
+    private bool folds, numbered, tips;
     private string[] questions = [];
     private readonly SortedSet<string> people = new(StringComparer.Ordinal);
     private int steps;
@@ -46,6 +46,7 @@ internal sealed partial class SavingChangesNothing : StoryRule
         twin = new(manifest);
         folds = manifest.Compaction is { } policy && (policy.RetainObservations < 1_000 || policy.RetainTrades != null);
         numbered = manifest.CheckpointEncoding == "br2";
+        tips = folds && manifest.Enable.Contains("memory");
         questions = [.. ModuleCatalog.Describe().Where(m => manifest.Enable.Contains(m.Id)).SelectMany(m => m.Operations)
             .Where(o => o.EndsWith("Status", StringComparison.Ordinal) && o is not ("contextStatus" or "deltaFeedStatus")).Distinct().Order(StringComparer.Ordinal)];
     }
@@ -56,6 +57,13 @@ internal sealed partial class SavingChangesNothing : StoryRule
         var other = twin.Tell(twin.Line(step));
         // Whoever refers to a memory that a save has left out is refused once the game has been opened again. From then on, the two go their own ways.
         if (folds && Remembers.Contains(step.Op) && answer.Worked != other.Worked)
+        {
+            twin.Dispose();
+            twin = null;
+            return;
+        }
+        // In their free time, what somebody remembers of a place can tip the scales. If a save has left that out, the two go their own ways from then on as well.
+        if (tips && step.Op == "advanceAutonomy" && answer.Text.Contains("\"discretionary\"", StringComparison.Ordinal) != other.Text.Contains("\"discretionary\"", StringComparison.Ordinal))
         {
             twin.Dispose();
             twin = null;

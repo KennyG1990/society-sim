@@ -6,7 +6,8 @@ A mistake that no test notices shows what isn't tested. The list is a JSON file:
      "mistakes": [{"name": "nobody gets hungry", "file": "Hosting/Behavior.cs", "old": "if (decay <= 0) return", "new": "if (decay >= 0) return"}]}
 
 `file` lies under src/SocietySim, and `old` has to be in it exactly once. The engine is built once. Each mistake after
-that only needs the compiler, with one other file, so it takes a few seconds and not a whole build.
+that only needs the compiler, with one other file, so it takes a few seconds and not a whole build. There's one copy of
+the tests for each mistake that's tried at the same time (`--at-once`), and in it only the engine changes.
 
     python tools/plant_mistakes.py tests/mistakes/need-levels.json [--part 1/10] [--at-once 2] [--only "nobody gets hungry"]
 """
@@ -17,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+from queue import SimpleQueue
 import re
 import shutil
 import subprocess
@@ -87,10 +89,19 @@ def main():
             sys.exit("The tests don't build:\n" + built.stdout[-2000:])
         release = next((TESTS / "bin" / "Release").glob("net*/HostContract.dll")).parent
         one_at_a_time = threading.Lock()
+        copies = SimpleQueue()
+        for number in range(max(1, options.at_once)):
+            shutil.copytree(release, folder / str(number) / "test")
+            copies.put(folder / str(number))
 
-        def test(number, mistake):
-            here = folder / str(number)
-            shutil.copytree(release, here / "test")
+        def test(mistake):
+            here = copies.get()
+            try:
+                return tried(here, mistake)
+            finally:
+                copies.put(here)
+
+        def tried(here, mistake):
             if mistake:
                 original, source = (ENGINE / mistake["file"]).resolve(), here / Path(mistake["file"]).name
                 source.write_text(text(ENGINE / mistake["file"]).replace(mistake["old"], mistake["new"]), encoding="utf-8")
@@ -104,26 +115,28 @@ def main():
                 if compiled.returncode:
                     return "doesn't build: " + next((part for part in compiled.stdout.splitlines() if "error" in part), compiled.stdout)[-300:]
                 shutil.copy(here / "SocietySim.dll", here / "test")
+            saves = here / "saves"
+            saves.mkdir(exist_ok=True)
             try:
-                ended = run(["dotnet", here / "test" / "HostContract.dll", "only", *wanted["tests"]], timeout=options.limit, env={**os.environ, "TMP": str(here), "TEMP": str(here), "TMPDIR": str(here)})
+                ended = run(["dotnet", here / "test" / "HostContract.dll", "only", *wanted["tests"]], timeout=options.limit, env={**os.environ, "TMP": str(saves), "TEMP": str(saves), "TMPDIR": str(saves)})
             except subprocess.TimeoutExpired:
                 return "caught: it takes too long"
             finally:
-                shutil.rmtree(here, ignore_errors=True)
+                shutil.rmtree(saves, ignore_errors=True)
             said = ended.stdout + ended.stderr
             return None if ended.returncode == 0 else "caught: " + next((line for line in said.splitlines() if line.startswith("FAIL")), said[-300:])[:300]
 
-        before = test(0, None)
+        before = test(None)
         if before:
             sys.exit("The tests already fail without any mistake. " + before)
 
-        def told(pair):
-            result = test(*pair) or "NOT NOTICED"
-            print(f"{pair[1]['name']:36} {result}", flush=True)
+        def told(mistake):
+            result = test(mistake) or "NOT NOTICED"
+            print(f"{mistake['name']:36} {result}", flush=True)
             return result
 
         with ThreadPoolExecutor(options.at_once) as pool:
-            results = list(pool.map(told, enumerate(mistakes, 1)))
+            results = list(pool.map(told, mistakes))
     missed = [m["name"] for m, result in zip(mistakes, results) if not result.startswith("caught")]
     print(f"{len(mistakes) - len(missed)} of {len(mistakes)} caught." + (" Not caught: " + ", ".join(missed) if missed else ""))
     sys.exit(1 if missed else 0)
