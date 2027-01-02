@@ -114,6 +114,121 @@ internal sealed class LifecycleBook
         deathLinks.TryGetValue(deathEventId, out var info) ? info.HomeSite : null;
     internal bool CanWork(string actorId) => !states.TryGetValue(actorId, out var s) || (s.Status == "active" && s.CanWork);
     internal bool NeedsCare(string actorId) => states.TryGetValue(actorId, out var s) && s.Status == "active" && s.NeedsCare;
+    internal ActorLifecycle? StateOf(string actorId) => states.TryGetValue(actorId, out var s) ? s.View() : null;
+    internal ActorLifecycle[] StatesDuringTick(string actorId, long atTick)
+    {
+        ActorLifecycle? cur = null;
+        var seen = new List<ActorLifecycle>();
+        bool addedPreTick = false;
+        foreach (var ev in ordered)
+        {
+            if (ev.Tick > atTick) break;
+            if (ev.ActorId != actorId) continue;
+            if (ev.Tick == atTick && cur != null && !addedPreTick)
+            {
+                seen.Add(cur);
+                addedPreTick = true;
+            }
+            cur = ev.Kind switch
+            {
+                "seed" => new ActorLifecycle(actorId, "active", ev.Stage ?? "adult", ev.NeedsCare ?? false,
+                    ev.CanWork ?? !(ev.NeedsCare ?? false), ev.GuardianId, ev.HomeSite, ev.Tick),
+                "birth" => new ActorLifecycle(actorId, "active", ev.Stage ?? "infant", ev.NeedsCare ?? true,
+                    ev.CanWork ?? false, ev.GuardianId, ev.HomeSite, ev.Tick),
+                "arrive" => cur == null
+                    ? new ActorLifecycle(actorId, "active", ev.Stage ?? "adult", ev.NeedsCare ?? false,
+                        ev.CanWork ?? !(ev.NeedsCare ?? false), ev.GuardianId, ev.HomeSite, ev.Tick)
+                    : cur with
+                    {
+                        Status = "active",
+                        Stage = ev.Stage ?? cur.Stage,
+                        HomeSite = ev.HomeSite ?? cur.HomeSite,
+                        NeedsCare = ev.NeedsCare ?? cur.NeedsCare,
+                        CanWork = ev.CanWork ?? !(ev.NeedsCare ?? cur.NeedsCare),
+                        GuardianId = (ev.NeedsCare ?? cur.NeedsCare) ? (ev.GuardianId ?? cur.GuardianId) : null,
+                        UpdatedTick = ev.Tick
+                    },
+                "stage" when cur != null => cur with
+                {
+                    Stage = ev.Stage ?? cur.Stage,
+                    NeedsCare = ev.NeedsCare ?? cur.NeedsCare,
+                    CanWork = ev.CanWork ?? !(ev.NeedsCare ?? cur.NeedsCare),
+                    GuardianId = (ev.NeedsCare ?? cur.NeedsCare) ? (ev.GuardianId ?? cur.GuardianId) : null,
+                    HomeSite = ev.HomeSite ?? cur.HomeSite,
+                    UpdatedTick = ev.Tick
+                },
+                "assignGuardian" when cur != null => cur with
+                {
+                    NeedsCare = true,
+                    CanWork = false,
+                    GuardianId = ev.GuardianId ?? cur.GuardianId,
+                    HomeSite = ev.HomeSite ?? cur.HomeSite,
+                    UpdatedTick = ev.Tick
+                },
+                "handoffCare" when cur != null => cur with
+                {
+                    GuardianId = ev.GuardianId ?? cur.GuardianId,
+                    HomeSite = ev.HomeSite ?? cur.HomeSite,
+                    UpdatedTick = ev.Tick
+                },
+                "migrate" when cur != null => cur with
+                {
+                    Status = "migrated",
+                    CanWork = false,
+                    GuardianId = null,
+                    HomeSite = ev.HomeSite ?? cur.HomeSite,
+                    UpdatedTick = ev.Tick
+                },
+                "death" when cur != null => cur with
+                {
+                    Status = "deceased",
+                    NeedsCare = false,
+                    CanWork = false,
+                    GuardianId = null,
+                    UpdatedTick = ev.Tick
+                },
+                _ => cur
+            };
+            if (ev.Tick == atTick && cur != null && !seen.Contains(cur))
+                seen.Add(cur);
+        }
+        if (cur != null && !addedPreTick && !seen.Contains(cur))
+            seen.Add(cur);
+        return seen.ToArray();
+    }
+    internal long? BirthTickOf(string actorId)
+    {
+        foreach (var ev in ordered)
+            if (ev.ActorId == actorId && ev.Kind == "birth")
+                return ev.Tick;
+        return null;
+    }
+    internal long? FirstEntryTickOf(string actorId)
+    {
+        foreach (var ev in ordered)
+            if (ev.ActorId == actorId && ev.Kind is "birth" or "arrive" or "seed")
+                return ev.Tick;
+        return null;
+    }
+    internal (string DeceasedActor, long DiedAt, string? HomeSite, HashSet<string> Linked)[] RecentDeaths(long sinceTick, long asOfTick) =>
+        deathLinks.Values
+            .Where(d => d.Tick >= sinceTick && d.Tick <= asOfTick)
+            .OrderBy(d => d.Tick)
+            .ThenBy(d => d.DeceasedActor, StringComparer.Ordinal)
+            .Select(d => (d.DeceasedActor, d.Tick, d.HomeSite, new HashSet<string>(d.Linked, StringComparer.Ordinal)))
+            .ToArray();
+    internal ActorLifecycle[] UncoveredDependents() =>
+        states.Values
+            .Where(s => s.Status == "active" && s.NeedsCare && s.GuardianId == null)
+            .OrderBy(s => s.ActorId, StringComparer.Ordinal)
+            .Select(s => s.View())
+            .ToArray();
+    internal ActorLifecycle[] NonWorkingActiveActors() =>
+        states.Values
+            .Where(s => s.Status == "active" && !s.CanWork)
+            .OrderBy(s => s.ActorId, StringComparer.Ordinal)
+            .Select(s => s.View())
+            .ToArray();
 
     private static void Check(bool ok, string msg = "Invalid lifecycle event, state transition, or care assignment.")
     {

@@ -53,6 +53,7 @@ public sealed partial class EngineSession : IDisposable
         public SupplyImage? Supply { get; init; }
         public QueuesImage? Queues { get; init; }
         public DiplomacyImage? Diplomacy { get; init; }
+        public UpbringingImage? Upbringing { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
@@ -61,6 +62,7 @@ public sealed partial class EngineSession : IDisposable
     private LifecycleBook? lifecycle;
     private ContestBook? contests;
     private HouseholdBook? households;
+    private UpbringingBook? upbringing;
     private ChronicleBook? chronicle;
     private MarketsBook? markets;
     private CoalitionsBook? coalitions;
@@ -253,6 +255,15 @@ public sealed partial class EngineSession : IDisposable
                 throw new InvalidDataException("Missing identity state for stored diplomacy history.");
             DiplomacyBook.Restore(loaded.Diplomacy, ActorIdentities.Restore(loaded.Identities));
         }
+        if (loaded.Upbringing != null)
+        {
+            if (loaded.Identities == null)
+                throw new InvalidDataException("Missing identity state for stored upbringing history.");
+            var upgIds = identities ?? ActorIdentities.Restore(loaded.Identities);
+            var upgLife = loaded.Lifecycle == null ? null : LifecycleBook.Restore(loaded.Lifecycle, upgIds);
+            var upgHh = loaded.Households == null ? null : HouseholdBook.Restore(loaded.Households, upgIds);
+            UpbringingBook.Restore(loaded.Upbringing, world, upgIds, upgLife, upgHh, loaded.Skills);
+        }
         if (loaded.Social != null)
         {
             if (loaded.Identities == null)
@@ -305,8 +316,9 @@ public sealed partial class EngineSession : IDisposable
         var selected = plan.Enabled.ToHashSet(StringComparer.Ordinal);
         var nextMemory = selected.Contains("memory")
             ? memory ?? (image.Memory == null ? new PersonalMemory() : PersonalMemory.Restore(image.Memory)) : null;
+        var networkForEconomy = settlementNetwork?.Capture() ?? image.Network;
         var nextEconomy = selected.Contains("economy")
-            ? economy ?? (image.Economy == null ? new AccountLedger() : AccountLedger.Restore(image.Economy, image.Network)) : null;
+            ? economy ?? (image.Economy == null ? new AccountLedger() : AccountLedger.Restore(image.Economy, networkForEconomy)) : null;
         var nextCivic = selected.Contains("law") || selected.Contains("witnessReports") || selected.Any(CivicServices.IsService)
             ? civic ?? (image.Civic == null ? new CivicServices() : CivicServices.Restore(image.Civic)) : null;
         var nextWorkday = selected.Contains("workday")
@@ -322,19 +334,20 @@ public sealed partial class EngineSession : IDisposable
             ? social ?? (image.Social == null ? new Social() : Social.Restore(image.Social, nextIds!)) : null;
         // Somebody can have died while this module was off, also in a save.
         nextSocial?.ForgetStandoffs(terminalActors);
-        if (nextSocial != null && nextBehavior != null && nextSocial.Tick > nextBehavior.Now)
+        if (nextBehavior != null && (nextSocial?.Tick ?? social?.Tick ?? SocialImageTick(image.Social)) > nextBehavior.Now)
             throw new NotYetException("Social history is ahead of behavior. Align clocks before activation.");
         if (commerce?.Funded == true && (!selected.Contains("commerce") || nextEconomy == null))
             throw new InvalidOperationException("Drain funded orders and agreements first.");
         var parkedBook = selected.Contains("commerce") ? null : commerce ?? (image.Commerce == null ? null :
-            Commerce.Restore(image.Commerce,nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy, image.Network)),world));
+            Commerce.Restore(image.Commerce, nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy, networkForEconomy)), world));
         if (parkedBook?.Funded == true)
             throw new InvalidDataException("A funded market requires commerce and economy.");
         if (commerce?.UsesAccounts == true && selected.Contains("commerce") && nextEconomy == null)
             throw new InvalidOperationException("Keep economy enabled with monetary market history.");
         var nextCommerce = selected.Contains("commerce") ? commerce ??
             (image.Commerce == null ? new Commerce(world) : Commerce.Restore(image.Commerce,nextEconomy,world)) : null;
-        if (nextCommerce!=null && nextEconomy==null && image.Economy?.Transfers.Any(p=>p.Port is "trade" or "settlement" or "market" or "marketTax" or "caravan")==true)
+        var economyForCommerce = economy?.Capture() ?? image.Economy;
+        if (nextCommerce!=null && nextEconomy==null && economyForCommerce?.Transfers.Any(p=>p.Port is "trade" or "settlement" or "market" or "marketTax" or "caravan")==true)
             throw new InvalidDataException("Keep economy enabled with market payments.");
         if (selected.Contains("network") && nextEconomy == null &&
             (economy?.CaravanPaymentCount > 0 || image.Economy?.Transfers.Any(p => p.Port == "caravan") == true))
@@ -360,6 +373,8 @@ public sealed partial class EngineSession : IDisposable
             (image.Lifecycle == null ? new LifecycleBook() : LifecycleBook.Restore(image.Lifecycle, nextIds!)) : null;
         var nextHouseholds = selected.Contains("identity") ? households ??
             (image.Households == null ? new HouseholdBook() : HouseholdBook.Restore(image.Households, nextIds!)) : null;
+        var nextUpbringing = selected.Contains("identity") ? upbringing ??
+            (image.Upbringing == null ? new UpbringingBook(world) : UpbringingBook.Restore(image.Upbringing, world, nextIds!, nextLifecycle, nextHouseholds, skills?.Capture() ?? image.Skills)) : null;
         var nextContests = selected.Contains("social") ? contests ??
             (image.Contests == null ? new ContestBook() : ContestBook.Restore(image.Contests, nextIds!)) : null;
         var nextChronicle = selected.Contains("chronicle") ? chronicle ??
@@ -367,15 +382,15 @@ public sealed partial class EngineSession : IDisposable
         var nextMarkets = selected.Contains("markets") ? markets ??
             (image.Markets == null ? new MarketsBook() : MarketsBook.Restore(
                 image.Markets, nextEconomy!, nextCommerce!, nextInstitution!, nextSocial!,
-                nextCivic ?? (image.Civic == null ? null : CivicServices.Restore(image.Civic)), nextIds!)) : null;
+                nextCivic ?? civic ?? (image.Civic == null ? null : CivicServices.Restore(image.Civic)), nextIds!)) : null;
         var nextCoalitions = selected.Contains("coalitions") ? coalitions ??
             (image.Coalitions == null ? new CoalitionsBook() : CoalitionsBook.Restore(
                 image.Coalitions, nextIds!, nextSocial!, nextLifecycle,
-                RetiredWithoutExit(nextBehavior, image, nextSocial!, nextLifecycle),
+                RetiredWithoutExit(nextBehavior ?? behavior, image, nextSocial!, nextLifecycle),
                 (obs, off, ev, at, reqSite, breachSite, sc) =>
                     CoalitionEvidenceBasis(obs, off, ev, at, reqSite, breachSite,
                         nextMemory ?? memory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory)), nextSocial!, sc))) : null;
-        if (nextBehavior != null && (nextCoalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) > nextBehavior.Now)
+        if (nextBehavior != null && (nextCoalitions?.Tick ?? coalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) > nextBehavior.Now)
             throw new NotYetException("Coalition history is ahead of behavior. Align clocks before activation.");
         // What goes off in this very call isn't in the image yet, so moods are checked against the live one (#629).
         var affectSocial = selected.Contains("affect") && affect == null && image.Affect != null
@@ -388,7 +403,7 @@ public sealed partial class EngineSession : IDisposable
             (image.Affect == null ? new AffectBook() : AffectBook.Restore(
                 image.Affect, nextIds!, affectSocial, nextLifecycle, affectMem,
                 RetiredWithoutExit(nextBehavior ?? behavior, image, affectSocial, nextLifecycle))) : null;
-        if (nextBehavior != null && (nextAffect?.Tick ?? AffectImageTick(image.Affect)) > nextBehavior.Now)
+        if (nextBehavior != null && (nextAffect?.Tick ?? affect?.Tick ?? AffectImageTick(image.Affect)) > nextBehavior.Now)
             throw new NotYetException("Affect history is ahead of behavior. Align clocks before activation.");
         var skillsSoc = nextSocial ?? social;
         var skillsLife = nextLifecycle ?? lifecycle;
@@ -403,7 +418,7 @@ public sealed partial class EngineSession : IDisposable
             nextSkills = skills ?? (image.Skills == null
                 ? new SkillsBook()
                 : RestoreSkillsFromImage(
-                    image, nextIds!, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst));
+                    image, nextIds!, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst, networkForEconomy));
         }
         long activeSkillsTick = nextSkills?.Tick ?? skills?.Tick ?? SkillsImageTick(image.Skills);
         if (nextBehavior != null && activeSkillsTick > nextBehavior.Now)
@@ -425,7 +440,7 @@ public sealed partial class EngineSession : IDisposable
         {
             var idsForSkills = nextIds ?? identities ?? ActorIdentities.Restore(image.Identities!);
             var parkedSkills = RestoreSkillsFromImage(
-                image, idsForSkills, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst);
+                image, idsForSkills, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst, networkForEconomy);
             nextParkedSkillsBusy = parkedSkills.BookedShiftsCopy();
             nextParkedSkillsActors = parkedSkills.ActorsWithHistory();
             nextParkedSkillsReceipts = parkedSkills.ProcedureReceiptsCopy();
@@ -548,7 +563,8 @@ public sealed partial class EngineSession : IDisposable
             Sensors = nextSensors == null ? sensors?.Capture() ?? image.Sensors : null,
             Supply = nextSupply == null ? supply?.Capture() ?? image.Supply : null,
             Queues = nextQueues == null ? queues?.Capture() ?? image.Queues : null,
-            Diplomacy = nextDiplomacy == null ? diplomacy?.Capture() ?? image.Diplomacy : null
+            Diplomacy = nextDiplomacy == null ? diplomacy?.Capture() ?? image.Diplomacy : null,
+            Upbringing = nextUpbringing == null ? upbringing?.Capture() ?? image.Upbringing : null
         };
         cooperation = nextCooperation;
         institution = nextInstitution;
@@ -556,6 +572,7 @@ public sealed partial class EngineSession : IDisposable
         commerce = nextCommerce;
         lifecycle = nextLifecycle;
         households = nextHouseholds;
+        upbringing = nextUpbringing;
         contests = nextContests;
         chronicle = nextChronicle;
         markets = nextMarkets;
@@ -741,7 +758,8 @@ public sealed partial class EngineSession : IDisposable
         Sensors = sensors?.Capture() ?? image.Sensors,
         Supply = supply?.Capture() ?? image.Supply,
         Queues = queues?.Capture() ?? image.Queues,
-        Diplomacy = diplomacy?.Capture() ?? image.Diplomacy
+        Diplomacy = diplomacy?.Capture() ?? image.Diplomacy,
+        Upbringing = upbringing?.Capture() ?? image.Upbringing
     };
 
     private Image CaptureCompacted()
@@ -805,6 +823,7 @@ public sealed partial class EngineSession : IDisposable
             Supply = supply?.Capture() ?? image.Supply,
             Queues = queues?.Capture() ?? image.Queues,
             Diplomacy = diplomacy?.Capture() ?? image.Diplomacy,
+            Upbringing = upbringing?.Capture() ?? image.Upbringing,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
             {
                 FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
@@ -854,7 +873,7 @@ public sealed partial class EngineSession : IDisposable
             if (Departed(input.ActorId) || (input.Other != null && Departed(input.Other)) ||
                 (input.Kind is "enrollFacility" or "missFacility" && input.Reference != null && Departed(input.Reference)) ||
                 input.Allocations?.Any(h => Departed(h.HeirId) || (h.CareForDependent != null && Departed(h.CareForDependent))) == true ||
-                (input.Kind is "serve" or "maintainUtility" or "serveFacility" or "staffFacility" && input.Other != null && !CanWorkLifecycle(input.Other)))
+                (input.Kind is "serve" or "instruct" or "maintainUtility" or "serveFacility" or "staffFacility" && input.Other != null && !CanWorkLifecycle(input.Other)))
                 throw new ArgumentException("Actor is deceased, migrated, or lacks work eligibility.");
             if (input.Kind is "enrollFacility" or "missFacility" && input.Reference != null && NetworkInTransit(input.Reference))
                 throw new ArgumentException("In-transit participant cannot hold local facility enrollment.");
@@ -967,6 +986,8 @@ public sealed partial class EngineSession : IDisposable
         return t;
     }
 
+    private static long UpbringingImageTick(UpbringingImage? img) => img?.Tick ?? 0L;
+
     private static long ComputeParkedImageMaxTick(Image img)
     {
         long t = SocialImageTick(img.Social);
@@ -977,6 +998,7 @@ public sealed partial class EngineSession : IDisposable
         t = Math.Max(t, img.Chronicle?.Community?.Compacted?.FoldedThroughTick ?? 0);
         t = Math.Max(t, MaxTickOrZero(img.Contests?.Outcomes, o => o.Tick));
         t = Math.Max(t, CivicImageTick(img.Civic));
+        t = Math.Max(t, UpbringingImageTick(img.Upbringing));
         return t;
     }
 
@@ -989,6 +1011,7 @@ public sealed partial class EngineSession : IDisposable
         t = Math.Max(t, memory?.LastEventTick ?? 0L);
         t = Math.Max(t, LifecycleTick);
         t = Math.Max(t, households?.LastTick ?? 0L);
+        t = Math.Max(t, upbringing?.Tick ?? UpbringingImageTick(image.Upbringing));
         t = Math.Max(t, workday?.Tick ?? image.Workday?.View.Tick ?? 0);
         t = Math.Max(t, chronicle?.LastTick ?? 0L);
         t = Math.Max(t, contests?.LastTick ?? 0L);
@@ -1639,6 +1662,7 @@ public sealed partial class EngineSession : IDisposable
     private int SocialEventCount => social?.Count ?? image.Social?.Events.Length ?? 0;
     private long LifecycleTick => lifecycle?.LastTick ?? image.Lifecycle?.Events.LastOrDefault()?.Tick ?? 0;
     private int LifecycleEventCount => lifecycle?.EventCount ?? image.Lifecycle?.Events.Length ?? 0;
+    private long UpbringingTick => upbringing?.Tick ?? UpbringingImageTick(image.Upbringing);
 
     private int? ActiveDepSeq(string actorId)
     {
@@ -1919,11 +1943,12 @@ public sealed partial class EngineSession : IDisposable
         Commerce? comm,
         Workday? work,
         Behavior? beh,
-        Institution? inst)
+        Institution? inst,
+        NetworkImage? networkImage = null)
     {
         var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
         var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
-        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, snapshot.Network));
+        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, networkImage ?? snapshot.Network));
         var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
         if (snapshot.Workday != null && effEcon == null)
             throw new InvalidDataException("Missing economy state for stored workday history.");
@@ -2041,11 +2066,12 @@ public sealed partial class EngineSession : IDisposable
         Commerce? comm,
         ChronicleBook? chron,
         Behavior? beh,
-        Institution? inst)
+        Institution? inst,
+        NetworkImage? networkImage = null)
     {
         var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
         var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
-        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, snapshot.Network));
+        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, networkImage ?? snapshot.Network));
         var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
         var effChron = chron ?? (snapshot.Chronicle == null ? null : ChronicleBook.Restore(snapshot.Chronicle));
         var effBeh = beh ?? (snapshot.Behavior == null ? null : Behavior.Restore(snapshot.World, snapshot.Behavior, ids));
@@ -3388,6 +3414,10 @@ public sealed partial class EngineSession : IDisposable
                 throw new ArgumentException("Action predates an existing settlement network action.");
             if (NetworkInTransit(request.MasterId) || NetworkInTransit(request.ApprenticeId))
                 throw new ArgumentException("In-transit participant cannot start a local apprenticeship.");
+            if (!Departed(request.MasterId) && !CanWorkLifecycle(request.MasterId))
+                throw new ArgumentException("Master lacks work eligibility in current lifecycle stage.");
+            if (request.StipendPerShift > 0 && !Departed(request.ApprenticeId) && !CanWorkLifecycle(request.ApprenticeId))
+                throw new ArgumentException("Actor lacking work eligibility cannot receive apprenticeship wages.");
         }
         bool applied = book.StartApprenticeship(
             request,
@@ -3415,6 +3445,14 @@ public sealed partial class EngineSession : IDisposable
             CheckSharedClock(request.Tick);
             if (request.Tick < NetworkTick)
                 throw new ArgumentException("Action predates an existing settlement network action.");
+            if (book.TryGetApprenticeshipParties(request.ContractId, out var mId, out var aId))
+            {
+                if (!Departed(mId) && !CanWorkLifecycle(mId))
+                    throw new ArgumentException("Master lacks work eligibility in current lifecycle stage.");
+                var contract = book.ApprenticeshipStatus(new(ContractId: request.ContractId)).Contracts.FirstOrDefault();
+                if (contract is { StipendPerShift: > 0 } && !Departed(aId) && !CanWorkLifecycle(aId))
+                    throw new ArgumentException("Actor lacking work eligibility cannot receive apprenticeship wages.");
+            }
         }
         bool applied = book.CompleteShift(
             request,
@@ -3442,6 +3480,9 @@ public sealed partial class EngineSession : IDisposable
             CheckSharedClock(request.Tick);
             if (request.Tick < NetworkTick)
                 throw new ArgumentException("Action predates an existing settlement network action.");
+            if (request.Kind == "reassign" && request.NewMasterId != null &&
+                !Departed(request.NewMasterId) && !CanWorkLifecycle(request.NewMasterId))
+                throw new ArgumentException("Master lacks work eligibility in current lifecycle stage.");
             if ((request.NewMasterId != null && NetworkInTransit(request.NewMasterId)) ||
                 (request.ToolRecipientId != null && NetworkInTransit(request.ToolRecipientId)) ||
                 (book.TryGetApprenticeshipParties(request.ContractId, out var mId, out var aId) &&
@@ -3504,6 +3545,8 @@ public sealed partial class EngineSession : IDisposable
                 throw new ArgumentException("Action predates an existing settlement network action.");
             if (NetworkInTransit(request.ActorId) || NetworkInTransit(request.AssignedBy))
                 throw new ArgumentException("In-transit participant cannot assign or accept local crew project work.");
+            if (!Departed(request.ActorId) && !CanWorkLifecycle(request.ActorId))
+                throw new ArgumentException("Actor lacks work eligibility in current lifecycle stage.");
         }
         bool applied = book.AssignCrewMember(
             request,
@@ -3555,6 +3598,8 @@ public sealed partial class EngineSession : IDisposable
             CheckSharedClock(request.Tick);
             if (request.Tick < NetworkTick)
                 throw new ArgumentException("Action predates an existing settlement network action.");
+            if (!Departed(request.ActorId) && !CanWorkLifecycle(request.ActorId))
+                throw new ArgumentException("Actor lacks work eligibility in current lifecycle stage.");
         }
         bool applied = book.CompleteCrewStage(
             request,

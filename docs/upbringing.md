@@ -1,0 +1,28 @@
+# Opt-in Upbringing, Childhood Learning & Generational Continuity
+
+With `upbringingVersion: 1` (`capabilities.upbringing == 1` on `identity`), any host can let household adults form and express a wish for children, hold remembered parenthood discussions, grow dependents on host-configured calendars, offer unpaid childhood intents that carry into adult skills, detect uncovered care gaps when guardians are lost, and rank adult work choices without hardcoding species, beds, calendars, or host vocabulary in Society Sim.
+
+Worlds that never call `upbringing` operations emit no `upbringing` checkpoint section and preserve identical save outputs.
+
+## Host-Configured Calendar & Rules (`configureUpbringing`)
+
+- **Host-set timing:** `gestationTicks`, `refusalCooldownTicks`, `lossMemoryTicks`, and an ordered `stages` array (`2..16` stages, first `startAfterTicks: 0`, strictly ascending ticks, ending with `adultStage` where `needsCare: false`, `canWork: true`, and `allowedIntentKinds: []`). Every earlier stage must have `canWork: false`.
+- **Caps:** `256` policy updates, `8,192` kinship links (`4` recorded parents per child), `4,096` wish-context events (`16` modifiers per context), `16,384` childhood practice entries, and `64` candidates per intent or work-choice query.
+
+## Pre-Decision Child Wish & Partner Conversation (`reportChildWishContext`, `childWishStatus`, `proposeParenthood`)
+
+- **`childWishStatus`:** Combines a deterministic seed disposition (or optional `baseWishOverride`) with bounded host integers (`roomReserve`, `foodReserve`, `warmthScore`, `unmetNeedPressure` plus `behavior` need deficits when enabled), recent child or housemate deaths inside `lossMemoryTicks` (replaying historical household co-membership prior to pre-death `leave`/`dissolve`), `affect` grief/stress when enabled, `social` partner trust/affinity/breaches/rivalries when enabled, and active `modifiers`. Returns `none | later | now`, numeric `score` (`0..1000`), and sorted `UpbringingReason` entries before any decision.
+- **`proposeParenthood`:** Evaluates both partners independently. Both must share an active household, hold `adultStage` (`canWork: true`, `needsCare: false`), not be close relatives (`parent_child`, full/half `sibling`, `grandparent_grandchild`, `aunt_uncle`, `close_kin`), have no active expectancy, clear any prior pair `refusalCooldownTicks` wait, and both satisfy reserves (`roomReserve >= minRoomReserve`, `foodReserve >= minFoodReserve`), `unmetNeedPressure < maxUnmetNeedForParenthood`, relationship gates (when `social` enabled), and `score >= agreementThreshold`.
+- Either partner waiting records `wait` and remembers `retryAfterTick = tick + refusalCooldownTicks` (`cooldown` refuses re-asking until that tick). Bilateral `"yes"` creates one expectancy due at `agreedTick + gestationTicks`. Proposals, expectancies, and refusals record the governing `policyEventId` at the time of decision.
+
+## Birth, Host-Timed Stages & Care Gaps (`advanceUpbringing`, `confirmUpbringingBirth`, `confirmUpbringingAdulthood`)
+
+- **`advanceUpbringing`:** Moves `pending` expectancies to `due` at their exact `dueTick` (even across large time jumps), cancels expectancies whose `carrierParentId` or both parents became inactive, surfaces `StageDueNotice`s from each child's `birthAnchorTick` (`dueTick`, or `lifecycle` birth tick for children born via `recordLifecycle`), and reports `reassign_recommended` (ordered by surviving co-parent, same-household adults, and affinity) or `uncovered` care gaps for any dependent missing a guardian. Identical event replays return `applied: false`.
+- **`confirmUpbringingBirth`:** Atomically records one `lifecycle` `"birth"` event (`canWork: false`) and parent-child kinship links. Identical request replays return `applied: false`, while conflicting re-confirmation of a `confirmed` or `cancelled` expectancy is rejected, preventing duplicate births across save/reopen or time jumps.
+- **`confirmUpbringingAdulthood`:** Rejects early confirmation before `birthAnchorTick + adultStage.startAfterTicks`, transitions `lifecycle` to `adultStage` (`needsCare: false`, `canWork: true`), and when `applyToSkills: true` and `skills` is enabled, seeds `setStartingSkill` for practiced domains (`min(maxCarriedSkillLevel, points * practiceCarryBps / 10000)`). Identical request replays return `applied: false`.
+
+## Childhood Intents, Work Refusal & Adult Work Choice (`offerChildhoodIntents`, `recordChildhoodPractice`, `chooseAdultWork`, `upbringingStatus`)
+
+- Actors with `canWork: false` can only receive or practice unpaid `play`, `watch`, or `learn` intents allowed by their current stage; non-zero `wage` or other activity kinds are refused, and work contracts (`openOrder`, `transferOrder`, `claimShortageOrder`, `setupWorkday`, paid `startApprenticeship`, `completeApprenticeshipShift`, `manageApprenticeship` `reassign`, `assignCrewMember`, `completeCrewStage`, `govern` including `instruct`, and trade/facility production work) reject `canWork: false` actors.
+- **`chooseAdultWork`:** Once `canWork: true` at `adultStage`, ranks up to `64` candidate trades by configured weights `(learnedWeightBps, likingWeightBps, settlementLackWeightBps)` using childhood practice, `skills` mastery, `behavior` inclinations when enabled, seed affinity, and `settlementDeficit`. Declines cleanly when `minSkillLevel` is unmet or the best score falls below `declineThreshold`.
+- **`upbringingStatus` & Fixture:** Returns point-in-time or filtered state (`actorId`, `householdId`, `asOfTick`). See [the live CLI transcript fixture](fixtures/upbringing-v1.json), [actor identity](actor-identity.md), and [skills & crews](skills-crews.md).

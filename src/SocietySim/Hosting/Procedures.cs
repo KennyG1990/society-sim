@@ -413,6 +413,7 @@ internal sealed partial class Behavior
         var m=minds[actor];
         Require(m.RetiredAt==null && m.Step==null && HostExecutes(m) && m.BusyAt!=tick &&
             !carrying.ContainsKey(actor) && NetworkTransit?.Invoke(actor) != true,"Needs an idle host actor with no existing custody.");
+        Require(ActorCanWork?.Invoke(actor) != false, "Actor lacks work eligibility in current lifecycle stage.");
         return m;
     }
 

@@ -104,6 +104,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? AdjudicationVersion { get; init; }
     public int? LifecycleVersion { get; init; }
     public int? HouseholdVersion { get; init; }
+    public int? UpbringingVersion { get; init; }
     public int? UtilityVersion { get; init; }
     public int? FacilityVersion { get; init; }
     public int? MarketZoneVersion { get; init; }
@@ -170,7 +171,12 @@ public static class ModuleCatalog
 
     public static ModuleSpec[] Describe() =>
     [
-        new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus"]) { IdentityVersion = 1, DisplayNameVersion = 1, LifecycleVersion = 1, HouseholdVersion = 1 },
+        new("identity", ["actorIds"], ["actorIdentity"], [
+            "bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus",
+            "configureUpbringing", "setKinship", "reportChildWishContext", "childWishStatus",
+            "proposeParenthood", "confirmUpbringingBirth", "offerChildhoodIntents", "recordChildhoodPractice",
+            "confirmUpbringingAdulthood", "chooseAdultWork", "advanceUpbringing", "upbringingStatus"
+        ]) { IdentityVersion = 1, DisplayNameVersion = 1, LifecycleVersion = 1, HouseholdVersion = 1, UpbringingVersion = 1 },
         new("chronicle", [], ["causalChronicle"],
             ["recordChronicle", "explainChronicle", "chronicleStatus", "recordCommunityFact",
              "communityHistory", "communityFamilies", "communityCensus", "communityMemorials", "communityVisitSummary"])
