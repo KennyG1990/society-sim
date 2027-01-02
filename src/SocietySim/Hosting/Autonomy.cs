@@ -384,7 +384,7 @@ internal sealed partial class Behavior
     // What a host reads is its own. The engine shares these lists between a site and everybody who has seen it.
     private static Sighting CopySighting(Sighting s) => s with
     {
-        Hidden = null, Exits = [.. s.Exits], Targets = [.. s.Targets], Costs = s.Costs?.ToArray(), Closed = s.Closed?.ToArray(), Removed = s.Removed?.ToArray(),
+        Hidden = null, Exits = [.. s.Exits], Targets = [.. s.Targets], Costs = s.Costs?.ToArray(), Closed = s.Closed?.ToArray(), Removed = s.Removed?.ToArray(), Missing = s.Missing?.ToArray(),
         Tags = s.Tags?.ToArray(), Attributes = s.Attributes == null ? null : new(s.Attributes, StringComparer.Ordinal), Relations = s.Relations?.ToArray()
     };
 
@@ -405,6 +405,7 @@ internal sealed partial class Behavior
                 Sightings = actor.Sightings.Select(CopySighting).ToArray(),
                 Techniques = [.. actor.Techniques], Experience = [.. actor.Experience], Stays = actor.Stays?.ToArray(), Storm = actor.Storm is { } storm ? storm with { Wind = [.. storm.Wind] } : null,
                 Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(),
+                Comebacks=actor.Comebacks?.ToArray(),
                 Findings=actor.Findings?.Select(f => f with { Effects=[.. f.Effects], AtLeast=f.AtLeast?.ToArray(), Like=f.Like?.ToArray() }).ToArray(),
                 Lookout=actor.Lookout is {} looks ? looks with { Needs=[.. looks.Needs], Places=[.. looks.Places] } : null,
                 Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,

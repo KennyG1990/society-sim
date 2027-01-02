@@ -1240,7 +1240,8 @@ internal sealed partial class Behavior
 
     private AssetReturnOffer? FindAssetReturn(Mind m, AssetRecord asset, ActorIdentities ids, Dictionary<string, Sighting> known,
         List<Route> routes, out string recommendation, out string? blocker, out string? recovery,
-        bool hazardActive = false, long hereHazardScore = 0)
+        bool hazardActive = false, long hereHazardScore = 0,
+        List<(Route Way, long Score, string SiteId, long DueTick, string AssetId)>? stormBlocked = null)
     {
         var loan = asset.ActiveLoan!;
         string who = m.Profile.ActorId;
@@ -1271,6 +1272,7 @@ internal sealed partial class Behavior
 
         long score = loan.Importance * 100L;
         string? firstBlocker = null;
+        List<(Route Way, long Score, string SiteId, long DueTick, string AssetId)>? localBlocked = stormBlocked != null ? [] : null;
         var candidates = new List<(AssetReturnSite Site, int Dist, Route? Route)>();
         foreach (var rs in loan.ReturnSites)
         {
@@ -1296,7 +1298,6 @@ internal sealed partial class Behavior
             if (route == null)
             {
                 firstBlocker ??= "hazard";
-                continue;
             }
             if (!reports.TryGetValue((who, siteId), out var rep) || rep.Source != loan.Source || tick - rep.Tick >= World.Retention)
             {
@@ -1338,12 +1339,22 @@ internal sealed partial class Behavior
                 firstBlocker ??= sawRefused ? (refusalReason ?? loan.LastFailure!) : "recipientAbsent";
                 continue;
             }
+            if (route == null)
+            {
+                if (localBlocked != null)
+                    foreach (var way in Ways(cand.Route, m.Place, known, who, true))
+                        localBlocked.Add((way, score, siteId, loan.DueTick, asset.AssetId));
+                continue;
+            }
             blocker = null;
             recommendation = "return";
             recovery = null;
             return new(asset.AssetId, asset, route, siteId, chosenRec, rep,
                 score, route.Distance == 0);
         }
+
+        if (localBlocked != null)
+            stormBlocked!.AddRange(localBlocked);
 
         blocker = firstBlocker ?? (candidates.Count == 0 ? "siteRetired" : "route");
         if (blocker is "route" or "access" or "siteBlocked" or "recipientAbsent" or "blocked" or "unavailable" or "hazard")
@@ -1379,7 +1390,7 @@ internal sealed partial class Behavior
 
     private (AssetReturnOffer? Offer, string? BlockerReason, string Recommendation, string? BlockerAssetId) PlanDueAssetReturn(
         Mind m, ActorIdentities ids, Dictionary<string, Sighting> known, List<Route> routes,
-        bool hazardActive = false, long hereHazardScore = 0)
+        bool hazardActive = false, long hereHazardScore = 0, List<(Route Way, long Score, string SiteId)>? stormBlocked = null)
     {
         string who = m.Profile.ActorId;
         if (!borrowedByHolder.TryGetValue(who, out var set) || set.Count == 0)
@@ -1388,6 +1399,7 @@ internal sealed partial class Behavior
         string? blockerReason = null;
         string bestRec = "hold";
         string? blockerAssetId = null;
+        List<(Route Way, long Score, string SiteId, long DueTick, string AssetId)>? localBlocked = stormBlocked != null ? [] : null;
 
         foreach (var assetId in set.Order(StringComparer.Ordinal).ToArray())
         {
@@ -1402,7 +1414,7 @@ internal sealed partial class Behavior
                     assets[assetId] = a;
                 }
             }
-            var offer = FindAssetReturn(m, a, ids, known, routes, out string rec, out string? blocker, out _, hazardActive, hereHazardScore);
+            var offer = FindAssetReturn(m, a, ids, known, routes, out string rec, out string? blocker, out _, hazardActive, hereHazardScore, localBlocked);
             if (offer != null)
             {
                 if (best == null || offer.Score > best.Score ||
@@ -1421,6 +1433,14 @@ internal sealed partial class Behavior
                 blockerAssetId = assetId;
             }
         }
+        if (localBlocked != null)
+            foreach (var blk in localBlocked)
+                if (best == null || blk.Score > best.Score ||
+                    (blk.Score == best.Score &&
+                     (blk.DueTick < best.Asset.ActiveLoan!.DueTick ||
+                      (blk.DueTick == best.Asset.ActiveLoan.DueTick &&
+                       StringComparer.Ordinal.Compare(blk.AssetId, best.AssetId) < 0))))
+                    stormBlocked!.Add((blk.Way, blk.Score, blk.SiteId));
         return best != null
             ? (best, null, "return", best.AssetId)
             : (null, blockerReason, bestRec, blockerAssetId);

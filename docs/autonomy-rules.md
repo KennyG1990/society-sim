@@ -20,7 +20,7 @@ Active hazard score scales monotonically as `severity × 200`. Whatever an actor
 
 When an actor has to be somewhere later, they only do something else first if there's still a way to be on time. It may be more dangerous than the way they would take from where they are now, but only if what they do first is worth that. They don't look for shelter that would make them late for something worth more than the danger.
 
-**A storm that comes in gusts:** a `"global"` hazard that gets stronger and weaker again could drive people back under their roof each time they set off. From the first time that happens they remember how the wind changes, also if they only go back under a roof to wait for an order that they can't go on with. After that they set off from under a roof only when it's likely to stay calm for long enough:
+**A storm that comes in gusts:** a `"global"` hazard that gets stronger and weaker again could drive people back under their roof each time they set off. From the first time that happens they remember how the wind changes, also if they turn back under a roof on the way because of a gust, or go back under a roof to wait for an order that they can't go on with. After that they set off from under a roof only when it's likely to stay calm for long enough:
 
 - **What's a gust depends on what they're going for.** It's anything that would be too strong for them to go out in. Whatever is weaker counts as calm.
 - **They go by the last calms.** The more often one of them was longer than what's gone by of this one plus the way, the sooner they go. If only every third one was, what they're going for has to be worth three times the danger right now. If it isn't, they still try it at first (see the next point). If there have already been calms as long as the last one, only what came after those counts, unless this one has already lasted longer than all of that. So they learn that a long calm comes after a short one, for example. And if the calms that they remember have repeated themselves for two whole rounds, like short, short, long and again short, short, long, they go by the one whose turn it is, until it has lasted longer than that.
@@ -61,9 +61,9 @@ A promise whose time has come always ends their free time, even if they can't ke
 
 **Leaving early:** something more urgent ends the visit, and its cooldown starts. An order or shortage does so even while its work can't start yet, and the actor then waits. The host gets one `discretionaryPreempted` delta. Its `referenceId` gives the reason, such as `need`, `hazard`, `order` or `shortage`, and `lastPreemptReason` keeps it. Saves written before [#390](https://github.com/KennyG1990/society-sim/issues/390) could hold a visit, or the way to one, next to a walk to shelter or a started job. The save is checked first. Then such a visit is ended, without a delta.
 
-Each individual reads the exits and available quantities at its own location. A breadth-first search of remembered exits finds paths and unseen frontiers. Every crossing takes one tick. Recheck passage access on arrival. A failed crossing is excluded from the immediate retry. A sighting records the observed quantity and tick. Reconsider remote information on the next visit, or drop it on the next observation after `retention` ticks (default 100, maximum 1,000,000). Administrative stock queries reveal more than an actor knows.
+Each individual reads the exits and available quantities at its own location. A breadth-first search of remembered exits finds paths and unseen frontiers. Every crossing takes one tick. Recheck passage access on arrival. A failed crossing is excluded from the immediate retry. A sighting records the observed quantity and tick. Reconsider remote information on the next visit, or drop it on the next observation after `retention` ticks (default 100, maximum 1,000,000). Until then they [wonder](#is-it-still-gone) whether what was missing is there again. Administrative stock queries reveal more than an actor knows.
 
-**Looking around:** whoever looks for something they need goes to a place that they've never seen or have forgotten. As long as they look for it, they still know when they were where, even after `retention` ticks:
+**Looking around:** whoever looks for something they need goes to a place that they've never seen or have forgotten, or where they think that what was missing could be [there again](#is-it-still-gone). As long as they look for it, they still know when they were where, even after `retention` ticks:
 - First they go where they haven't been since they started looking. Near places come first, and danger counts like a longer way. Of those that are [about as near](judgment.md), everybody begins with another one.
 - Then they take the place with the most time since they were there for each tick of the way. For example, 100 ticks ago and 10 ticks away is as good as 20 ticks ago and 2 ticks away.
 - If they turn back before they get there, that's as if they had been there. That happens if something else is more important or the game stops them. From nearer they try again sooner.
@@ -84,6 +84,26 @@ The search is over once they've found enough themselves that they no longer want
 So on a map that's too large to remember, everywhere they can get to has its turn as long as they're looking, if it's worth the way. Three things can keep them from a place for good: something more important that calls them away each time before they get there, more than 256 nearer places, and a danger there or on the way that they'd rather avoid than find what they're looking for. And they aren't looking if they know of something that helps right now, even if it's only a little, or if they've had enough for `retention` ticks. Whoever stops looking again and again for one of these reasons can miss what's far away.
 
 `autonomyStatus.actor.lookout` shows what they're looking for and when they were where, the oldest first. It's in the save as well, up to about 7 KiB for each person, but only while somebody is looking for something. An engine without it can't open such a save.
+
+## Is it still gone?
+
+What somebody remembers is how it was when they looked. The bush was empty, the gate was closed. It needn't be so any more, and people know that:
+
+- **At first they can only wonder.** If they need what was missing, they look again, but not before the time that the way there and back takes. If it's still gone, they wait longer each time: half as long as it's been gone by then. So they go back less and less often to what never comes back. They'd rather look where they've never been, though: a place where they'd only look again counts as if it was ten times as far.
+- **Then they know from experience.** If something is there again, they remember how long after they'd first seen it gone that was. The shortest time counts. It can have been gone for longer, because they weren't there when it went. From then on they expect the same of everything of that kind: once that time has passed, they count on it as if they had seen it, and before that they don't go there to have a look. If it isn't there when they come, they only count on it again after half as much time as it's been gone. So one quick time in the past doesn't bring them back for good.
+- **What counts is what they could do with it themselves.** One berry is as good as none if a meal takes two. It doesn't help that somebody else could use it, with a tag or a right that they don't have, or that it would do for their free time.
+- **They look for the sake of a need.** For a promise or an order they go by what they've seen and what they count on, and don't go to have a look.
+- **Closed ways are the same.** It doesn't matter whether the passage was closed, the [map](habitat.md) had changed or a [border](regions.md) kept them out. They only look at a closed way again if they don't know another one to the place behind it. All closed ways count as one kind.
+
+Nobody has to switch this on, and it doesn't matter why something comes back: because it grows again, because the game brings more, or because the others have left some. They find out by looking, not from your game. They don't tell each other about it yet.
+
+`autonomyStatus.actor` shows it. Under `sightings`, `missing` says what was already gone when they looked before, and `since` when. `comebacks` says what they've seen come back:
+
+```json
+"comebacks":[{"within":91,"units":1,"at":1105,"resourceId":"berry"}]
+```
+
+`within` is the shortest time in which they've seen it come back, `units` how much was there then, and `at` when they noticed it last. Without a `resourceId` it's about closed ways. They keep the last 64 kinds in mind. Both are in the save as well, and an engine without them can't open it. Older saves open as before.
 
 ## Going along
 

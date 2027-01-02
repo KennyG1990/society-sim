@@ -79,7 +79,10 @@ internal sealed partial class Behavior
         foreach (var level in actor.Levels)
         {
             int capacity = needs[level.NeedId].Capacity;
-            if (Level(level, tick) * 100L >= capacity * (long)Bothers(mind.Profile, level.NeedId) && lacks?.Contains(level.NeedId) != true) continue;
+            int now = Level(level, tick);
+            if (now * 100L >= capacity * (long)Bothers(mind.Profile, level.NeedId) &&
+                now >= WatchBelow(mind, level.NeedId, tick) &&
+                lacks?.Contains(level.NeedId) != true) continue;
             long sum = 0;
             foreach (string? like in likes)
             {

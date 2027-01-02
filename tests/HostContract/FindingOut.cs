@@ -8,7 +8,7 @@ internal static class FindingOutContract
 {
     internal static void Check(string directory)
     {
-        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, TiredAndHungry, NothingToNotice, FullOfItDoesntCount, ABrownBedAndABrownThorn, TheLesserEvil, WhatTheyKnowItCosts, StrongEnoughOnArrival, WhatItTakesToEat, WhatItTakesToRest, TheBetterHope, ThereIsNothingElse, AnyMeadow, OnlyForWhatBothers, FireWhileTheyreWeak, AShareBeforeAPromise, WhatTheyPromise, WhatTheyreOffered, WhatAnOrderTakes, RedWasGood, OnlyACopy, TooWeakAndInterrupted, LikingWhatALookPromises, DoesNothing, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
+        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, TriesAndRemembers, NeverGivesUp, GoesByLooks, Likings, GoesByKind, LikingWhatTheyKnow, TooWeakForIt, NearlyFull, PartOfIt, TheRestOfIt, TiredAndHungry, NothingToNotice, FullOfItDoesntCount, ABrownBedAndABrownThorn, TheLesserEvil, WhatTheyKnowItCosts, StrongEnoughOnArrival, WhatItTakesToEat, WhatItTakesToRest, TheBetterHope, ThereIsNothingElse, AnyMeadow, OnlyForWhatBothers, WatchedDeficitMakesHope, FireWhileTheyreWeak, AShareBeforeAPromise, WhatTheyPromise, WhatTheyreOffered, WhatAnOrderTakes, RedWasGood, OnlyACopy, TooWeakAndInterrupted, LikingWhatALookPromises, DoesNothing, TooTiredToDance, NothingHelps, ThirtyAlike, NobodyTells, InFreeTime, NewVersion, Forgets, WrongCalls,
             () => SameLife(directory), () => WithoutIt(directory), () => BrokenSaves(directory));
         Console.WriteLine("PASS: #770 whoever learns finds out what things do for them");
     }
@@ -687,6 +687,26 @@ internal static class FindingOutContract
             }
             string save = SaveEdits.Read(slot).ToJsonString(); foreach (string word in new[] { "learns", "findings", "looks\":[" }) Require(!save.Contains(word, StringComparison.Ordinal), $"The save says {word}.");
             Require((before ??= save) == save, "False is the same as left out.");
+        }
+    }
+
+    // A watched help deficit above the ordinary threshold still gives a learner hope to try an untried local remedy.
+    private static void WatchedDeficitMakesHope()
+    {
+        foreach (bool watched in new[] { false, true })
+        {
+            using var game = EngineSession.Connect(World());
+            game.DefineNeed(new("food", 100, 0));
+            game.DefineNeed(new("strength", 100, 0));
+            game.DefineResource(new("nectar", 1_000));
+            game.DefineAction(new("nectar", 1, "nectar", 1, 1, [Food(30)]));
+            game.SupplyTarget(new("flower", "nectar", 100, 1));
+            game.SetupAutonomy(new([new("here", [], ["flower"])], Retention: 5_000));
+            Join(game, "wing", food: 60, threshold: 40, learns: true);
+            if (watched) game.SetHelpPolicy(new("wing", 1, 0, 50, "food", 80, 1, "aid", []));
+            string[] did = Did(Play(game, 10));
+            Require(watched ? did.Contains("nectar") : did.Length == 0,
+                $"Watched={watched}: expected {(watched ? "nectar trial" : "no trial")}, got [{string.Join(", ", did)}].");
         }
     }
 

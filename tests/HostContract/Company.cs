@@ -657,22 +657,26 @@ internal static class CompanyContract
     // Tess has found out how to work the clay, and Pia is there with nothing to do. She learns it from Tess once, and that's how she remembers it, also if Tess leaves in the same tick.
     private static void WhatTheyLearn(string directory)
     {
-        foreach (bool there in new[] { false, true }) foreach (bool leaves in new[] { false, true }) foreach (int? along in new int?[] { null, 100 }) foreach (var (tess, pia) in new[] { ("tess", "pia"), ("pia", "tess") })
+        foreach (var (there, leaves) in new[] { (false, false), (true, false), (true, true) }) foreach (int? along in new int?[] { null, 100 }) foreach (var (tess, pia) in new[] { ("tess", "pia"), ("pia", "tess") })
         {
             using var game = EngineSession.Connect(new(1, "pit", ["actorIds", "opportunities", "actionOutcomes", "witnesses"], ["identity", "behavior", "social", "memory"]) { Judgment = "exact" }, Path.Combine(directory, $"learn-{there}-{leaves}-{along}-{tess}.sim"));
             game.DefineNeed(new("use", 100, 0)); game.DefineResource(new("clay", 100_000)); game.DefineResource(new("toy", 100_000)); game.DefineAction(new("dig", 1, "clay", 1, 1, [new("use", 1)])); game.DefineAction(new("play", 1, "toy", 1, 1, [new("use", 1)]));
             game.SupplyTarget(new("pit", "clay", 90_000, 1)); game.SupplyTarget(new("toy", "toy", 90_000, 1));
             game.SetupAutonomy(new([new("home", ["yard"], []), new("yard", ["home"], ["pit", "toy"])], [new TrialLaw("clay", 37, 1)], Retention: 5_000)); game.ReviseHabitat(new(1, "connect", "home", "yard", 30)); game.ReviseHabitat(new(2, "connect", "yard", "home", 30));
             void Person(string who, string place, int importance, DiscretionaryPolicy? free) { game.BindActor(new(who, who, "person", Capabilities: ["witness"])); game.AddNeed(new(who, "use", 100)); game.EnrollActor(new(who, place, Importance: importance) { Discretionary = free }); }
-            Person(tess, "yard", 0, null); Person("zz", "home", 0, Town.Free(along: along));
+            Person(tess, leaves ? "home" : "yard", 0, null); Person("zz", "home", 0, Town.Free(along: along));
             long now = 0, batch = 0; void To(long until) { while (now < until) { now++; while (!game.AdvanceAutonomy(new(now, 512, ++batch)).CaughtUp) { } } }
-            game.SetCommitment(new(tess, "dig", "guild", 1, "dig", 1, 40, 50, "pit")); To(40); Require(game.ReadAutonomy(new(tess)).Actor!.Techniques.Single().Setting == 37, "Setup: she finds it out.");
+            game.SetCommitment(new(tess, "dig", "guild", 1, "dig", 1, 40, 50, "pit"));
+            // If she leaves, that's as soon as she's done, in the same tick. Before she sets off, Pia comes in.
+            if (leaves) while (game.ReadAutonomy(new(tess)).Actor is not { Step: null, Techniques: [{ Setting: 37 }] }) if (game.AdvanceAutonomy(new(now + 1, 1, ++batch)).CaughtUp) now++;
+            if (!leaves) To(40); Require(game.ReadAutonomy(new(tess)).Actor!.Techniques.Single().Setting == 37, "Setup: she finds it out.");
             // If she's in the yard from the start, she has nothing to do right away, and that's when she sees Tess for the first time.
             Person(pia, there ? "yard" : "home", 50, Town.Free()); if (!there) game.SetCommitment(new(pia, "come", "guild", 1, "play", 41, 90, 50, "toy"));
             // Pia comes to the yard in tick 71 and is done in tick 72. That's when she has nothing to do.
-            if (leaves) game.SetCommitment(new(tess, "stay", "guild", 1, "play", 1, 71, 40, "toy")); To(200);
+            long done = now; if (leaves) { To(now + 2); Require(game.ReadAutonomy(new(tess)).Actor is { Step: { Destination: "home" } step } && step.DueTick == done + 31, $"Setup: she goes home right away. {done} {Text(game.ReadAutonomy(new(tess)).Actor!.Step)}"); }
+            To(200);
             var mind = game.ReadAutonomy(new(pia)).Actor!; var lessons = game.Recall(pia, 256).Where(r => r.Kind == "lesson").ToArray();
-            Require(lessons.Length == 1 && mind.Techniques.SingleOrDefault() is { Setting: 37 } known && known.Teacher == tess && known.LearnedAt == lessons[0].Tick, $"Pia there {there}, Tess leaves {leaves}, company {along}, {pia} remembers {lessons.Length} lessons and knows {Text(mind.Techniques)}. {Text(lessons)}");
+            Require(lessons.Length == 1 && mind.Techniques.SingleOrDefault() is { Setting: 37 } known && known.Teacher == tess && known.LearnedAt == lessons[0].Tick && (!leaves || known.LearnedAt == done + 1), $"Pia there {there}, Tess leaves {leaves}, company {along}, {pia} remembers {lessons.Length} lessons and knows {Text(mind.Techniques)}. {Text(lessons)}");
         }
     }
 

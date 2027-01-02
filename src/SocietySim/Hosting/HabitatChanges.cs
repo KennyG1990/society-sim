@@ -301,7 +301,7 @@ internal sealed partial class Behavior
                 int cost=Travel(map,next);
                 long rank=here.Preference+Rank(book,here.Place,next,cost), danger=dangerous ? DangerAt(next,known) : 0;
                 if (careful) rank+=100L*danger;
-                order.Enqueue(new(next,here.Distance==0?next:here.First,here.Distance+cost,rank,danger=Math.Max(here.Danger,danger)) { Open=here.Open || dangerous && OutInIt(next,known) },(rank,danger,++sequence));
+                order.Enqueue(new(next,here.Distance==0?next:here.First,here.Distance+cost,rank,danger=Math.Max(here.Danger,danger)) { Open=here.Open || dangerous && OutInIt(next,known), SiteDanger=dangerous ? Math.Max(here.SiteDanger,SiteDangerAt(next)) : 0 },(rank,danger,++sequence));
             }
         }
         return result;

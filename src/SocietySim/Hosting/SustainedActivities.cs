@@ -604,7 +604,7 @@ internal sealed partial class Behavior
                 !LeavesTimeFor(p, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
             // Getting up isn't the same as beginning it. Once they're awake, they see whether they begin it or do something else first.
             bool Keeps(Appointment a) => !Sleeps(a) && ahead().All(b =>
-                b.Rule.GoalId == d.GoalId || !ComesFirst(b, a, promised, known) ||
+                b.Remembered || b.Rule.GoalId == d.GoalId || !ComesFirst(b, a, promised, known) ||
                 LeavesTimeFor(b, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
 
             if (ReadLead(m, row, identity, actor, known, routes, out _, out _,
@@ -1426,7 +1426,7 @@ internal sealed partial class Behavior
 
             // Whether a share for the group comes first is only clear once it's time to leave, so it never keeps them from looking.
             bool Keeps(Appointment a) => Later().All(b =>
-                b.Rule.ProjectId != null || b.Rule.GoalId == d.GoalId || b.Value <= a.Value ||
+                b.Remembered || b.Rule.ProjectId != null || b.Rule.GoalId == d.GoalId || b.Value <= a.Value ||
                 LeavesTimeFor(b, a.Route.Place, Math.Max(a.Start, tick + a.Route.Distance), known, a.Value, actions[a.Rule.ActionId].Duration));
 
             if (ReadLead(m, row, identity, actor, known, routes, out _, out _,
@@ -1618,7 +1618,8 @@ internal sealed partial class Behavior
         List<Route> routes,
         bool hazardActive,
         long hereHazardScore,
-        HashSet<string>? requiredNeeds = null)
+        HashSet<string>? requiredNeeds = null,
+        List<SustainedCandidate>? stormBlocked = null)
     {
         if (latestSustainedVersion.Count == 0) yield break;
         foreach (var r in OrderedLatestSustainedRules())
@@ -1632,12 +1633,15 @@ internal sealed partial class Behavior
             if (liked.Distance > 0 && society?.Avoid(mind.Profile.ActorId, r.SiteId, tick) == true) continue;
             if (!r.EffectsPerInterval.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
             if (IsSustainedRecovered(r, actor, tick)) continue;
-            if (Ways(liked, mind.Place, known, mind.Profile.ActorId, hazardActive).Select(way => By(r, way)).FirstOrDefault(c => c != null) is { } candidate)
+            List<SustainedCandidate>? ruleBlocked = stormBlocked == null ? null : [];
+            if (Ways(liked, mind.Place, known, mind.Profile.ActorId, hazardActive).Select(way => By(r, way, ruleBlocked)).FirstOrDefault(c => c != null) is { } candidate)
                 yield return candidate;
+            else if (ruleBlocked is { Count: > 0 })
+                stormBlocked!.AddRange(ruleBlocked);
         }
 
         // Nothing if they can't do it, or it isn't worth it, this way.
-        SustainedCandidate? By(SustainedActivityRule r, Route route)
+        SustainedCandidate? By(SustainedActivityRule r, Route route, List<SustainedCandidate>? blocked)
         {
             long arrival = tick + route.Distance;
             if (arrival >= MaxTick) return null;
@@ -1681,9 +1685,15 @@ internal sealed partial class Behavior
                 if (bps != 10_000)
                     score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * bps / 10_000));
             }
-            if (hazardActive && (HazardBlocksSustained(mind.Profile.ActorId, r.SiteId, known) ||
-                !HazardAllows(route, score, hereHazardScore)))
-                return null;
+            if (hazardActive)
+            {
+                if (HazardBlocksSustained(mind.Profile.ActorId, r.SiteId, known)) return null;
+                if (!HazardAllows(route, score, hereHazardScore))
+                {
+                    blocked?.Add(new(r, route, score, winEnd));
+                    return null;
+                }
+            }
             return new(r, route, score, winEnd);
         }
     }
@@ -1696,10 +1706,11 @@ internal sealed partial class Behavior
         List<Route> routes,
         bool hazardActive,
         long hereHazardScore,
-        HashSet<string>? requiredNeeds = null)
+        HashSet<string>? requiredNeeds = null,
+        List<SustainedCandidate>? stormBlocked = null)
     {
         SustainedCandidate? best = null;
-        foreach (var cand in ViableSustainedCandidates(mind, actor, identity, known, routes, hazardActive, hereHazardScore, requiredNeeds))
+        foreach (var cand in ViableSustainedCandidates(mind, actor, identity, known, routes, hazardActive, hereHazardScore, requiredNeeds, stormBlocked))
         {
             if (best == null || cand.Score > best.Score || cand.Score == best.Score && cand.Route.Distance < best.Route.Distance)
                 best = cand;

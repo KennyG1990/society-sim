@@ -1,0 +1,153 @@
+{
+ "tests": [
+  "BothChoresContract",
+  "CompanyContract",
+  "GroupWorkContract"
+ ],
+ "mistakes": [
+  {
+   "name": "nobody does the smaller one first",
+   "file": "Hosting/BothPromises.cs",
+   "old": "if (goals.Length < 2 || carrying",
+   "new": "if (goals.Length < 99 || carrying"
+  },
+  {
+   "name": "an order in their hands doesn't matter",
+   "file": "Hosting/BothPromises.cs",
+   "old": "carrying.ContainsKey(id) || assets",
+   "new": "assets"
+  },
+  {
+   "name": "something borrowed doesn't matter",
+   "file": "Hosting/BothPromises.cs",
+   "old": " || assets.Values.Any(a => a.Status == \"borrowed\" && a.HolderId == id)",
+   "new": ""
+  },
+  {
+   "name": "they forget that they're tired",
+   "file": "Hosting/BothPromises.cs",
+   "old": "g.Rule.Importance >= bed && ",
+   "new": ""
+  },
+  {
+   "name": "they're always tired",
+   "file": "Hosting/BothPromises.cs",
+   "old": "Level(l, tick) * 100 < needs[l.NeedId].Capacity * Bothers(mind.Profile, l.NeedId)",
+   "new": "Level(l, tick) >= 0"
+  },
+  {
+   "name": "it needn't be worth more than what they need",
+   "file": "Hosting/BothPromises.cs",
+   "old": ".Where(x => x.What.Value > need)",
+   "new": ""
+  },
+  {
+   "name": "the smallest of several comes first",
+   "file": "Hosting/BothPromises.cs",
+   "old": "OrderByDescending(x => x.What.Value)",
+   "new": "OrderBy(x => x.What.Value)"
+  },
+  {
+   "name": "they're late for the big one",
+   "file": "Hosting/BothPromises.cs",
+   "old": "begins > best.What.Latest || ",
+   "new": ""
+  },
+  {
+   "name": "one that's due again keeps the big one waiting",
+   "file": "Hosting/BothPromises.cs",
+   "old": "c.Period > 0 && Window(c, tick) + c.Period <= begins || ",
+   "new": ""
+  },
+  {
+   "name": "even one that can wait goes first",
+   "file": "Hosting/BothPromises.cs",
+   "old": " || All().Any(a => a.Rule.GoalId == c.GoalId && a.Start <= tick && After(best.What, a) <= a.Latest)",
+   "new": ""
+  },
+  {
+   "name": "a later turn counts as waiting",
+   "file": "Hosting/BothPromises.cs",
+   "old": "a.Rule.GoalId == c.GoalId && a.Start <= tick && After",
+   "new": "a.Rule.GoalId == c.GoalId && After"
+  },
+  {
+   "name": "work for a group goes before their word",
+   "file": "Hosting/BothPromises.cs",
+   "old": "if (!MayBegin(other.What, promised, known)) continue;",
+   "new": ""
+  },
+  {
+   "name": "the big one needn't be worth it any more",
+   "file": "Hosting/BothPromises.cs",
+   "old": "<= need) continue;",
+   "new": "< -9_000) continue;"
+  },
+  {
+   "name": "they don't see what else that work is good for",
+   "file": "Hosting/BothPromises.cs",
+   "old": "string[] first = [.. Same(other.How, tick + other.What.Route.Distance), .. Same(best.How, begins)]",
+   "new": "string[] first = [c.GoalId, best.What.Rule.GoalId]"
+  },
+  {
+   "name": "they don't see what else the big one is good for",
+   "file": "Hosting/BothPromises.cs",
+   "old": "big = Same(best.How, tick + best.What.Route.Distance);",
+   "new": "big = [best.What.Rule.GoalId];"
+  },
+  {
+   "name": "they don't care what they'd miss",
+   "file": "Hosting/BothPromises.cs",
+   "old": ">= other.What.Value) continue;",
+   "new": ">= long.MaxValue) continue;"
+  },
+  {
+   "name": "they'd miss nothing for it, however small",
+   "file": "Hosting/BothPromises.cs",
+   "old": ">= other.What.Value) continue;",
+   "new": "> 0) continue;"
+  },
+  {
+   "name": "strength for this one is enough",
+   "file": "Hosting/BothPromises.cs",
+   "old": "Level(l, finish) < Costs(other.How.Rule, l.NeedId) + rules.Sum(r => Costs(r.Rule, l.NeedId))",
+   "new": "Level(l, finish) < 0"
+  },
+  {
+   "name": "strength for the rest of the day doesn't matter",
+   "file": "Hosting/BothPromises.cs",
+   "old": "rules.Sum(r => Costs(r.Rule, l.NeedId))",
+   "new": "Costs(best.How.Rule, l.NeedId)"
+  },
+  {
+   "name": "what's on the shelf doesn't matter",
+   "file": "Hosting/BothPromises.cs",
+   "old": "shelf.Available < other.How.Rule.Units",
+   "new": "shelf.Available < 0 * other.How.Rule.Units"
+  },
+  {
+   "name": "only a promise for that very thing takes from the shelf",
+   "file": "Hosting/BothPromises.cs",
+   "old": "(r.TargetId == null || r.TargetId == shelf.TargetId)",
+   "new": "r.TargetId == shelf.TargetId"
+  },
+  {
+   "name": "something smaller comes between them",
+   "file": "Hosting/Commitments.cs",
+   "old": "best=new(other.How,first.What.Value);",
+   "new": "best=new(other.How,other.What.Value);"
+  },
+  {
+   "name": "a tip about what they know sends them early",
+   "file": "Hosting/Directions.cs",
+   "old": " || ahead!=null && CanWait(lead,ahead(),before,known)",
+   "new": ""
+  },
+  {
+   "name": "a remembered tip still blocks what comes before it",
+   "file": "Hosting/Commitments.cs",
+   "old": "later.All(a=>a.Remembered || !ComesFirst(a,now,promised,known)",
+   "new": "later.All(a=>!ComesFirst(a,now,promised,known)"
+  }
+ ]
+}

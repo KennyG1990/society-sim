@@ -46,6 +46,9 @@ internal sealed partial class Behavior
         return HazardScore(worst);
     }
 
+    // Worst site-scoped hazard score at a place, ignoring global storms.
+    private long SiteDangerAt(string place) => HazardScore(DangersNow().At.GetValueOrDefault(place));
+
     // Whether they'd be out in the storm at this place, as far as they know.
     private bool OutInIt(string place, Dictionary<string, Sighting> known) => DangersNow().Open > 0 && !UnderARoof(place, known);
     private static bool UnderARoof(string place, Dictionary<string, Sighting> known) => known.TryGetValue(place, out var seen) && seen.Sheltered == true;
@@ -92,7 +95,7 @@ internal sealed partial class Behavior
                 long danger = DangerAt(to, known), worst = Math.Max(here.Danger, danger);
                 if (found.TryGetValue(to, out var others) && others[^1].Danger <= worst) continue;
                 int distance = here.Distance + Travel(map, to);
-                order.Enqueue((new(to, here.Distance == 0 ? to : here.First, distance, 100L * (distance + sum + danger), worst) { Open = here.Open || OutInIt(to, known) }, sum + danger),
+                order.Enqueue((new(to, here.Distance == 0 ? to : here.First, distance, 100L * (distance + sum + danger), worst) { Open = here.Open || OutInIt(to, known), SiteDanger = Math.Max(here.SiteDanger, SiteDangerAt(to)) }, sum + danger),
                     (distance, worst, sum + danger, ++sequence));
             }
         }

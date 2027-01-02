@@ -177,9 +177,20 @@ internal sealed partial class Behavior
             // Don't leave for this one if another one comes first and they'd miss it.
             bool Keeps(Appointment a) => MayBegin(a,promised,known) && ahead?.Invoke().Any(b=>b.Rule.GoalId!=d.GoalId && ComesFirst(b,a,promised,known) &&
                 !LeavesTimeFor(b,a.Route,known,a.Value,actions[a.Rule.ActionId].Duration))!=true;
+            List<Appointment>? stormBlocked=null;
             if (ReadLead(m,row,identity,actor,known,routes,out string? problem,out long end,fits:hazardActive ? a=>
-                HazardAllows(a.Route,a.Value,hereHazardScore) && Keeps(a) : null) is not {} lead)
             {
+                if (!Keeps(a)) return false;
+                if (HazardAllows(a.Route,a.Value,hereHazardScore)) return true;
+                if (tick+a.Route.Distance>=a.Start && a.Value>best) (stormBlocked ??= []).Add(a);
+                return false;
+            } : null) is not {} lead)
+            {
+                if (stormBlocked!=null)
+                    foreach (var blk in stormBlocked)
+                        if (!(unmet?.Invoke(actions[blk.Rule.ActionId])>=blk.Value) &&
+                            !(before!=null && LeavesTimeFor(blk,before.First.Route,known,before.Own??before.Value,before.First.Rule.Duration)))
+                            NoteStormBlock(blk.Route,blk.Value);
                 if (problem!=null && best==0) m=m with { Choice=new(tick,problem,d.GoalId,end) };
                 continue;
             }
@@ -194,7 +205,7 @@ internal sealed partial class Behavior
                 depart=Math.Min(depart,start-route.Distance);
                 continue;
             }
-            if (!Keeps(lead)) continue;
+            if (!Keeps(lead) || ahead!=null && CanWait(lead,ahead(),before,known)) continue;
             // It's time to leave by the way they like best. In danger another one can still leave them time for what they were about to do.
             if (hazardActive && before!=null && LeavesTimeFor(lead,before.First.Route,known,before.Own??before.Value,before.First.Rule.Duration)) continue;
             chosen=route;

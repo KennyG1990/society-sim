@@ -1,0 +1,193 @@
+{
+ "tests": [
+  "ComebacksContract"
+ ],
+ "mistakes": [
+  {
+   "name": "once gone, gone for good",
+   "file": "Hosting/Comebacks.cs",
+   "old": "out var seen) || way.Distance > 0 && tick > seen.Tick &&",
+   "new": "out var seen) || tick < 0 &&"
+  },
+  {
+   "name": "they go back at once",
+   "file": "Hosting/Comebacks.cs",
+   "old": "tick - seen.Tick >= Math.Max(Back(mind, gone.Kind)?.Within ?? 2L * way.Distance, (seen.Tick - gone.Since) / 2)",
+   "new": "tick - seen.Tick >= 2"
+  },
+  {
+   "name": "the way doesn't matter",
+   "file": "Hosting/Comebacks.cs",
+   "old": "?? 2L * way.Distance",
+   "new": "?? 2L"
+  },
+  {
+   "name": "each look starts over",
+   "file": "Hosting/Comebacks.cs",
+   "old": "still.Add(new(was.Since)",
+   "new": "still.Add(new(tick - 1)"
+  },
+  {
+   "name": "they look whatever it's good for",
+   "file": "Hosting/Comebacks.cs",
+   "old": "Helps(mind, seen.Targets.First(t => t.TargetId == gone.Target), need)",
+   "new": "true"
+  },
+  {
+   "name": "they look at a closed way next to an open one",
+   "file": "Hosting/Comebacks.cs",
+   "old": "!routes.Exists(r => r.Place == gone.To)",
+   "new": "true"
+  },
+  {
+   "name": "they never count on it",
+   "file": "Hosting/Comebacks.cs",
+   "old": "if (mind.Comebacks == null) return seen;",
+   "new": "if (tick >= 0) return seen;"
+  },
+  {
+   "name": "they count on it at once",
+   "file": "Hosting/Comebacks.cs",
+   "old": "tick - gone.Since < back.Within || ",
+   "new": ""
+  },
+  {
+   "name": "they count on it even if it wasn't there",
+   "file": "Hosting/Comebacks.cs",
+   "old": " || seen.Tick - gone.Since >= back.Within && tick - seen.Tick <= (seen.Tick - gone.Since) / 2",
+   "new": ""
+  },
+  {
+   "name": "the longest time counts",
+   "file": "Hosting/Comebacks.cs",
+   "old": "Math.Min(Back(mind, was.Kind)?.Within ?? long.MaxValue, tick - was.Since)",
+   "new": "Math.Max(Back(mind, was.Kind)?.Within ?? 0, tick - was.Since)"
+  },
+  {
+   "name": "one is enough for two",
+   "file": "Hosting/Comebacks.cs",
+   "old": "r.Units > seen.Available",
+   "new": "seen.Available < 1"
+  },
+  {
+   "name": "nobody notices that a way is open again",
+   "file": "Hosting/Comebacks.cs",
+   "old": "Any(r => r.Units <= target.Available) : now.Exits.Contains(was.To))",
+   "new": "Any(r => r.Units <= target.Available) : tick < 0)"
+  },
+  {
+   "name": "nobody notices that something is there again",
+   "file": "Hosting/Comebacks.cs",
+   "old": "target != null && Lacks(mind, old.Targets.First(t => t.TargetId == was.Target)).Any(r => r.Units <= target.Available)",
+   "new": "tick < 0"
+  },
+  {
+   "name": "a border isn't a closed way",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": " || RegionTransitBlocked != null)",
+   "new": ")"
+  },
+  {
+   "name": "every kind is the same",
+   "file": "Hosting/Comebacks.cs",
+   "old": "mind.Comebacks?.FirstOrDefault(c => c.ResourceId == kind)",
+   "new": "mind.Comebacks?.FirstOrDefault()"
+  },
+  {
+   "name": "they expect only one",
+   "file": "Hosting/Comebacks.cs",
+   "old": "Math.Max(t.Available, back.Units)",
+   "new": "Math.Max(t.Available, 1)"
+  },
+  {
+   "name": "they keep every kind in mind",
+   "file": "Hosting/Comebacks.cs",
+   "old": ".TakeLast(MostComebacks - 1)",
+   "new": ""
+  },
+  {
+   "name": "noticed twice in one tick",
+   "file": "Hosting/Comebacks.cs",
+   "old": "            if (was.Since == tick) continue;\n",
+   "new": ""
+  },
+  {
+   "name": "broken memories of what came back open",
+   "file": "Hosting/Comebacks.cs",
+   "old": "        if (mind.Comebacks is not { } all) return;",
+   "new": "        if (tick >= 0 || mind.Comebacks is not { } all) return;"
+  },
+  {
+   "name": "broken memories of what was missing open",
+   "file": "Hosting/Comebacks.cs",
+   "old": "        if (seen.Missing is not { } all) return;",
+   "new": "        if (seen.Tick >= 0 || seen.Missing is not { } all) return;"
+  },
+  {
+   "name": "the game can change what they know",
+   "file": "Hosting/Autonomy.cs",
+   "old": "                Comebacks=actor.Comebacks?.ToArray(),\n",
+   "new": ""
+  },
+  {
+   "name": "the game can change what was missing",
+   "file": "Hosting/Autonomy.cs",
+   "old": ", Missing = s.Missing?.ToArray()",
+   "new": ""
+  },
+  {
+   "name": "once it came back they look every time",
+   "file": "Hosting/Comebacks.cs",
+   "old": "Math.Max(Back(mind, gone.Kind)?.Within ?? 2L * way.Distance, (seen.Tick - gone.Since) / 2)",
+   "new": "(Back(mind, gone.Kind)?.Within ?? Math.Max(2L * way.Distance, (seen.Tick - gone.Since) / 2))"
+  },
+  {
+   "name": "they choose again at every step",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "&& WorthALook(mind, routes, known, on, need) &&",
+   "new": "&& !known.ContainsKey(aim) &&"
+  },
+  {
+   "name": "what they could play with is enough",
+   "file": "Hosting/Comebacks.cs",
+   "old": " && r.Discretionary != true",
+   "new": ""
+  },
+  {
+   "name": "what only others may use is enough",
+   "file": "Hosting/Comebacks.cs",
+   "old": " &&\n        (r.RequiredTag == null || ResolveIdentity?.Invoke(mind.Profile.ActorId)?.Tags.Contains(r.RequiredTag) == true)",
+   "new": ""
+  },
+  {
+   "name": "what they have no right to counts",
+   "file": "Hosting/Comebacks.cs",
+   "old": " && (r.AgreementOnly != true || HasRightTo(mind.Profile.ActorId, r))",
+   "new": ""
+  },
+  {
+   "name": "an empty stall next door comes before a new one",
+   "file": "Hosting/Comebacks.cs",
+   "old": "Again = 10",
+   "new": "Again = 1"
+  },
+  {
+   "name": "the ways after an empty stall aren't looked at",
+   "file": "Hosting/AutonomyPlanning.cs",
+   "old": "if (!turn.Later && !known.ContainsKey(r.Place)) break;",
+   "new": "if (!turn.Later) break;"
+  },
+  {
+   "name": "a road that's open again takes a tick",
+   "file": "Hosting/Comebacks.cs",
+   "old": "is > 1 and var ticks",
+   "new": "is > 1_000_000 and var ticks"
+  },
+  {
+   "name": "they count on what they see is gone",
+   "file": "Hosting/Comebacks.cs",
+   "old": "tick - seen.Tick <= (seen.Tick - gone.Since) / 2",
+   "new": "tick - seen.Tick < (seen.Tick - gone.Since) / 2"
+  }
+ ]
+}

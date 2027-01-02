@@ -197,6 +197,8 @@ internal sealed partial class Behavior
     {
         // Whether they'd be out in the storm on the way there.
         internal bool Open { get; init; }
+        // The worst site hazard along the path, even if the storm is worse.
+        internal long SiteDanger { get; init; }
         // How long they're out at most from one roof to the next, or to the last place. What they do there doesn't make it any longer.
         internal long Walked { get; init; }
         // When they left the last roof.
@@ -212,10 +214,49 @@ internal sealed partial class Behavior
         options.FirstOrDefault(o => o.Target.TargetId == step.TargetId && o.Rule.ActionId == step.NextAction) is { } option ? new(option, worth) : null;
 
     private Plan? Extend(ref Mind mind, Participant actor, ActorIdentity identity, Dictionary<string,Sighting> known,
-        List<Route> routes, Plan? fallback, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore)
+        List<Route> routes, Plan? fallback, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore, bool observeStorm = false,
+        List<(Route Way, long Gain, Route? SetsOff, long Time, Option First)>? searchStormBlocked = null)
     {
+        var cur = mind;
+        string here = cur.Place;
+        bool PreemptedByUrgent(Option first, IEnumerable<Option> avail, List<Appointment> ah)
+        {
+            long firstEnd = tick + first.Route.Distance + first.Rule.Duration;
+            var th = actor.Levels.Where(l => needs[l.NeedId].Decay > 0 && Level(l, firstEnd) == 0 &&
+                !first.Rule.Effects.Any(e => e.NeedId == l.NeedId && e.Delta > 0)).Select(l => l.NeedId).ToHashSet();
+            if (th.Count == 0) return false;
+            var savedLookAgain = lookAgain;
+            var savedWaitsFor = waitsFor;
+            var savedKeptByStorm = keptByStorm;
+            var savedRisky = risky.Count == 0 ? null : risky.ToDictionary(p => p.Key, p => new HashSet<(int Distance, string Place)>(p.Value));
+            try
+            {
+                return Search(cur, actor, avail.Where(o => o.Rule.Effects.Any(e => e.Delta > 0 && th.Contains(e.NeedId)))
+                    .Select(o => Ways(o.Route, here, known, identity.ActorId, hazardActive).FirstOrDefault(w => w.Distance + o.Rule.Duration <= firstEnd - tick) is { } way ? o with { Route = way } : null)
+                    .OfType<Option>(), known, () => ah, hazardActive, hereHazardScore).Now != null;
+            }
+            finally
+            {
+                lookAgain = savedLookAgain;
+                waitsFor = savedWaitsFor;
+                keptByStorm = savedKeptByStorm;
+                risky.Clear();
+                if (savedRisky != null)
+                    foreach (var (k, v) in savedRisky) risky[k] = v;
+            }
+        }
+        void FlushSearchRaw()
+        {
+            if (searchStormBlocked != null)
+            {
+                long floor = fallback?.Value ?? 0;
+                foreach (var blk in searchStormBlocked)
+                    if (blk.Gain > floor)
+                        NoteStormBlock(blk.Way, blk.Gain, blk.SetsOff);
+            }
+        }
         var goal = Planner?.Goal(identity.ActorId);
-        if (goal == null) return fallback;
+        if (goal == null) { FlushSearchRaw(); return fallback; }
         long horizon=Deliberation.Horizon(goal);
         bool projects=goal.Rivals!=null;
         if (projects && !Outstanding(actor,goal))
@@ -224,16 +265,32 @@ internal sealed partial class Behavior
                 Level(actor.Levels.First(l=>l.NeedId==id),tick)<needs[id].Capacity;
             bool missed=Missed(goal.NeedId,goal.Deadline) || goal.Rivals!.Any(r=>Missed(r.NeedId,r.Deadline));
             mind=mind with { Search=new(0,0,missed?"deadline":"satisfied",fallback?.Value??0) };
+            FlushSearchRaw();
             return fallback;
         }
         if (tick >= horizon)
         {
             mind = mind with { Search = new(0,0,"deadline",0) };
+            FlushSearchRaw();
             return fallback;
         }
         if (projects && Recovery(actor,fallback))
         {
             mind=mind with { Search=new(0,0,"urgent",fallback!.Value) };
+            if (searchStormBlocked != null)
+            {
+                long floor = fallback!.Value;
+                Option[]? recAvail = null;
+                List<Appointment>? recAhead = null;
+                foreach (var blk in searchStormBlocked)
+                {
+                    if (blk.Gain <= floor) continue;
+                    recAvail ??= Options(cur, identity, known, routes).ToArray();
+                    recAhead ??= later();
+                    if (!PreemptedByUrgent(blk.First with { Route = blk.SetsOff ?? blk.Way }, recAvail, recAhead))
+                        NoteStormBlock(blk.Way, blk.Gain, blk.SetsOff);
+                }
+            }
             return fallback;
         }
         var hint=Planner!.Advice(identity.ActorId,tick,this);
@@ -256,7 +313,6 @@ internal sealed partial class Behavior
         for (int d=goal.Depth-2;d>=0;d--) spans[d]=1+options.Length*spans[d+1];
         var ahead=later();
         // Whoever finds nothing in danger looks through it all again, now with the fastest ways. The one they like best can take too long for what comes after it.
-        string here=mind.Place;
         int rounds=hazardActive && options.Any(o=>Ways(o.Route,here,known,identity.ActorId,true).Any(w=>w.Distance<o.Route.Distance)) ? 2 : 1;
         // Whoever has to be somewhere later starts the search again when that changes. Something they had no time for can fit then.
         string? frontier=projects ? Hash(new { goal.Revision,mind.Place,hint=ahead.Count==0 ? (object?)hint : new { hint,ahead=ahead.Select(a=>new { a.Rule.GoalId,a.Start }) },
@@ -280,6 +336,7 @@ internal sealed partial class Behavior
         // What they do on the way to something better only has its own value for its own time.
         long bestGain = fallback?.Own ?? fallback?.Value ?? 0;
         long bestTime = fallback == null ? 1 : fallback.First.Route.Distance + fallback.First.Rule.Duration;
+        List<(Route Way, long Value, Option Head, long End)>? stormBlocked = null;
         // An action has to be possible with the levels at that time. What it's worth is what it gives back of what is missing
         // now, as for a single action. Otherwise the same place would be worth more the farther away it is (#422).
         long[] now=[.. actor.Levels.Select(l=>(long)needs[l.NeedId].Capacity-Level(l,tick))];
@@ -287,11 +344,12 @@ internal sealed partial class Behavior
         LevelState[]? After(LevelState[] levels,ActionRule rule,long end) =>
             Array.Exists(rule.Effects,e=>e.Delta>0 && Level(levels.First(l=>l.NeedId==e.NeedId),end)<needs[e.NeedId].Capacity) ? ApplyNeedEffects(levels,rule.Effects,end) : null;
         // What an action comes to if they take this way to it. Nothing if they can't do it by then or it's no use to them.
-        Move? By(Route way,Option o,LevelState[] levels,long[] missing,long at,string place,int depth,long cost,Option? first,string? follow,long prefBps,long danger,bool open,long walked,long since,bool prefixWaits)
+        Move? By(Route way,Option o,LevelState[] levels,long[] missing,long at,string place,int depth,long cost,Option? first,string? follow,long prefBps,long danger,long siteDanger,bool open,long walked,long since,bool prefixWaits)
         {
             int distance=way.Distance;
             bool stays=distance==0 && place==here && walked==0;
             long worst=Math.Max(danger,way.Danger);
+            long worstSite=Math.Max(siteDanger,way.SiteDanger);
             open|=way.Open;
             // The longest stretch from one roof to the next, with what they do on the way.
             if (distance>0 && UnderARoof(place,known)) since=at;
@@ -334,15 +392,17 @@ internal sealed partial class Behavior
             // Learn from failures, but do not credit a familiar first step with
             // more than the full utility of all its unexecuted successors.
             long value=Math.Min(score,Expected(history,head,score));
-            var move=new Move(way,next,left,end,expense,value,head,depth==1 ? o.Rule.ActionId : follow,winner,nextPrefBps,worst,o,false) { Open=open,Walked=walked,LeftAt=since };
+            var move=new Move(way,next,left,end,expense,value,head,depth==1 ? o.Rule.ActionId : follow,winner,nextPrefBps,worst,o,false) { Open=open,SiteDanger=worstSite,Walked=walked,LeftAt=since };
             if (!hazardActive) return move;
             if (value<=0 || !InTime(move)) return move;
-            bool fits=HazardAllows(way with { Danger=worst,Distance=stays ? 0 : (int)Math.Max(1,walked),Open=open },value,hereHazardScore,head.Route,prefixWaits,recordRisky:false,out bool stormWaits,out var risk);
+            var checkWay=way with { Danger=worst,SiteDanger=worstSite,Distance=stays ? 0 : (int)Math.Max(1,walked),Open=open };
+            bool fits=HazardAllows(checkWay,value,hereHazardScore,head.Route,prefixWaits,recordRisky:false,out bool stormWaits,out var risk);
+            if (!fits && observeStorm) (stormBlocked ??= []).Add((checkWay,value,head,end));
             return move with { Fits=fits,StormWaits=stormWaits,Risk=risk };
         }
         bool InTime(Move move) => MayStart(ahead,move.Value,move.Way.Place,move.End-move.Option.Rule.Duration,move.Option.Rule.Duration,
             [.. move.Next.Select((l,i)=>new NeedEffect(l.NeedId,Level(l,move.End)-Level(actor.Levels[i],move.End)))],known,actor);
-        void Explore(LevelState[] levels, long[] missing, long at, string place, int depth, long cost, Option? first, string? follow, long prefBps = 10_000, long danger = 0, bool open = false, long walked = 0, long? since = null, bool prefixWaits = false)
+        void Explore(LevelState[] levels, long[] missing, long at, string place, int depth, long cost, Option? first, string? follow, long prefBps = 10_000, long danger = 0, long siteDanger = 0, bool open = false, long walked = 0, long? since = null, bool prefixWaits = false)
         {
             if (depth>=steps || Enough()) return;
             if (!ways.TryGetValue(place,out var paths))
@@ -372,7 +432,7 @@ internal sealed partial class Behavior
                 bool anyStormWaits=false;
                 foreach (var way in Ways(liked,place,known,identity.ActorId,hazardActive))
                 {
-                    if (By(way,o,levels,missing,at,place,depth,cost,first,follow,prefBps,danger,open,walked,since??tick,prefixWaits) is not {} by) continue;
+                    if (By(way,o,levels,missing,at,place,depth,cost,first,follow,prefBps,danger,siteDanger,open,walked,since??tick,prefixWaits) is not {} by) continue;
                     if (by.StormWaits) anyStormWaits=true;
                     if (move==null || by.Fits || start>=round && by.Way.Distance<move.Way.Distance) move=by;
                     if (by.Fits) break;
@@ -389,7 +449,7 @@ internal sealed partial class Behavior
                 }
                 used[id]=prior+o.Rule.Units;
                 cursor=atNode+1;
-                Explore(move.Next,move.Left,move.End,o.Route.Place,depth+1,move.Expense,move.Head,move.Follow,move.Preference,move.Danger,move.Open,move.Walked,move.LeftAt,prefixWaits || (!move.Fits && move.Open && anyStormWaits));
+                Explore(move.Next,move.Left,move.End,o.Route.Place,depth+1,move.Expense,move.Head,move.Follow,move.Preference,move.Danger,move.SiteDanger,move.Open,move.Walked,move.LeftAt,prefixWaits || (!move.Fits && move.Open && anyStormWaits));
                 used[id]=prior;
                 if (Enough()) return;
             }
@@ -410,17 +470,42 @@ internal sealed partial class Behavior
         // At every stop they start thinking again. In danger there's no time for that: until they've thought about everything that begins with what they set off for, it's worth
         // what it was worth when they left. So they don't turn back for something smaller that they happen to think of first (#458).
         int after=cameFor<suggested ? (suggested-1-cameFor)*spans[0]+(options.Length-suggested)*spans[..^1].Sum() : (options.Length-1-cameFor)*spans[0];
+        List<Route>? tripBlocked=null;
+        bool tripWon=false;
         if (trip!=null && cursor<round-after)
         {
             foreach (var way in Ways(trip.First.Route,mind.Place,known,identity.ActorId,true))
             {
                 long time=way.Distance+trip.First.Rule.Duration;
                 if ((Int128)trip.Value*bestTime<(Int128)bestGain*time || tick+time>horizon || After(actor.Levels,trip.First.Rule,tick+time)==null ||
-                    !HazardAllows(way,trip.Value,hereHazardScore,null,false,false,out _,out var tripRisk) ||
                     !MayStart(ahead,trip.Value,way.Place,tick+way.Distance,trip.First.Rule.Duration,trip.First.Rule.Effects,known,actor)) continue;
+                if (!HazardAllows(way,trip.Value,hereHazardScore,null,false,false,out _,out var tripRisk))
+                {
+                    if (observeStorm) (tripBlocked ??= []).Add(way);
+                    continue;
+                }
                 (best,bestRisk,selected,length)=(trip with { First=trip.First with { Route=way } },tripRisk,null,0);
+                (bestGain,bestTime)=(trip.Value,time);
+                tripWon=true;
                 break;
             }
+        }
+        void FlushBlocked()
+        {
+            if (trip!=null && !tripWon && tripBlocked!=null)
+                foreach (var way in tripBlocked)
+                    if (!projects || !PreemptedByUrgent(trip.First with { Route=way }, available, ahead))
+                        NoteStormBlock(way,trip.Value);
+            if (stormBlocked!=null)
+                foreach (var blk in stormBlocked)
+                    if ((Int128)blk.Value*bestTime>(Int128)bestGain*(blk.End-tick) &&
+                        (!projects || !PreemptedByUrgent(blk.Head, available, ahead)))
+                        NoteStormBlock(blk.Way,blk.Value,blk.Head.Route);
+            if (searchStormBlocked!=null)
+                foreach (var blk in searchStormBlocked)
+                    if ((Int128)blk.Gain*bestTime>(Int128)bestGain*blk.Time &&
+                        (!projects || !PreemptedByUrgent(blk.First with { Route=blk.SetsOff ?? blk.Way }, available, ahead)))
+                        NoteStormBlock(blk.Way,blk.Gain,blk.SetsOff);
         }
         if (projects && best!=null)
         {
@@ -430,16 +515,27 @@ internal sealed partial class Behavior
                 !first.Rule.Effects.Any(e=>e.NeedId==l.NeedId && e.Delta>0)).Select(l=>l.NeedId).ToHashSet();
             if (threatened.Count>0)
             {
+                List<(Route Way, long Gain, Route? SetsOff, long Time, Option First)>? urgentBlocked = observeStorm && hazardActive ? [] : null;
                 var urgent=Search(mind,actor,available.Where(o=>o.Rule.Effects.Any(e=>e.Delta>0 && threatened.Contains(e.NeedId)))
                     .Select(o=>Ways(o.Route,here,known,identity.ActorId,hazardActive).FirstOrDefault(w=>w.Distance+o.Rule.Duration<=end-tick) is {} way ? o with { Route=way } : null)
-                    .OfType<Option>(),known,() => ahead,hazardActive,hereHazardScore).Now;
+                    .OfType<Option>(),known,() => ahead,hazardActive,hereHazardScore,observeStorm:false,deferredStorm:urgentBlocked).Now;
                 if (urgent!=null)
                 {
+                    if (urgentBlocked != null)
+                        foreach (var blk in urgentBlocked)
+                            if (blk.Gain > urgent.Value)
+                                NoteStormBlock(blk.Way, blk.Gain, blk.SetsOff);
+                    FlushBlocked();
                     mind=mind with { Search=new(expanded,0,"urgent",urgent.Value) { Rechecked=rechecked } };
                     return urgent;
                 }
+                if (urgentBlocked != null)
+                    foreach (var blk in urgentBlocked)
+                        if (blk.Gain > best.Value && (Int128)blk.Gain * bestTime > (Int128)bestGain * blk.Time)
+                            NoteStormBlock(blk.Way, blk.Gain, blk.SetsOff);
             }
         }
+        FlushBlocked();
         if (best!=null)
         {
             var first=(best.First.Route.Place,best.First.Route.Distance);
